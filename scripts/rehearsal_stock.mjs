@@ -1,0 +1,72 @@
+// Real server: out of stock and restock.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { signup } from './lib/rehearsal_signup.mjs';
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const T = fs.mkdtempSync(path.join(os.tmpdir(), 'stk-'));
+const PORT = 3195, B = `http://localhost:${PORT}`;
+let pass = 0, fail = 0;
+const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ok   ' + n); } else { fail++; console.log('  FAIL ' + n + ' ' + x); } };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const call = async (m, p, body, tok) => { const r = await fetch(B + p, { method: m, headers: { 'Content-Type': 'application/json', Origin: B, ...(tok ? { Authorization: 'Bearer ' + tok } : {}) }, body: body ? JSON.stringify(body) : undefined }); let j = null; try { j = await r.json(); } catch {} return { s: r.status, j }; };
+const env = { ...process.env, DATA_DIR: path.join(T, 'data'), CRED_BACKUP_FILE: path.join(T, 'o', 'c.json'), OPS_DURABLE_DIR: path.join(T, 'cloud'), PORT: String(PORT), NODE_ENV: 'production', OWNER_PASSWORD: 'ownerpass1', SERVICE_PASSKEY: 'svcpass1', OPS_SENTINEL: 'off', OPS_NIGHTLY: 'off', ORDER_GAP_SECONDS: '0' };
+let child;
+const start = async () => { child = spawn(path.join(ROOT, 'node_modules/.bin/tsx'), ['server.ts'], { cwd: ROOT, env, stdio: 'ignore', detached: true }); for (let i = 0; i < 60; i++) { try { if ((await fetch(B + '/api/health')).ok) return; } catch {} await sleep(500); } };
+const stop = async () => { try { process.kill(-child.pid, 'SIGKILL'); } catch {} await sleep(800); };
+const done = async (code) => { await stop(); process.exit(code); };
+try {
+  await start();
+  const o = (await call('POST', '/api/auth/login', { role: 'owner', id: 'owner', password: 'ownerpass1' })).j?.token;
+  const m = (await call('POST', '/api/auth/login', { role: 'service', id: 'manager', password: 'svcpass1' })).j?.token;
+  await call('PUT', '/api/settings', { settings: { shopName: 'Himalaya Wear' } }, o);
+  await call('PUT', '/api/groups', { groups: [{ id: 'g1', name: 'G', category: 'men', gender: 'men', defaultPrice: 500, items: [{ id: 'tee', name: 'White Tee', code: 'T1', price: 500, imageUrl: '/x.jpg', images: ['/x.jpg'], category: 'men', gender: 'men', availableSizes: ['M'] }] }] }, o);
+  const item = (await call('GET', '/api/sync', null, o)).j.groups[0].items[0];
+  const custs = [];
+  for (let i = 1; i <= 2; i++) { const x = await signup(call, { name: 'Customer ' + i, phone: '98000000' + String(i).padStart(2, '0'), district: 'Kathmandu', municipality: 'KMC', wardNo: String(i), place: 'A' }); custs.push({ tok: x.j.token, num: x.j.customer?.customerNumber || x.j.profile?.customerNumber, phone: '98000000' + String(i).padStart(2, '0') }); }
+  const place = (c, id) => call('POST', '/api/orders', { orders: [{ id, orderNumber: 0, customerNumber: c.num, customerName: 'Customer', phone: c.phone, district: 'Kathmandu', municipality: 'KMC', wardNo: '1', place: 'A', items: [{ productId: item.id, name: item.name, imageUrl: '', price: item.price, quantity: 1, selectedSize: 'M' }], totalPrice: item.price, status: 'pending', createdAt: new Date().toISOString() }] }, c.tok);
+  await place(custs[0], 'ordA'); await place(custs[1], 'ordB');
+  let r = await call('POST', '/api/stock/out-of-stock', { orderId: 'ordA', productIds: [item.id] }, custs[0].tok);
+  ok(r.s === 403 || r.s === 401, 'a customer cannot mark out of stock (' + r.s + ')');
+  r = await call('POST', '/api/stock/out-of-stock', { orderId: 'ordA', productIds: ['nope'] }, m);
+  ok(r.s === 400, 'a product that is not in the order is refused');
+  r = await call('POST', '/api/stock/out-of-stock', { orderId: 'ordA', productIds: [item.id] }, m);
+  ok(r.j?.ok && r.j.messaged && r.j.alsoDeclined === 1 && r.j.alsoTold === 1, 'manager marks out of stock; the other pending order for the same product is declined too');
+  let sy = (await call('GET', '/api/sync', null, o)).j;
+  const a = sy.orders.find((x) => x.id === 'ordA');
+  ok(a.status === 'rejected' && a.rejectReason === 'out_of_stock' && a.stockHold?.products?.[0]?.id === item.id, 'order is declined and held for stock');
+  ok(a.serviceNotes?.some((n) => /Out of stock/.test(n) && /manager/.test(n)), 'who pressed it is written in the order notes');
+  ok(sy.groups.flatMap((g) => g.items).find((x) => x.id === item.id).isOutOfStock === true, 'the product is flagged out of stock');
+  ok(sy.groups.flatMap((g) => g.items).find((x) => x.id === item.id).oosCount === 1, 'the product remembers it ran out once (Sales insights)');
+  let s = (await call('GET', '/api/sync?mv=0', null, custs[0].tok)).j;
+  const oos = s.messages?.find((x) => x.kind === 'out_of_stock');
+  ok(oos && oos.text === "We sincerely apologize, but the product is currently out of stock. We'll notify you as soon as it becomes available. Thank you for your patience and understanding! ❤️", 'customer 1 gets the exact apology text');
+  s = (await call('GET', '/api/sync?mv=0', null, custs[1].tok)).j;
+  ok(s.messages?.length === 1 && s.messages[0].kind === 'out_of_stock', 'customer 2 (pending order for the same product) gets the apology too');
+  ok(sy.orders.find((x) => x.id === 'ordB').status === 'rejected' && sy.orders.find((x) => x.id === 'ordB').stockHold?.withOrder === 'ordA', 'customer 2 order is held for stock, together with ordA');
+  r = await call('POST', '/api/stock/out-of-stock', { orderId: 'ordA', productIds: [item.id] }, m);
+  ok(r.s === 409, 'a declined order cannot be marked again (' + r.s + ')');
+  // the second customer's order was already declined together with the first
+  r = await call('POST', '/api/stock/out-of-stock', { orderId: 'ordB', productIds: [item.id] }, o);
+  ok(r.s === 409, 'a cascaded order cannot be marked again (' + r.s + ')');
+  // a catalog save from an older screen cannot clear the flag while customers wait
+  const cat = (await call('GET', '/api/sync', null, o)).j.groups; cat.forEach((g) => g.items.forEach((x) => { if (x.id === item.id) x.isOutOfStock = false; }));
+  await call('PUT', '/api/groups', { groups: cat }, o);
+  ok((await call('GET', '/api/sync', null, o)).j.groups.flatMap((g) => g.items).find((x) => x.id === item.id).isOutOfStock === true, 'catalog save cannot clear out-of-stock while customers are waiting');
+  r = await call('POST', '/api/stock/restock', { productId: item.id }, custs[0].tok);
+  ok(r.s === 403 || r.s === 401, 'a customer cannot restock');
+  r = await call('POST', '/api/stock/restock', { productId: item.id }, m);
+  ok(r.j?.ok && r.j.orders === 2 && r.j.customersTold === 2, 'restock tells both waiting customers');
+  s = (await call('GET', '/api/sync?mv=0', null, custs[0].tok)).j;
+  const rs = s.messages?.find((x) => x.kind === 'restocked');
+  ok(rs && !rs.text.includes(item.code) && /order it again/i.test(rs.text) && /sorry/i.test(rs.text) && rs.productIds?.[0] === item.id, 'restock message has no code, says "order it again", apologises and carries the product to show');
+  r = await call('POST', '/api/stock/restock', { productId: item.id }, m);
+  s = (await call('GET', '/api/sync?mv=0', null, custs[0].tok)).j;
+  ok(s.messages.filter((x) => x.kind === 'restocked').length === 1, 'pressing restock again sends nothing new');
+  sy = (await call('GET', '/api/sync', null, o)).j;
+  ok(sy.groups.flatMap((g) => g.items).find((x) => x.id === item.id).isOutOfStock === false && sy.orders.find((x) => x.id === 'ordA').stockHold.restockedAt, 'product is back and orders are marked restocked');
+  await sleep(1200); await stop(); await start();
+  const t3 = (await call('POST', '/api/customers/login', { identifier: custs[0].phone, pin: '4827' })).j?.token;
+  s = (await call('GET', '/api/sync?mv=0', null, t3)).j;
+  ok(s.messages?.length === 2, 'both messages survive a restart and show on a new login');
+} catch (e) { console.log('ERROR', e); fail++; }
+console.log('\n' + pass + ' passed, ' + fail + ' failed'); await done(fail ? 1 : 0);

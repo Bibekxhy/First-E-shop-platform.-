@@ -1,0 +1,6 @@
+{
+  "name": "Trend Ware Nepal",
+  "description": "Shop men's, women's, and kids' clothing, footwear, and trending fashion online in Nepal with Cash on Delivery and fast 77-district shipping.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

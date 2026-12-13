@@ -1,0 +1,62 @@
+# Is the LIVE shop up? Asks the public website a few simple questions every 15 minutes, from GitHub's servers.
+# If it is down, this run turns red AND it opens one GitHub issue ("Shop is DOWN") assigned to the repository owner, so GitHub sends an
+# e-mail / phone-app notification. When the shop answers again, the issue gets a "back up" comment and closes itself.
+# (The scripts are scripts/ci/uptime_check.sh and scripts/ci/uptime_alert.sh; tested by scripts/test_uptime_scripts.mjs.)
+#
+# The shop address is built in below (https://bibeksite.ai.studio, not a secret). To check a different address, the repository variable
+# SHOP_URL overrides it. (Old setup note:)
+# SET UP (once, 1 minute): GitHub > this repository > Settings > Secrets and variables > Actions > the "Variables" tab >
+#   New repository variable:  Name = SHOP_URL   Value = your shop's public address, e.g. https://your-shop.example.com
+# It is NOT a secret (anyone can open that address). Until it is set, this workflow does nothing and stays green.
+#
+# WHAT IT DOES (read-only, the same thing any visitor's browser does):
+#   1. GET <SHOP_URL>/api/health  -> must answer 200 with "status":"ok"
+#   2. GET <SHOP_URL>/            -> must answer 200 and contain the shop page
+# It never signs in, never sends anything, uses no secrets, and changes nothing in the repository.
+#
+# HONEST LIMITS: GitHub runs scheduled jobs "about" every 15 minutes (often a few minutes late, sometimes skipped when GitHub is busy),
+# so this is a safety net, not a stopwatch. A dedicated monitor (for example UptimeRobot, free, checks every 5 minutes and can send
+# SMS / app alerts) is better as the main alarm; this one needs no extra account.
+name: Shop uptime
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+    inputs:
+      test_url:
+        description: 'TEST ONLY: check this address instead of the shop (use a wrong one to prove the alert e-mail arrives; a normal run afterwards closes the alert)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  issues: write   # only to open / comment on / close the "Shop is DOWN" alert issue
+
+jobs:
+  uptime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the live shop
+        id: check
+        continue-on-error: true   # the alert step below must still run when the shop is down
+        env:
+          SHOP_URL: ${{ github.event.inputs.test_url || vars.SHOP_URL || 'https://bibeksite.ai.studio' }}
+        run: bash scripts/ci/uptime_check.sh
+      - name: Open, update or close the alert issue
+        env:
+          RESULT: ${{ steps.check.outputs.result }}
+          DETAIL: ${{ steps.check.outputs.detail }}
+          SHOP_URL: ${{ github.event.inputs.test_url || vars.SHOP_URL || 'https://bibeksite.ai.studio' }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/uptime_alert.sh
+      - name: Turn this run red if the shop is down
+        if: steps.check.outputs.result == 'down' || steps.check.outcome == 'failure'
+        run: |
+          echo "::error::The live shop is DOWN (see the alert issue)."
+          exit 1

@@ -1,0 +1,11 @@
+import { recordError, recentErrors, errorsInLast, resolveErrors } from '../src/ops/errorLog.ts';
+let f=0; const ok=(c,m)=>{console.log((c?'ok   ':'FAIL ')+m); if(!c)f++;};
+recordError('job', new Error('Reality Checker: As a customer I see: the home page does not answer.'), 'repair-agent');
+recordError('process', new Error('TypeError: real crash'), 'boot');
+ok(recentErrors().length===2 && errorsInLast(1e6,'job')===1,'both errors are shown before the fix');
+ok(resolveErrors('repair-agent','Reality Checker:')===1,'only the matching repair-agent note is cleared');
+ok(recentErrors().length===1 && recentErrors()[0].message.startsWith('TypeError'),'real crash stays visible');
+ok(errorsInLast(1e6,'job')===0 && errorsInLast(1e6,'process')===1,'counts follow');
+recordError('job', new Error('Reality Checker: As a customer I see: the home page does not answer.'), 'repair-agent');
+ok(recentErrors().length===2,'if it happens again it shows again');
+console.log(f?'FAILED':'all passed'); process.exit(f?1:0);

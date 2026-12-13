@@ -1,0 +1,31 @@
+{
+  "id": "/",
+  "name": "Trend Ware Nepal",
+  "short_name": "Trend Ware Nepal",
+  "description": "Shop men's, women's, and kids' clothing, footwear, and trending fashion online in Nepal with Cash on Delivery and fast 77-district shipping.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f766e",
+  "icons": [
+    {
+      "src": "/assets/logo-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/logo-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/logo-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

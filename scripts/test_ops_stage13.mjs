@@ -1,0 +1,48 @@
+// staticGzip (built app files) and the Cloud Link Guard agent
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import zlib from 'node:zlib';
+import { staticGzip } from '../src/ops/webSpeed.ts';
+import { buildRepairAgents } from '../src/ops/repairAgents.ts';
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log('  ok  ' + m); } else { fail++; console.log('  FAIL ' + m); } };
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dist-'));
+fs.mkdirSync(path.join(dir, 'assets'));
+fs.writeFileSync(path.join(dir, 'index.html'), '<html>' + 'x'.repeat(2000) + '</html>');
+fs.writeFileSync(path.join(dir, 'assets', 'app-abc123.js'), 'console.log("hi");'.repeat(200));
+fs.writeFileSync(path.join(dir, 'logo.png'), Buffer.from([1, 2, 3]));
+fs.writeFileSync(path.join(path.dirname(dir), 'secret.js'), 'SECRET');
+const h = staticGzip(dir);
+const call = (url, headers = {}, method = 'GET') => new Promise((resolve) => {
+  const out = { headers: {}, status: 200, body: null, next: false };
+  const res = { setHeader: (k, v) => { out.headers[k.toLowerCase()] = v; }, status(c) { out.status = c; return this; }, end(b) { out.body = b || Buffer.alloc(0); resolve(out); } };
+  h({ method, path: url, headers }, res, () => { out.next = true; resolve(out); });
+});
+let r = await call('/', { 'accept-encoding': 'gzip, deflate' });
+ok(r.headers['content-encoding'] === 'gzip' && zlib.gunzipSync(r.body).toString().startsWith('<html>'), '/ serves index.html gzipped');
+ok(r.headers['cache-control'] === 'no-cache', 'index.html is always re-checked');
+r = await call('/assets/app-abc123.js', { 'accept-encoding': 'gzip' });
+ok(/immutable/.test(r.headers['cache-control']) && r.headers['content-type'].startsWith('text/javascript'), 'hashed assets are cached for a year');
+const etag = r.headers['etag'];
+r = await call('/assets/app-abc123.js', { 'accept-encoding': 'gzip', 'if-none-match': etag });
+ok(r.status === 304, 'unchanged file → 304 (nothing downloaded)');
+r = await call('/assets/app-abc123.js', {});
+ok(!r.headers['content-encoding'] && r.body.length > 0, 'a browser without gzip gets the plain file');
+r = await call('/logo.png', { 'accept-encoding': 'gzip' });
+ok(r.next === true, 'photos/icons are left to express.static');
+r = await call('/../secret.js', { 'accept-encoding': 'gzip' });
+ok(r.next === true, 'a path outside the app folder is never served');
+r = await call('/%2e%2e/secret.js', { 'accept-encoding': 'gzip' });
+ok(r.next === true, 'an encoded ../ is never served either');
+r = await call('/index.html', {}, 'POST');
+ok(r.next === true, 'only GET/HEAD');
+
+console.log('Cloud Link Guard');
+const real = Date.now; let now = real();
+const base = { dataDir: os.tmpdir(), imgDir: os.tmpdir(), getShared: () => ({}), flushData: () => true, email: { status: () => ({ counts: {}, provider: { state: 'ok' } }), retryAllFailed: () => 0 }, credentialsFileMissing: () => false, rewriteCredentials: () => {} };
+const guard = (durable) => buildRepairAgents({ ...base, durable: () => durable }).find((a) => a.id === 'cloudlink');
+ok(!!guard(null), 'agent exists');
+let f = await guard(null).detect(); ok(!f.problem, 'just after boot: no alarm (' + f.note + ')');
+Date.now = () => real() + 5 * 60_000;
+f = await guard(null).detect(); ok(f.problem && f.ownerOnly && /NOTHING is being backed up/.test(f.note), '5 min after boot with no cloud link → problem');
+f = await guard({ configured: true }).detect(); ok(!f.problem, 'link present → fine');
+Date.now = real;
+console.log('\n' + pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);

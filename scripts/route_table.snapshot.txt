@@ -1,0 +1,208 @@
+app.use(opsRequestTimer);
+app.use(gzipMiddleware);
+app.use('/api', writeRateLimiter(300));
+app.use(
+app.use(express.urlencoded({ extended: true, limit: '100kb' }));
+app.use(
+app.post('/api/csp-report', express.json({ type: ()
+app.use(cookieParser(SESSION_SECRET));
+app.use(
+app.get('/api/img/:name'
+app.use('/api'
+app.get('/api/v1/integration/whoami'
+app.get('/api/v1/integration/overview', requireRole('owner')
+app.get('/api/v1/integration/sales-trend', requireRole('owner')
+app.get('/api/v1/integration/daily-report', requireRole('owner')
+app.get('/api/v1/integration/staff-keys', requireRole('owner')
+app.post('/api/v1/integration/staff-keys', requireRole('owner')
+app.delete('/api/v1/integration/staff-keys/:id', requireRole('owner')
+app.get('/api/v1/integration/drivers', requireRole('owner', 'service')
+app.post('/api/v1/integration/drivers', requireRole('owner', 'service')
+app.patch('/api/v1/integration/drivers/:id', requireRole('owner', 'service')
+app.post('/api/v1/integration/drivers/:id/reset-code', requireRole('owner', 'service')
+app.delete('/api/v1/integration/drivers/:id', requireRole('owner', 'service')
+app.post('/api/v1/driver/login'
+app.get('/api/v1/integration/products', requireRole('owner')
+app.patch('/api/v1/integration/products/:id', requireRole('owner')
+app.get('/api/v1/integration/groups', requireRole('owner')
+app.post('/api/v1/integration/products', requireRole('owner')
+app.delete('/api/v1/integration/products/:id', requireRole('owner')
+app.post('/api/v1/integration/products/:id/photo', requireRole('owner')
+app.get('/api/v1/integration/orders', requireRole('owner', 'service')
+app.get('/api/v1/integration/orders-activity', requireRole('owner', 'service')
+app.get('/api/v1/integration/staff-performance', requireRole('owner')
+app.get('/api/v1/integration/customer-insights', requireRole('owner')
+app.post('/api/v1/integration/orders/:id/track', requireRole('owner', 'service'), orderTrackHandler);
+app.delete('/api/v1/integration/orders/:id/track', requireRole('owner', 'service'), orderTrackStopHandler);
+app.post('/api/orders/:id/share-location'
+app.delete('/api/orders/:id/share-location'
+app.get('/api/orders/:id/track'
+app.post('/api/v1/integration/orders/:id/proof', requireRole('owner', 'service'), orderProofHandler);
+app.get('/api/v1/integration/orders/:id/proof', requireRole('owner', 'service')
+app.get('/api/v1/integration/orders/:id/notes', requireRole('owner', 'service')
+app.post('/api/v1/integration/orders/:id/notes', requireRole('owner', 'service')
+app.post('/api/v1/integration/orders/:id/message', requireRole('owner', 'service')
+app.get('/api/v1/integration/day-summary', requireRole('owner', 'service')
+app.post('/api/v1/integration/orders/:id/action', requireRole('owner', 'service'), orderActionHandler);
+app.get('/api/v1/driver/orders'
+app.post('/api/v1/driver/orders/:id/action'
+app.post('/api/v1/driver/orders/:id/track'
+app.delete('/api/v1/driver/orders/:id/track'
+app.get('/api/orders/:id/tracking'
+app.get('/api/v1/integration/orders/:id/tracking', requireRole('owner', 'service')
+app.get('/api/v1/driver/orders/:id/tracking'
+app.post('/api/v1/driver/orders/:id/ask-location'
+app.get('/api/orders/:id/location-ask'
+app.post('/api/v1/driver/orders/:id/proof'
+app.post('/api/v1/integration/orders/:id/assign-driver', requireRole('owner', 'service')
+app.get('/api/v1/integration/customers', requireRole('owner')
+app.get('/api/v1/integration/shop', requireRole('owner')
+app.patch('/api/v1/integration/shop', requireRole('owner')
+app.post('/api/auth/unified-login'
+app.post('/api/auth/login'
+app.post('/api/auth/logout'
+app.use('/api/auth/session', sessionBlacklistGuard);
+app.get('/api/auth/session'
+app.post('/api/auth/setup-owner'
+app.post('/api/auth/credentials/owner'
+app.post('/api/auth/credentials/service'
+app.get('/owner-approve'
+app.post('/owner-approve'
+app.post('/api/auth/owner-approval/status'
+app.post('/api/auth/owner-approval/resend'
+app.get('/api/auth/owner-backup-codes', requireRole('owner')
+app.post('/api/auth/owner-backup-codes', requireRole('owner')
+[registerEmailRoutes]
+app.get('/api/ops/email/diagnostic', requireRole('owner')
+app.post('/api/ops/email/diagnostic/probe', requireRole('owner')
+app.get('/api/owner/backup', requireRole('owner')
+app.post('/api/owner/mail/connect', requireRole('owner')
+app.post('/api/owner/mail/connect/:id/confirm', requireRole('owner')
+app.get('/api/owner/mail/connect/:id', requireRole('owner')
+app.post('/api/owner/backup/email', requireRole('owner')
+app.post('/api/owner/backup/restore-people', requireRole('owner')
+app.post('/api/auth/send-verification-code'
+app.post('/api/auth/verify-code'
+app.post('/api/auth/reset-password'
+app.post('/api/customers/register'
+app.post('/api/customers/login'
+app.post('/api/customers/email-code'
+app.post('/api/customers/forgot'
+app.post('/api/customers/reset-pin'
+app.post('/api/customers/set-email'
+app.post('/api/customers/change-pin'
+app.post('/api/customers/update'
+app.get('/api/owner/push-keys', requireRole('owner')
+app.get('/api/owner/push/stats', requireRole('owner')
+app.post('/api/owner/push/sale-broadcast', requireRole('owner')
+app.get('/api/push/key'
+app.post('/api/push/subscribe'
+app.post('/api/push/unsubscribe'
+app.get('/api/customers/:num/photo'
+app.get('/api/customers/me/photo-info'
+app.put('/api/customers/me/photo'
+app.delete('/api/customers/me/photo'
+app.post('/api/sync/ticket', requireNotBlacklisted
+app.use('/api/sync/stream', requireNotBlacklisted);
+app.get('/api/sync/stream'
+app.use('/api/presence/ping', requireNotBlacklisted);
+app.post('/api/presence/ping'
+app.post('/api/presence/leave'
+app.get('/api/owner/customers-live', requireRole('owner')
+app.get('/api/owner/customers', requireRole('owner')
+app.post('/api/owner/blacklist', requireRole('owner')
+app.post('/api/owner/unblacklist', requireRole('owner')
+app.get('/api/sync'
+app.put('/api/groups', requireRole('owner')
+app.put('/api/settings', requireRole('owner'), putSettingsHandler);
+[registerPayments]
+app.post('/api/orders', orderCloudHold, postOrdersHandler);
+app.post('/api/stock/out-of-stock', requireRole('owner', 'service')
+app.post('/api/stock/restock', requireRole('owner', 'service')
+app.post('/api/stock/restock-orders', requireRole('owner', 'service')
+app.post('/api/messages/read'
+app.get('/api/sales/ledger', requireRole('owner')
+app.post('/api/sales/reset', requireRole('owner')
+app.post('/api/reports'
+app.get('/api/reports', requireRole('owner')
+app.get('/api/feedback/summary'
+app.get('/api/feedback/:productId'
+app.post('/api/feedback'
+app.get('/api/owner/feedback', requireRole('owner')
+app.post('/api/owner/feedback/:id/hide', requireRole('owner')
+app.delete('/api/feedback/:id'
+app.post('/api/categories/verify-remove', requireRole('owner')
+app.post('/api/products/verify-delete', requireRole('owner')
+app.post('/api/reset/start', requireRole('owner')
+app.post('/api/reset/cancel', requireRole('owner')
+app.post('/api/reset', requireRole('owner')
+app.post('/api/restore/begin', requireRole('owner')
+app.post('/api/restore/chunk', requireRole('owner')
+app.post('/api/restore/commit', requireRole('owner')
+app.post('/api/visual-search', requireSignedIn, checkAIRateLimit
+app.post('/api/ai-classify-product', requireRole('owner', 'service'), checkAIRateLimit
+app.post('/api/ai-infer-size-chart', requireRole('owner', 'service'), checkAIRateLimit
+app.post('/api/owner/nepal-trends', requireRole('owner'), checkAIRateLimit
+app.get('/api/promos', requireRole('owner')
+app.post('/api/promos', requireRole('owner')
+app.put('/api/promos/:id', requireRole('owner')
+app.delete('/api/promos/:id', requireRole('owner')
+app.get('/api/promos/usage/:code', requireSignedIn
+app.post('/api/promos/check', requireSignedIn
+app.post('/api/chat/messages', requireSignedIn
+app.post('/api/chat/read', requireSignedIn
+app.use('/api/chat'
+[registerChatbotRoutes]
+[registerOpsRoutes]
+[registerDurableRoutes]
+[registerCenterRoute]
+app.post('/api/ops/head/run', requireRole('owner')
+app.get('/api/ops/head/latest', requireRole('owner')
+app.get('/api/ops/watchdog', requireRole('owner')
+app.get('/api/ops/head/:id', requireRole('owner')
+app.get('/api/ops/trash', requireRole('owner')
+app.post('/api/ops/trash/:id/recover', requireRole('owner')
+app.post('/api/ops/trash/purge-all', requireRole('owner')
+app.post('/api/ops/trash/:id/purge', requireRole('owner')
+app.get('/api/ops/keys-backup', requireRole('owner')
+app.post('/api/ops/keys-backup/run', requireRole('owner')
+app.get('/api/ops/incidents', requireRole('owner')
+app.get('/api/ops/repair', requireRole('owner')
+app.post('/api/ops/data-heal', requireRole('owner')
+app.get('/api/ops/live', requireRole('owner')
+app.get('/api/ops/supabase/status', requireRole('owner')
+app.post('/api/ops/supabase/bootstrap-buckets', requireRole('owner')
+app.post('/api/ops/supabase/backfill', requireRole('owner')
+app.get('/api/ops/supabase/verify', requireRole('owner')
+app.use('/api/v1/integration', integrationRouter);
+app.get('/api/v1/openapi.json'
+app.get('/api/og/product-image/:key'
+app.get('/api/public/products/:key'
+app.get('/api/public/catalog'
+app.get('/robots.txt'
+app.get('/llms.txt'
+app.get('/sitemap.xml'
+app.get('/feeds/google-shopping.xml'
+app.get('/api/og/storefront.jpg'
+app.get('/api/og/category-image/:slug'
+app.get('/api/public/categories/:slug'
+app.get('/api/owner/seo/audit', requireRole('owner')
+app.get('/p/:id'
+app.get('/product'
+app.get('/'
+app.get('/category/:slug'
+app.get('/product/:slug'
+app.get('/sw.js'
+app.use(staticGzip(distDir));
+app.use('/assets', express.static(distAssetsDir, { maxAge: '1y', immutable: true }));
+app.use('/assets', express.static(path.join(publicDir, 'assets'), { maxAge: '1d', immutable: false }));
+app.use('/guide', express.static(path.join(publicDir, 'guide'), { maxAge: '1h', immutable: false }));
+app.get('/favicon.ico'
+app.get('/manifest.webmanifest'
+app.get('/theme-init.js'
+app.use(vite.middlewares);
+app.use(staticGzip(distDir));
+app.use(express.static(distDir, { maxAge: '1h' }));
+app.use('/assets'
+app.get('*'
+app.use(opsErrorHandler);

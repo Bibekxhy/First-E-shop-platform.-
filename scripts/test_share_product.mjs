@@ -1,0 +1,13 @@
+let f=0; const ok=(c,m)=>{console.log((c?'ok   ':'FAIL ')+m); if(!c)f++;};
+globalThis.window={location:{origin:'https://shop.example'},open:()=>{}};
+const set=(nav)=>{Object.defineProperty(globalThis,'navigator',{value:nav,configurable:true});};
+const { shareProduct, productShareLink } = await import('../src/utils/shareProduct.ts');
+ok(productShareLink('a b')==='https://shop.example/product/a%20b','string key uses /product/<key> and encodes safely');
+ok(productShareLink({id:'x1',name:'Red Full Combo'})==='https://shop.example/product/red-full-combo','product object uses clean human-readable /product/<slug>');
+let got; set({share: async (d)=>{got=d;}});
+ok(await shareProduct({id:'x1',name:'Red Tee'},999,'TrendWear')==='shared' && got.url==='https://shop.example/product/red-tee' && /Rs\.\s*999/.test(got.text),'phone share sheet gets name, price and clean product slug URL');
+set({share: async ()=>{const e=new Error('c'); e.name='AbortError'; throw e;}});
+ok(await shareProduct({id:'x1',name:'T'},1)==='cancelled','closing the share sheet is not an error');
+let copied=''; set({clipboard:{writeText: async(t)=>{copied=t;}}});
+ok(await shareProduct({id:'x1',name:'T'},1)==='copied' && copied.includes('/product/t'),'no share sheet: clean product link is copied');
+console.log(f?'FAILED':'all passed'); process.exit(f?1:0);

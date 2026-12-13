@@ -1,0 +1,12 @@
+import { parseSizeChart, SIZE_CHART_PRESETS } from '../src/utils/sizeChart.ts';
+let f=0; const ok=(c,m)=>{console.log((c?'ok   ':'FAIL ')+m); if(!c)f++;};
+const t=parseSizeChart('Size | Chest | Length\nM | 38 | 27\nL | 40 | 28');
+ok(t&&t.header.length===3&&t.rows.length===2&&t.rows[1][0]==='L','parses | table');
+ok(parseSizeChart('Size,Chest\nM,38')?.rows[0][1]==='38','accepts commas');
+ok(parseSizeChart('only one line')===null && parseSizeChart('')===null && parseSizeChart(undefined)===null,'rejects empty / one line');
+ok(parseSizeChart('A\nB')===null,'rejects single column');
+ok(SIZE_CHART_PRESETS.every((p)=>parseSizeChart(p.text)),'all presets are valid');
+const big=Array.from({length:60},(_,i)=>`S${i} | ${i}`).join('\n');
+ok(parseSizeChart(big).rows.length<=20,'row limit');
+ok(parseSizeChart('H1|H2\n<b>x</b>|2').rows[0][0]==='<b>x</b>','html stays plain text (React escapes it)');
+console.log(f?'FAILED':'all passed'); process.exit(f?1:0);

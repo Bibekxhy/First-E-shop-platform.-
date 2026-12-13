@@ -1,0 +1,12 @@
+import { isExpired, isHiddenFromStaff } from '../src/server/orderExpiry.ts';
+let f=0; const ok=(c,m)=>{console.log((c?'ok   ':'FAIL ')+m); if(!c)f++;};
+const H=3600e3, now=Date.parse('2026-11-15T12:00:00Z'), ago=(h)=>new Date(now-h*H).toISOString();
+const done=(h)=>({status:'completed',deliveredAt:ago(h)}), canc=(h)=>({status:'cancelled',cancelledAt:ago(h)});
+ok(!isExpired(canc(23),now) && isExpired(canc(25),now),'cancelled: deleted for everyone after 24 hours');
+ok(!isHiddenFromStaff(canc(23),now) && isHiddenFromStaff(canc(25),now),'cancelled: manager stops seeing it after 24 hours');
+ok(!isHiddenFromStaff(done(23),now) && isHiddenFromStaff(done(25),now),'completed: manager / owner stop seeing it after 24 hours');
+ok(!isExpired(done(25),now) && !isExpired(done(24*6),now),'completed: the customer still has it after 1 to 6 days');
+ok(isExpired(done(24*7+1),now),'completed: gone for the customer after 7 days');
+for (const st of ['pending','accepted','out_for_delivery']) ok(!isExpired({status:st,createdAt:ago(500)},now)&&!isHiddenFromStaff({status:st,createdAt:ago(500)},now),st+' orders are never removed');
+ok(!isExpired({status:'rejected',stockHold:{},rejectedAt:ago(500)},now),'Stock pending is never removed');
+console.log(f?'FAILED':'all passed'); process.exit(f?1:0);

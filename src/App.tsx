@@ -1,0 +1,662 @@
+import React, { Suspense } from 'react';
+import {
+  lazyDefault,
+  lazyNamed
+} from './utils/lazyRetry';
+import { smartAgent } from './services/SmartAgent';
+import { installGlobalAnimationEndCleanup } from './utils/animations';
+import {
+  HeaderSkeleton,
+  ModalLoadingSkeleton,
+  OrdersHubSkeleton,
+  OwnerHubSkeleton,
+  SharedCollectionSkeleton,
+  StorefrontPageSkeleton,
+} from './components/SkeletonLoaders';
+
+const StaffModals = lazyDefault(() => import('./components/StaffModals'));
+
+const StoreHeader = lazyNamed(() => import('./components/StoreHeader'), 'StoreHeader');
+const ProductCatalog = lazyNamed(() => import('./components/ProductCatalog'), 'ProductCatalog');
+const SharedProductView = lazyNamed(() => import('./components/SharedProductView'), 'SharedProductView');
+const SharedCategoryView = lazyNamed(() => import('./components/SharedCategoryView'), 'SharedCategoryView');
+const OwnerHubPortal = lazyNamed(() => import('./components/OwnerHubPortal'), 'OwnerHubPortal');
+const CustomerServicePortal = lazyNamed(() => import('./components/CustomerServicePortal'), 'CustomerServicePortal');
+const PayReturnNotice = lazyNamed(() => import('./payments/PayReturnNotice'), 'PayReturnNotice');
+const OrderConfirmModal = lazyNamed(() => import('./components/OrderConfirmModal'), 'OrderConfirmModal');
+const OrderManagementModal = lazyNamed(() => import('./components/OrderManagementModal'), 'OrderManagementModal');
+const ImageZoomModal = lazyNamed(() => import('./components/ImageZoomModal'), 'ImageZoomModal');
+const SlideMenuDrawer = lazyNamed(() => import('./components/SlideMenuDrawer'), 'SlideMenuDrawer');
+const HomeThemeModal = lazyNamed(() => import('./components/HomeThemeModal'), 'HomeThemeModal');
+const CustomerDirectChatModal = lazyNamed(() => import('./components/DirectMessageModal'), 'CustomerDirectChatModal');
+const ManagerMessageBoxModal = lazyNamed(() => import('./components/DirectMessageModal'), 'ManagerMessageBoxModal');
+const EditProfileModal = lazyNamed(() => import('./components/EditProfileModal'), 'EditProfileModal');
+const EditProductModal = lazyNamed(() => import('./components/EditProductModal'), 'EditProductModal');
+const CustomerOrdersModal = lazyNamed(() => import('./components/CustomerOrdersModal'), 'CustomerOrdersModal');
+const DeleteConfirmModal = lazyNamed(() => import('./components/DeleteConfirmModal'), 'DeleteConfirmModal');
+const AddProductModal = lazyNamed(() => import('./components/AddProductModal'), 'AddProductModal');
+const AddGroupProductModal = lazyNamed(() => import('./components/AddGroupProductModal'), 'AddGroupProductModal');
+const GroupFloatingModal = lazyNamed(() => import('./components/GroupFloatingModal'), 'GroupFloatingModal');
+const OrderNotificationBanner = lazyNamed(() => import('./components/OrderNotificationBanner'), 'OrderNotificationBanner');
+const SessionReplacedNotice = lazyNamed(() => import('./components/SessionReplacedNotice'), 'SessionReplacedNotice');
+const SessionBlacklistedNotice = lazyNamed(() => import('./components/SessionBlacklistedNotice'), 'SessionBlacklistedNotice');
+const GuideVideoModal = lazyNamed(() => import('./components/GuideVideoModal'), 'GuideVideoModal');
+
+class ChunkErrorBoundary extends React.Component<
+  { children: React.ReactNode; silent?: boolean; storageKey?: string },
+  { hasError: boolean }
+> {
+  private mounted = false;
+
+  constructor(props: { children: React.ReactNode; silent?: boolean; storageKey?: string }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  override componentDidMount() {
+    this.mounted = true;
+  }
+
+  override componentWillUnmount() {
+    this.mounted = false;
+    smartAgent.clearBoundaryState(this.props.storageKey || 'np_app_chunk_reload');
+  }
+
+  override componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
+    const boundaryKey = this.props.storageKey || 'np_app_chunk_reload';
+    smartAgent.reportBoundaryError({
+      error,
+      componentStack: errorInfo?.componentStack || undefined,
+      boundaryKey,
+      resetBoundary: () => {
+        if (this.mounted) {
+          this.setState({ hasError: false });
+        }
+      }
+    });
+  }
+
+  override render() {
+    if (this.state.hasError) {
+      if (this.props.silent) return null;
+      return (
+        <div className="min-h-screen flex items-center justify-center p-6 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+          <div className="max-w-sm w-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl p-6 text-center space-y-3">
+            <h2 className="text-base font-bold">Page failed to load</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              A view could not be fetched right now. Please reload to reconnect cleanly.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                smartAgent.resetPatternForManualReload(this.props.storageKey || 'np_app_chunk_reload');
+                window.location.reload();
+              }}
+              className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer transition-colors"
+            >
+              Reload Page
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+import { StoreProvider, useStore } from './context/StoreContext';
+import { WelcomeScreen } from './components/WelcomeScreen';
+import { SquareCropHost } from './components/SquareCropHost';
+import { FlyToBagLayer } from './components/FlyToBagLayer';
+import { InboxToaster, OrderRefusedToast } from './components/CustomerInbox';
+import { readView, writeView } from './utils/viewState';
+import { extractProductSlugFromPathname } from './utils/productSlug';
+import { extractCategorySlugFromPathname } from './utils/categorySlug';
+import { resolvePageDecor } from './data/pageDecorThemes';
+import { PageDecorAtmosphere } from './components/PageDecorAtmosphere';
+import { CUSTOMER_GUIDE_VIDEO, OWNER_GUIDE_VIDEO, type GuideVideoVariant } from './data/guideVideo';
+
+const CustomerAuthModal = lazyNamed(() => import('./components/CustomerAuthModal'), 'CustomerAuthModal');
+const CustomerSetupGate = lazyNamed(() => import('./components/CustomerSecurity'), 'CustomerSetupGate');
+const OwnerAuthModal = lazyNamed(() => import('./components/OwnerAuthModal'), 'OwnerAuthModal');
+const ServiceAuthModal = lazyNamed(() => import('./components/ServiceAuthModal'), 'ServiceAuthModal');
+const ChatbotWidget = lazyNamed(() => import('./chatbot/ChatbotWidget'), 'ChatbotWidget');
+
+const hasSharedProductRoute = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  if (extractProductSlugFromPathname(window.location.pathname)) return true;
+  try {
+    const sp = new URLSearchParams(window.location.search);
+    return Boolean((sp.get('p') || sp.get('product') || sp.get('id') || '').trim());
+  } catch {
+    return false;
+  }
+};
+
+const hasSharedCategoryRoute = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  return Boolean(extractCategorySlugFromPathname(window.location.pathname));
+};
+
+const PortalLoadingFallback: React.FC = () => <StorefrontPageSkeleton />;
+
+const ThemeHost: React.FC = () => {
+  const { isThemeOpen, setIsThemeOpen, isOwnerLoggedIn } = useStore();
+  return isThemeOpen && isOwnerLoggedIn ? (
+    <Suspense fallback={<ModalLoadingSkeleton label="Loading theme settings" />}>
+      <HomeThemeModal onClose={() => setIsThemeOpen(false)} />
+    </Suspense>
+  ) : null;
+};
+
+/** Remembers how far down the page the person was and scrolls back there after a refresh (once the hub is on screen again). */
+const ScrollKeeper: React.FC = () => {
+  const { currentScreen, activePortal, authChecked } = useStore();
+  const key = `scroll_${activePortal}`;
+  const restored = React.useRef(false);
+  React.useEffect(() => {
+    if (currentScreen !== 'store' || !authChecked) return;
+    let t: number | null = null;
+    const save = () => { if (t) return; t = window.setTimeout(() => { t = null; if (restored.current || window.scrollY > 0) writeView(key, Math.round(window.scrollY)); }, 250); };
+    window.addEventListener('scroll', save, { passive: true });
+    return () => { window.removeEventListener('scroll', save); if (t) window.clearTimeout(t); };
+  }, [currentScreen, authChecked, key]);
+  React.useEffect(() => {
+    if (restored.current || currentScreen !== 'store' || !authChecked) return;
+    const target = readView<number>(key, 0, (v) => typeof v === 'number' && v >= 0);
+    if (!target || window.scrollY > 10) { restored.current = true; return; }
+    let tries = 0;
+    let cancelled = false;
+    const cancel = () => {
+      cancelled = true;
+      restored.current = true;
+      window.clearInterval(id);
+      cleanupListeners();
+    };
+    const onUserInteract = () => cancel();
+    const cleanupListeners = () => {
+      window.removeEventListener('wheel', onUserInteract);
+      window.removeEventListener('touchstart', onUserInteract);
+      window.removeEventListener('pointerdown', onUserInteract);
+      window.removeEventListener('keydown', onUserInteract);
+    };
+    window.addEventListener('wheel', onUserInteract, { passive: true, once: true });
+    window.addEventListener('touchstart', onUserInteract, { passive: true, once: true });
+    window.addEventListener('pointerdown', onUserInteract, { passive: true, once: true });
+    window.addEventListener('keydown', onUserInteract, { passive: true, once: true });
+    const id = window.setInterval(() => { // the page fills in a little after it opens: wait until it is tall enough
+      if (cancelled || window.scrollY > 10) { cancel(); return; }
+      tries++;
+      const tall = document.documentElement.scrollHeight - window.innerHeight;
+      if (tall >= target - 4 || tries > 12) {
+        window.scrollTo(0, Math.min(target, Math.max(0, tall)));
+        cancel();
+      }
+    }, 100);
+    return () => {
+      window.clearInterval(id);
+      cleanupListeners();
+    };
+  }, [currentScreen, authChecked, key]);
+  return null;
+};
+
+// Shared product deep links (/product/:slug, /?p=ID, /?product=ID) are handled by SharedProductView.
+
+// Opens the customer's orders from the "please share your location" notification (/?locate=ORDERID): sign in first if needed
+const LocateLinkOpener: React.FC = () => {
+  const { isCustomerAuthenticated, setIsCustomerAuthOpen, setActivePortal, setIsCustomerOrdersOpen, isOwnerLoggedIn, isServiceLoggedIn } = useStore();
+  const wantedRef = React.useRef<string | null>(null);
+  const askedLoginRef = React.useRef(false);
+  if (wantedRef.current === null) {
+    try { wantedRef.current = new URLSearchParams(window.location.search).get('locate') || ''; } catch { wantedRef.current = ''; }
+  }
+  React.useEffect(() => {
+    if (!wantedRef.current || isOwnerLoggedIn || isServiceLoggedIn) return;
+    if (!isCustomerAuthenticated) {
+      if (!askedLoginRef.current) { askedLoginRef.current = true; setActivePortal('customer'); setIsCustomerAuthOpen(true); }
+      return;
+    }
+    wantedRef.current = '';
+    setActivePortal('customer');
+    setIsCustomerOrdersOpen(true);
+    try { const u = new URL(window.location.href); u.searchParams.delete('locate'); window.history.replaceState({}, '', u.pathname + u.search + u.hash); } catch { /* ignore */ }
+  }, [isCustomerAuthenticated, isOwnerLoggedIn, isServiceLoggedIn]);
+  return null;
+};
+
+const StoreRoot: React.FC = () => {
+  const {
+    currentScreen,
+    authChecked,
+    activePortal,
+    settings,
+    currentCustomer,
+    isCustomerAuthenticated,
+    isOwnerLoggedIn,
+    isServiceLoggedIn,
+    sessionReplaced,
+    sessionBlacklisted,
+    setCurrentScreen,
+    setActivePortal,
+    isCustomerAuthOpen,
+    isOwnerAuthOpen,
+    orderTargetItem,
+    isOrderManagerOpen,
+    isCustomerOrdersOpen,
+    zoomedImage,
+    isSlideMenuOpen,
+    isCategorySaleOpen,
+    isThemeOpen,
+    isEditProfileOpen,
+    editingItem,
+    isStoreCustomizerOpen,
+    pendingDeleteProduct,
+    isAddProductOpen,
+    isAddGroupOpen,
+    floatingGroup,
+    isServiceAuthOpen,
+    isManageTitlesOpen,
+    isDataResetModalOpen,
+    isOwnerProfileOpen,
+    isCustomerChatOpen,
+    isManagerChatOpen,
+    isPromoCodesOpen,
+    setOrderTargetItem,
+    setIsCustomerAuthOpen,
+    setSearchQuery
+  } = useStore();
+
+  const [activeGuideVariant, setActiveGuideVariant] = React.useState<GuideVideoVariant | null>(null);
+  const isGuideVideoOpen = activeGuideVariant !== null;
+  const [hasPayReturn] = React.useState<boolean>(() => {
+    try { return new URLSearchParams(window.location.search).has('pay'); } catch { return false; }
+  });
+
+  React.useEffect(() => {
+    const openGuide = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ variant?: GuideVideoVariant }>).detail;
+      const requested: GuideVideoVariant = detail?.variant === 'owner' ? 'owner' : 'customer';
+      if (requested === 'owner' && !isOwnerLoggedIn) return;
+      setActiveGuideVariant(requested);
+    };
+    window.addEventListener('np-open-guide-video', openGuide);
+    return () => window.removeEventListener('np-open-guide-video', openGuide);
+  }, [isOwnerLoggedIn]);
+
+  React.useEffect(() => {
+    if (activeGuideVariant === 'owner' && !isOwnerLoggedIn) {
+      setActiveGuideVariant(null);
+    }
+  }, [activeGuideVariant, isOwnerLoggedIn]);
+  const [isProductRoute, setIsProductRoute] = React.useState<boolean>(() => hasSharedProductRoute());
+  const [isCategoryRoute, setIsCategoryRoute] = React.useState<boolean>(() => hasSharedCategoryRoute());
+
+  React.useEffect(() => {
+    const syncRoutes = () => {
+      setIsProductRoute(hasSharedProductRoute());
+      setIsCategoryRoute(hasSharedCategoryRoute());
+    };
+    window.addEventListener('popstate', syncRoutes);
+    window.addEventListener('np-product-route-change', syncRoutes);
+    window.addEventListener('np-category-route-change', syncRoutes);
+    return () => {
+      window.removeEventListener('popstate', syncRoutes);
+      window.removeEventListener('np-product-route-change', syncRoutes);
+      window.removeEventListener('np-category-route-change', syncRoutes);
+    };
+  }, []);
+
+  // Support Google WebSite SearchAction (/?q=...) seamlessly
+  React.useEffect(() => {
+    try {
+      const q = new URLSearchParams(window.location.search).get('q')?.trim();
+      if (q) setSearchQuery(q);
+    } catch {
+      /* ignore */
+    }
+  }, [setSearchQuery]);
+
+  const isStaffSession = isOwnerLoggedIn || isServiceLoggedIn;
+  const isModalActive = Boolean(
+    isCustomerAuthOpen ||
+    isOwnerAuthOpen ||
+    orderTargetItem ||
+    isOrderManagerOpen ||
+    isCustomerOrdersOpen ||
+    zoomedImage ||
+    isSlideMenuOpen ||
+    (isCategorySaleOpen && isOwnerLoggedIn) ||
+    (isThemeOpen && isOwnerLoggedIn) ||
+    isEditProfileOpen ||
+    editingItem ||
+    (isStoreCustomizerOpen && isStaffSession) ||
+    pendingDeleteProduct ||
+    isAddProductOpen ||
+    isAddGroupOpen ||
+    floatingGroup ||
+    isServiceAuthOpen ||
+    (isManageTitlesOpen && isStaffSession) ||
+    (isDataResetModalOpen && isStaffSession) ||
+    (isOwnerProfileOpen && isStaffSession) ||
+    (isCustomerChatOpen && Boolean(currentCustomer)) ||
+    isManagerChatOpen ||
+    (isPromoCodesOpen && isOwnerLoggedIn) ||
+    isGuideVideoOpen
+  );
+
+  // Lock body scroll when any modal overlay or portal dialog is active
+  React.useEffect(() => {
+    if (isModalActive) {
+      document.body.dataset.npAppModalOpen = 'true';
+      document.body.classList.add('overflow-hidden');
+    } else {
+      delete document.body.dataset.npAppModalOpen;
+      if (document.body.dataset.npOwnerToolOpen !== 'true' && document.body.dataset.npFullViewOpen !== 'true') {
+        document.body.classList.remove('overflow-hidden');
+      }
+    }
+    return () => {
+      delete document.body.dataset.npAppModalOpen;
+      if (document.body.dataset.npOwnerToolOpen !== 'true' && document.body.dataset.npFullViewOpen !== 'true') {
+        document.body.classList.remove('overflow-hidden');
+      }
+    };
+  }, [isModalActive]);
+
+  // Clear finished entrance animation classes on animationend/animationcancel to free will-change layers
+  React.useEffect(() => {
+    return installGlobalAnimationEndCleanup();
+  }, []);
+
+  // Route Guard: enforce that all portals can never be accessed without genuine authenticated sessions
+  React.useEffect(() => {
+    if (!authChecked) return; // after a refresh wait for the server to confirm the login before deciding
+    if (activePortal === 'customer') {
+      if (currentScreen === 'store' && !isCustomerAuthenticated) {
+        setCurrentScreen('welcome');
+      }
+    } else if (activePortal === 'owner') {
+      if (!isOwnerLoggedIn && currentScreen === 'store') {
+        setCurrentScreen('welcome');
+        setActivePortal('customer');
+      }
+    } else if (activePortal === 'service') {
+      if (!isServiceLoggedIn && currentScreen === 'store') {
+        setCurrentScreen('welcome');
+        setActivePortal('customer');
+      }
+    }
+  }, [authChecked, currentScreen, activePortal, isCustomerAuthenticated, isOwnerLoggedIn, isServiceLoggedIn, setCurrentScreen, setActivePortal]);
+
+  // If a logged-out visitor clicks Order from any product modal/gallery, prompt standard Sign In
+  React.useEffect(() => {
+    if (orderTargetItem && !isCustomerAuthenticated && !isOwnerLoggedIn && !isServiceLoggedIn) {
+      setOrderTargetItem(null);
+      setIsCustomerAuthOpen(true);
+    }
+  }, [orderTargetItem, isCustomerAuthenticated, isOwnerLoggedIn, isServiceLoggedIn, setOrderTargetItem, setIsCustomerAuthOpen]);
+
+  const isPortalAllowed =
+    (activePortal === 'customer' && isCustomerAuthenticated) ||
+    (activePortal === 'owner' && isOwnerLoggedIn) ||
+    (activePortal === 'service' && isServiceLoggedIn);
+
+  const needsCustomerSetup = Boolean(
+    currentCustomer &&
+    isCustomerAuthenticated &&
+    (!currentCustomer.hasLoginPin || !currentCustomer.email)
+  );
+
+  return (
+    <div className="min-h-screen bg-[#e5e7eb] dark:bg-[#121316] text-slate-900 dark:text-slate-100 font-sans transition-colors duration-150 flex flex-col relative">
+      {/* Real-time Order Notification Banner & Customer Inbox */}
+      {isCustomerAuthenticated && (
+        <>
+          <ChunkErrorBoundary silent storageKey="np_order_banner_chunk_reload">
+            <Suspense fallback={null}>
+              <OrderNotificationBanner />
+            </Suspense>
+          </ChunkErrorBoundary>
+          <InboxToaster />
+        </>
+      )}
+      {/* Refusal notices (late staff taps, stale catalog saves) are shown to owner and managers too */}
+      <OrderRefusedToast />
+      {sessionReplaced && (
+        <ChunkErrorBoundary silent storageKey="np_session_notice_chunk_reload">
+          <Suspense fallback={null}>
+            <SessionReplacedNotice />
+          </Suspense>
+        </ChunkErrorBoundary>
+      )}
+      {sessionBlacklisted && (
+        <ChunkErrorBoundary silent storageKey="np_session_blacklist_chunk_reload">
+          <Suspense fallback={null}>
+            <SessionBlacklistedNotice />
+          </Suspense>
+        </ChunkErrorBoundary>
+      )}
+      <ScrollKeeper />
+
+      {isProductRoute ? (
+        <Suspense fallback={<StorefrontPageSkeleton withHeader />}>
+          <SharedProductView />
+        </Suspense>
+      ) : isCategoryRoute ? (
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950">
+              <HeaderSkeleton />
+              <div className="max-w-6xl w-full mx-auto px-4 py-6 sm:py-8">
+                <SharedCollectionSkeleton />
+              </div>
+            </div>
+          }
+        >
+          <SharedCategoryView />
+        </Suspense>
+      ) : !authChecked && currentScreen === 'store' ? (
+        <StorefrontPageSkeleton withHeader />
+      ) : currentScreen === 'welcome' || !isPortalAllowed ? (
+        <WelcomeScreen />
+      ) : (() => {
+        const customerDecor =
+          activePortal === 'customer' && isCustomerAuthenticated
+            ? resolvePageDecor(settings)
+            : null;
+        const customerEffDark = Boolean(customerDecor?.forceDark || settings.theme === 'dark');
+
+        return (
+          <div className={`flex-1 flex flex-col ${customerDecor?.forceDark ? 'dark' : ''}`}>
+            <Suspense fallback={<HeaderSkeleton />}>
+              <StoreHeader />
+            </Suspense>
+            {/* Active Portal Views: Customer, Owner, Customer Service */}
+            {activePortal === 'customer' && isCustomerAuthenticated && customerDecor && (
+              <main
+                className={`relative flex-1 flex flex-col transition-colors ${
+                  customerDecor.forceDark
+                    ? 'bg-[#09090f] text-slate-100'
+                    : 'bg-[#f8fafc] dark:bg-[#111827]'
+                }`}
+                style={
+                  customerDecor.active
+                    ? {
+                        backgroundImage: customerEffDark
+                          ? customerDecor.theme.pageBgDark
+                          : customerDecor.theme.pageBgLight,
+                      }
+                    : undefined
+                }
+              >
+                <PageDecorAtmosphere
+                  theme={customerDecor.theme}
+                  active={customerDecor.active}
+                  effectLevel={customerDecor.effectLevel}
+                  variant="fixed"
+                />
+                <div className="relative z-10 flex-1 flex flex-col">
+                  <Suspense fallback={<PortalLoadingFallback />}>
+                    <ProductCatalog />
+                  </Suspense>
+                </div>
+              </main>
+            )}
+
+          {activePortal === 'owner' && isOwnerLoggedIn && (
+            <main className="flex-1 bg-[#f4f6f9] dark:bg-[#090d16] flex flex-col">
+              <Suspense fallback={<OwnerHubSkeleton />}>
+                <OwnerHubPortal />
+              </Suspense>
+            </main>
+          )}
+
+          {activePortal === 'service' && isServiceLoggedIn && (
+            <main className="flex-1 bg-slate-100 dark:bg-slate-950 flex flex-col">
+              <Suspense fallback={<OrdersHubSkeleton />}>
+                <CustomerServicePortal />
+              </Suspense>
+            </main>
+          )}
+        </div>
+        );
+      })()}
+
+      {/* Global Modals (lazy-loaded on demand to eliminate startup HTTP waterfalls) */}
+      <SquareCropHost />
+      <LocateLinkOpener />
+      {hasPayReturn && (
+        <Suspense fallback={null}>
+          <PayReturnNotice />
+        </Suspense>
+      )}
+      {isCustomerAuthOpen && (
+        <Suspense fallback={<ModalLoadingSkeleton label="Loading sign in" />}>
+          <CustomerAuthModal />
+        </Suspense>
+      )}
+      {needsCustomerSetup && (
+        <Suspense fallback={<ModalLoadingSkeleton label="Loading account setup" />}>
+          <CustomerSetupGate />
+        </Suspense>
+      )}
+      {isOwnerAuthOpen && (
+        <Suspense fallback={<ModalLoadingSkeleton label="Loading owner sign in" />}>
+          <OwnerAuthModal />
+        </Suspense>
+      )}
+      {orderTargetItem && isCustomerAuthenticated && (
+        <Suspense fallback={<ModalLoadingSkeleton label="Loading order confirmation" />}>
+          <OrderConfirmModal />
+        </Suspense>
+      )}
+      {isOrderManagerOpen && (
+        <Suspense fallback={<ModalLoadingSkeleton label="Loading order manager" />}>
+          <OrderManagementModal />
+        </Suspense>
+      )}
+      {isCustomerOrdersOpen && (
+        <Suspense fallback={<ModalLoadingSkeleton label="Loading your orders" />}>
+          <CustomerOrdersModal />
+        </Suspense>
+      )}
+      {zoomedImage && (
+        <Suspense fallback={<ModalLoadingSkeleton label="Loading product preview" />}>
+          <ImageZoomModal />
+        </Suspense>
+      )}
+      {currentScreen === 'store' && isPortalAllowed && !isProductRoute && !isCategoryRoute && (
+        <Suspense fallback={null}>
+          <SlideMenuDrawer />
+        </Suspense>
+      )}
+      <ThemeHost />
+      {isEditProfileOpen && (
+        <Suspense fallback={<ModalLoadingSkeleton label="Loading profile settings" />}>
+          <EditProfileModal />
+        </Suspense>
+      )}
+      {editingItem && (
+        <Suspense fallback={<ModalLoadingSkeleton label="Loading product editor" />}>
+          <EditProductModal />
+        </Suspense>
+      )}
+      {pendingDeleteProduct && (
+        <Suspense fallback={<ModalLoadingSkeleton label="Loading confirmation" />}>
+          <DeleteConfirmModal />
+        </Suspense>
+      )}
+      {isAddProductOpen && (
+        <Suspense fallback={<ModalLoadingSkeleton label="Loading product uploader" />}>
+          <AddProductModal />
+        </Suspense>
+      )}
+      {isAddGroupOpen && (
+        <Suspense fallback={<ModalLoadingSkeleton label="Loading group uploader" />}>
+          <AddGroupProductModal />
+        </Suspense>
+      )}
+      {floatingGroup && (
+        <Suspense fallback={<ModalLoadingSkeleton label="Loading product group" />}>
+          <GroupFloatingModal />
+        </Suspense>
+      )}
+      {isServiceAuthOpen && (
+        <Suspense fallback={<ModalLoadingSkeleton label="Loading manager sign in" />}>
+          <ServiceAuthModal />
+        </Suspense>
+      )}
+      {(isOwnerLoggedIn || isServiceLoggedIn) && (
+        <ChunkErrorBoundary silent storageKey="np_staff_chunk_reload">
+          <Suspense fallback={null}>
+            <StaffModals />
+          </Suspense>
+        </ChunkErrorBoundary>
+      )}
+      {currentScreen === 'store' && activePortal === 'customer' && isCustomerAuthenticated && !settings.hideChatbot && (
+        <Suspense fallback={null}>
+          <ChatbotWidget />
+        </Suspense>
+      )}
+      {isCustomerChatOpen && (
+        <Suspense fallback={<ModalLoadingSkeleton label="Loading messages" />}>
+          <CustomerDirectChatModal />
+        </Suspense>
+      )}
+      {isManagerChatOpen && (
+        <Suspense fallback={<ModalLoadingSkeleton label="Loading message box" />}>
+          <ManagerMessageBoxModal />
+        </Suspense>
+      )}
+      {activeGuideVariant && (
+        <Suspense fallback={<ModalLoadingSkeleton label="Loading guide video" />}>
+          <GuideVideoModal
+            key={activeGuideVariant}
+            guide={activeGuideVariant === 'owner' ? OWNER_GUIDE_VIDEO : CUSTOMER_GUIDE_VIDEO}
+            onClose={() => setActiveGuideVariant(null)}
+          />
+        </Suspense>
+      )}
+      <FlyToBagLayer />
+    </div>
+  );
+};
+
+export default function App() {
+  React.useEffect(() => {
+    return smartAgent.start();
+  }, []);
+
+  return (
+    <ChunkErrorBoundary storageKey="np_app_chunk_reload">
+      <StoreProvider>
+        <StoreRoot />
+      </StoreProvider>
+    </ChunkErrorBoundary>
+  );
+}

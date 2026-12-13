@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["server.ts", "src/server/**/*.ts", "src/db/**/*.ts", "src/ops/**/*.ts", "src/auth/**/*.ts", "src/storage/**/*.ts", "src/push/**/*.ts", "src/payments/**/*.ts", "src/integration/**/*.ts", "src/chatbot/server/**/*.ts"]
+}

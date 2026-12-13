@@ -1,0 +1,1240 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  X,
+  Heart,
+  ShoppingCart,
+  Copy,
+  Check,
+  MessageCircle,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  Maximize2,
+  ChevronLeft,
+  ChevronRight,
+  Plus,
+  Camera,
+  Trash2,
+  Loader2,
+  Edit3,
+  Layers,
+  Share2
+} from 'lucide-react';
+import { useStore } from '../context/StoreContext';
+import { useFavourites } from '../hooks/useFavourites';
+import { useLongPress } from '../hooks/useLongPress';
+import { productWhatsAppLink, openProductWhatsApp } from '../utils/whatsapp';
+import { shareProduct } from '../utils/shareProduct';
+import { CompressingReader } from '../utils/image';
+import { comboTotal, MAX_COMBO_PARTS } from '../utils/combo';
+import { anglesOf, backOf } from '../utils/sides';
+import { HeartBurst } from './HeartBurst';
+import { usePinchZoom } from '../hooks/usePinchZoom';
+import type { ComboPart, ProductItem } from '../types/store';
+
+interface Props {
+  product: ProductItem;
+  onClose: () => void;
+  initialPartIndex?: number;
+}
+
+interface PendingPartDraft {
+  id: string;
+  imageUrl: string;
+  priceText: string;
+  partName: string;
+}
+
+const MAX_ZOOM = 4.5;
+
+const readImageFile = (file: File): Promise<string> =>
+  new Promise((resolve) => {
+    const reader = new CompressingReader();
+    reader.onloadend = () => resolve((reader.result as string) || '');
+    reader.readAsDataURL(file);
+  });
+
+/**
+ * Combo Detail Modal:
+ * - Consolidated zero-scroll layout: live preview + organized Full Set & individual parts + price + Order bar all stay in view together.
+ * - Desktop (md+): two-column contiguous PDP split (Preview left, Full Set + Parts grid + Order CTA right).
+ * - Mobile (< md): compact top preview + dedicated Full Set anchor + horizontal piece strip + pinned Order bar in one screen.
+ */
+export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPartIndex }) => {
+  const {
+    groups,
+    getPriceInfo,
+    activePortal,
+    isOwnerLoggedIn,
+    setOrderTargetItem,
+    setEditingItem,
+    updateItem,
+    replaceProductImage,
+    replaceProductBack,
+    settings,
+    currentCustomer,
+    isCustomerAuthenticated
+  } = useStore();
+  const { isFavourite, toggleFavourite } = useFavourites();
+
+  const [copied, setCopied] = useState(false);
+  const [heartBurstKey, setHeartBurstKey] = useState(0);
+  const [selectedPartIndex, setSelectedPartIndex] = useState<number | null>(
+    typeof initialPartIndex === 'number' && initialPartIndex >= 0 ? initialPartIndex : null
+  );
+  const [mainAngleIdx, setMainAngleIdx] = useState(0);
+  const [busyOwnerAction, setBusyOwnerAction] = useState(false);
+  const [pendingParts, setPendingParts] = useState<PendingPartDraft[]>([]);
+  const [waPhotoNote, setWaPhotoNote] = useState<string | null>(null);
+
+  // Resolve live product from StoreContext so Owner Hub edits reflect immediately
+  const liveProduct = useMemo(() => {
+    for (const grp of groups) {
+      const found = (grp.items || []).find((it) => it && it.id === product.id);
+      if (found) return found;
+    }
+    return product;
+  }, [groups, product]);
+
+  useEffect(() => {
+    setSelectedPartIndex(
+      typeof initialPartIndex === 'number' && initialPartIndex >= 0 ? initialPartIndex : null
+    );
+    setMainAngleIdx(0);
+    setPendingParts([]);
+  }, [product.id, initialPartIndex]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  useEffect(() => {
+    if (heartBurstKey <= 0) return;
+    const t = window.setTimeout(() => setHeartBurstKey(0), 650);
+    return () => window.clearTimeout(t);
+  }, [heartBurstKey]);
+
+  const isOwner = activePortal === 'owner' || isOwnerLoggedIn;
+  const isCustomer = activePortal === 'customer' && !isOwnerLoggedIn;
+  const parts = liveProduct.comboParts || [];
+  const mainAngles = anglesOf(liveProduct, 0);
+  const mainBackUrl = backOf(liveProduct, 0);
+  const safeMainAngleIdx = mainAngles.length > 0 ? mainAngleIdx % mainAngles.length : 0;
+
+  const safeSelectedIdx =
+    selectedPartIndex !== null && selectedPartIndex >= 0 && selectedPartIndex < parts.length
+      ? selectedPartIndex
+      : null;
+  const selectedPart = safeSelectedIdx !== null ? parts[safeSelectedIdx] : null;
+
+  const comboInfo = getPriceInfo(liveProduct);
+  const activePriceInfo = selectedPart
+    ? getPriceInfo({ ...liveProduct, id: undefined, price: selectedPart.price })
+    : comboInfo;
+  const activeOriginalPrice = selectedPart ? selectedPart.price : liveProduct.price;
+  const activeImageUrl = selectedPart
+    ? selectedPart.imageUrl
+    : (mainAngles[safeMainAngleIdx]?.url || liveProduct.imageUrl);
+  const partName = selectedPart?.name?.trim() || '';
+
+  const saved = isFavourite(liveProduct.id);
+  const inStock = !liveProduct.isOutOfStock;
+  const canCycleMainAngles = selectedPart === null && mainAngles.length > 1;
+  const canOpenFullView = isCustomer;
+
+  const cancelLongPressRef = useRef<() => void>(() => {});
+  const zoomToPointRef = useRef<(s: number, cx: number, cy: number, animate?: boolean) => void>(() => {});
+
+  const handlePrevAngle = useCallback(
+    (e?: React.MouseEvent) => {
+      if (e) e.stopPropagation();
+      if (mainAngles.length <= 1) return;
+      setMainAngleIdx((prev) => (prev - 1 + mainAngles.length) % mainAngles.length);
+    },
+    [mainAngles.length]
+  );
+
+  const handleNextAngle = useCallback(
+    (e?: React.MouseEvent) => {
+      if (e) e.stopPropagation();
+      if (mainAngles.length <= 1) return;
+      setMainAngleIdx((prev) => (prev + 1) % mainAngles.length);
+    },
+    [mainAngles.length]
+  );
+
+  const handleStageSingleTap = useCallback(
+    (clientX: number, clientY: number) => {
+      if (canCycleMainAngles) {
+        setMainAngleIdx((prev) => (prev + 1) % mainAngles.length);
+        return;
+      }
+      zoomToPointRef.current(2.5, clientX, clientY, true);
+    },
+    [canCycleMainAngles, mainAngles.length]
+  );
+
+  const {
+    stageRef,
+    contentRef,
+    zoomLabelRef,
+    zoom: scale,
+    isZoomed,
+    isDragging,
+    contentStyle,
+    zoomIn: handleZoomIn,
+    zoomOut: handleZoomOut,
+    resetZoom: resetPinchZoom,
+    zoomToPoint
+  } = usePinchZoom<HTMLDivElement, HTMLImageElement>({
+    maxScale: MAX_ZOOM,
+    doubleTapScale: 2.5,
+    pinchGain: 1.18,
+    enableHorizontalSwipe: canCycleMainAngles,
+    preferSingleTapAt1x: true,
+    onSingleTap: handleStageSingleTap,
+    onSwipe: (dir) => {
+      if (dir === 1) handleNextAngle();
+      else handlePrevAngle();
+    },
+    onGestureStart: () => {
+      cancelLongPressRef.current();
+    },
+    resetKey: `${liveProduct.id}:${selectedPart?.id || 'full'}:${safeMainAngleIdx}:${activeImageUrl}`
+  });
+  zoomToPointRef.current = zoomToPoint;
+
+  const resetZoom = useCallback(() => {
+    resetPinchZoom(true);
+  }, [resetPinchZoom]);
+
+  const handleOpenFullView = useCallback(() => {
+    if (!canOpenFullView) return;
+    const targetIdx = selectedPart === null ? safeMainAngleIdx : 0;
+    resetPinchZoom(false);
+    onClose();
+    window.dispatchEvent(
+      new CustomEvent('np-open-full-view', {
+        detail: {
+          productId: liveProduct.id,
+          initialImageIndex: targetIdx,
+          skipDelay: true
+        }
+      })
+    );
+  }, [canOpenFullView, selectedPart, safeMainAngleIdx, resetPinchZoom, onClose, liveProduct.id]);
+
+  const {
+    holdingKey: viewerHoldingKey,
+    getHandlers: getViewerLongPressHandlers,
+    cancel: cancelViewerLongPress
+  } = useLongPress<'combo-viewer'>(
+    () => {
+      handleOpenFullView();
+    },
+    {
+      delayMs: 420,
+      moveTolerancePx: 10,
+      ignoreInteractiveChildren: true,
+      enabled: canOpenFullView && !isZoomed
+    }
+  );
+  cancelLongPressRef.current = cancelViewerLongPress;
+  const viewerLongPressHandlers = getViewerLongPressHandlers('combo-viewer');
+
+  const copyName = async () => {
+    try {
+      await navigator.clipboard.writeText(liveProduct.name);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1400);
+    } catch {
+      /* clipboard blocked */
+    }
+  };
+
+  const handleOrderClick = () => {
+    onClose();
+    if (selectedPart && safeSelectedIdx !== null) {
+      const partLabel = partName || `Part ${safeSelectedIdx + 1}`;
+      setOrderTargetItem({
+        ...liveProduct,
+        name: `${liveProduct.name} — ${partLabel}`,
+        price: selectedPart.price,
+        imageUrl: selectedPart.imageUrl,
+        images: [selectedPart.imageUrl],
+        selectedImageUrl: selectedPart.imageUrl,
+        comboPartId: selectedPart.id,
+        comboPartName: partLabel
+      });
+    } else {
+      setOrderTargetItem({ ...liveProduct, selectedImageUrl: liveProduct.imageUrl });
+    }
+  };
+
+  // Owner Hub: Replace Main Front / Back / Plus Angles or add extra angles
+  const handleReplaceMainFront = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !isOwner) return;
+    setBusyOwnerAction(true);
+    const url = await readImageFile(file);
+    if (url) replaceProductImage(liveProduct.id, liveProduct.imageUrl, url);
+    setBusyOwnerAction(false);
+  };
+
+  const handleReplaceMainBack = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !isOwner) return;
+    setBusyOwnerAction(true);
+    const url = await readImageFile(file);
+    if (url) replaceProductBack(liveProduct.id, 0, url);
+    setBusyOwnerAction(false);
+  };
+
+  const handleAddMainAngles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length || !isOwner) return;
+    setBusyOwnerAction(true);
+    const urls = (await Promise.all(files.map((f) => readImageFile(f)))).filter(Boolean);
+    if (urls.length > 0) {
+      const cur = Array.isArray(liveProduct.extraAngles?.[0]) ? liveProduct.extraAngles![0] : [];
+      updateItem(liveProduct.id, { extraAngles: [[...cur, ...urls]] });
+    }
+    setBusyOwnerAction(false);
+  };
+
+  const handleReplaceMainAngleAt = async (angleIdx: number, e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !isOwner) return;
+    setBusyOwnerAction(true);
+    const url = await readImageFile(file);
+    if (url) {
+      const cur = Array.isArray(liveProduct.extraAngles?.[0]) ? [...liveProduct.extraAngles![0]] : [];
+      if (angleIdx >= 0 && angleIdx < cur.length) {
+        cur[angleIdx] = url;
+        updateItem(liveProduct.id, { extraAngles: [cur] });
+      }
+    }
+    setBusyOwnerAction(false);
+  };
+
+  const handleDeleteMainAngleAt = (angleIdx: number) => {
+    if (!isOwner) return;
+    const cur = Array.isArray(liveProduct.extraAngles?.[0]) ? liveProduct.extraAngles![0] : [];
+    const next = cur.filter((_, i) => i !== angleIdx);
+    updateItem(liveProduct.id, { extraAngles: next.length > 0 ? [next] : undefined });
+    setMainAngleIdx(0);
+  };
+
+  // Owner Hub: Replace a part's photo (parts stay single-photo with no back/angles)
+  const handleReplacePartPhoto = async (partIndex: number, e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !isOwner) return;
+    setBusyOwnerAction(true);
+    const url = await readImageFile(file);
+    if (url) {
+      const nextParts: ComboPart[] = parts.map((p, idx) =>
+        idx === partIndex ? { ...p, imageUrl: url } : p
+      );
+      updateItem(liveProduct.id, {
+        comboParts: nextParts,
+        price: comboTotal(nextParts)
+      });
+    }
+    setBusyOwnerAction(false);
+  };
+
+  // Owner Hub: Delete a part (always keeps at least 1 part; never deletes the main image)
+  const handleDeletePart = (partIndex: number) => {
+    if (!isOwner || parts.length <= 1) return;
+    const nextParts = parts.filter((_, idx) => idx !== partIndex);
+    updateItem(liveProduct.id, {
+      comboParts: nextParts,
+      price: comboTotal(nextParts)
+    });
+    if (safeSelectedIdx === partIndex) {
+      setSelectedPartIndex(null);
+    } else if (safeSelectedIdx !== null && safeSelectedIdx > partIndex) {
+      setSelectedPartIndex(safeSelectedIdx - 1);
+    }
+  };
+
+  // Owner Hub: Pick new part photo(s) from the '+' tile at the end of all products
+  const handlePickAddParts = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length || !isOwner) return;
+    const room = Math.max(0, MAX_COMBO_PARTS - parts.length - pendingParts.length);
+    if (room <= 0) return;
+
+    setBusyOwnerAction(true);
+    const urls = await Promise.all(files.slice(0, room).map((f) => readImageFile(f)));
+    const drafts: PendingPartDraft[] = urls
+      .filter(Boolean)
+      .map((imageUrl, idx) => ({
+        id: `part-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${idx}`,
+        imageUrl,
+        priceText: '',
+        partName: ''
+      }));
+    if (drafts.length > 0) {
+      setPendingParts((prev) => [...prev, ...drafts]);
+    }
+    setBusyOwnerAction(false);
+  };
+
+  const pendingReady =
+    pendingParts.length > 0 && pendingParts.every((p) => (Number(p.priceText) || 0) > 0);
+
+  const handleSaveNewParts = () => {
+    if (!pendingReady || !isOwner) return;
+    const additions: ComboPart[] = pendingParts.map((p) => ({
+      id: p.id,
+      imageUrl: p.imageUrl,
+      price: Math.max(1, Math.floor(Number(p.priceText) || 0)),
+      ...(p.partName.trim() ? { name: p.partName.trim().slice(0, 60) } : {})
+    }));
+    const nextParts = [...parts, ...additions].slice(0, MAX_COMBO_PARTS);
+    updateItem(liveProduct.id, {
+      comboParts: nextParts,
+      price: comboTotal(nextParts)
+    });
+    setPendingParts([]);
+  };
+
+  return (
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-0 sm:p-4 cursor-pointer"
+      data-testid="combo-detail"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-md md:max-w-3xl lg:max-w-4xl bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[92dvh] md:max-h-[88dvh] overflow-hidden cursor-default flex flex-col"
+      >
+        {/* Compact Header */}
+        <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-2.5 sm:py-3 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800">
+          <div className="min-w-0 flex-1">
+            <h3 className="font-bold text-sm sm:text-base text-slate-900 dark:text-white truncate">
+              {liveProduct.name}
+            </h3>
+            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate tabular-nums">
+              {liveProduct.subcategory || 'Combo Set'}
+              <span className="mx-1.5 text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+              {parts.length} {parts.length === 1 ? 'piece' : 'pieces'}
+              {isOwner && liveProduct.code ? (
+                <>
+                  <span className="mx-1.5 text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                  <span className="font-mono">#{liveProduct.code}</span>
+                </>
+              ) : null}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-0.5 sm:gap-1 shrink-0" data-no-pinch="true">
+            {isCustomer && isCustomerAuthenticated && (
+              <button
+                type="button"
+                aria-label={saved ? 'Remove from favourites' : 'Save to favourites'}
+                aria-pressed={saved}
+                data-testid="combo-heart"
+                onClick={() => {
+                  const willSave = !saved;
+                  toggleFavourite(liveProduct.id, comboInfo.price);
+                  if (willSave) setHeartBurstKey((k) => k + 1);
+                }}
+                className={`relative h-7 sm:h-8 px-2 sm:px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-semibold border transition-colors cursor-pointer shrink-0 ${
+                  saved
+                    ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800/80 text-rose-600 dark:text-rose-400'
+                    : 'bg-white dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-rose-50/60 hover:text-rose-500'
+                }`}
+              >
+                <span
+                  className="relative inline-flex items-center justify-center"
+                  onAnimationEnd={(e) => {
+                    if (e.animationName === 'npHeartPop') {
+                      setHeartBurstKey(0);
+                    }
+                  }}
+                >
+                  <HeartBurst burstKey={heartBurstKey} tone="rose" />
+                  <Heart
+                    size={14}
+                    className={`${saved ? 'text-rose-500 fill-rose-500' : ''} ${heartBurstKey > 0 && saved ? 'np-heart-pop' : ''}`}
+                  />
+                </span>
+                <span className="hidden sm:inline">{saved ? 'Saved' : 'Save'}</span>
+              </button>
+            )}
+            {isOwner && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    setEditingItem(liveProduct);
+                  }}
+                  className="h-7 sm:h-8 px-2 sm:px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Edit3 size={13} className="shrink-0" />
+                  <span className="hidden sm:inline">Edit Details</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={copyName}
+                  aria-label="Copy product name"
+                  className="w-7 h-7 sm:w-8 sm:h-8 inline-flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors shrink-0"
+                >
+                  {copied ? <Check size={15} className="text-emerald-600" /> : <Copy size={15} className="text-slate-500" />}
+                </button>
+              </>
+            )}
+
+            {/* Full-Screen Product Page Trigger (Customer) */}
+            {canOpenFullView && (
+              <button
+                type="button"
+                data-testid="combo-full-view-btn"
+                onClick={handleOpenFullView}
+                className="w-7 h-7 sm:w-8 sm:h-8 inline-flex items-center justify-center rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer transition-all active:scale-90 shrink-0"
+                title="Open full-screen view (all angles & pieces)"
+                aria-label="Open full-screen product view"
+              >
+                <Maximize2 size={14} strokeWidth={2.25} />
+              </button>
+            )}
+
+            {/* Inside-Card Full Zoom Controls (aligned with regular Product Card View) */}
+            <button
+              type="button"
+              data-testid="combo-zoom-out-btn"
+              onClick={handleZoomOut}
+              disabled={!isZoomed}
+              className={`w-7 h-7 sm:w-8 sm:h-8 inline-flex items-center justify-center rounded-lg cursor-pointer transition-colors shrink-0 ${
+                !isZoomed
+                  ? 'opacity-40 bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+                  : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300'
+              }`}
+              title="Zoom Out"
+              aria-label="Zoom Out"
+            >
+              <ZoomOut size={14} />
+            </button>
+            <button
+              type="button"
+              data-testid="combo-zoom-reset-btn"
+              onClick={resetZoom}
+              className={`w-7 h-7 sm:w-8 sm:h-8 inline-flex items-center justify-center rounded-lg cursor-pointer transition-colors shrink-0 ${
+                isZoomed
+                  ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300 font-bold'
+                  : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300'
+              }`}
+              title="Reset Zoom (1x)"
+              aria-label="Reset Scale"
+            >
+              <RotateCcw size={14} />
+            </button>
+            <button
+              type="button"
+              data-testid="combo-zoom-in-btn"
+              onClick={handleZoomIn}
+              disabled={scale >= MAX_ZOOM - 0.05}
+              className={`w-7 h-7 sm:w-8 sm:h-8 inline-flex items-center justify-center rounded-lg cursor-pointer transition-colors shrink-0 ${
+                scale >= MAX_ZOOM - 0.05
+                  ? 'opacity-40 bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+                  : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300'
+              }`}
+              title="Zoom In"
+              aria-label="Zoom In"
+            >
+              <ZoomIn size={14} />
+            </button>
+
+            {isZoomed && (
+              <span
+                ref={zoomLabelRef}
+                data-testid="combo-zoom-percent"
+                className="hidden xs:inline text-[11px] font-mono font-bold tabular-nums px-1 text-sky-700 dark:text-sky-300 shrink-0"
+              >
+                {Math.round(scale * 100)}%
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="w-7 h-7 sm:w-8 sm:h-8 ml-0.5 inline-flex items-center justify-center bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-lg cursor-pointer transition-colors shrink-0"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+
+        {/* Consolidated Workspace: Single smooth scroll sheet on mobile (< md); two-column split on desktop (md+) */}
+        <div
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col md:flex-row md:overflow-hidden md:items-stretch"
+        >
+          {/* LEFT STAGE: Live Zoomable Preview + Angle Controls */}
+          <div className="shrink-0 md:shrink md:w-[46%] lg:w-[48%] flex flex-col bg-slate-50/70 dark:bg-slate-950/50 border-b md:border-b-0 md:border-r border-slate-200/80 dark:border-slate-800">
+            <div className="relative flex-1 flex flex-col min-h-0">
+              <div
+                ref={stageRef}
+                data-testid="combo-photo"
+                onPointerDown={viewerLongPressHandlers.onPointerDown}
+                onPointerMove={viewerLongPressHandlers.onPointerMove}
+                onPointerUp={viewerLongPressHandlers.onPointerUp}
+                onPointerCancel={viewerLongPressHandlers.onPointerCancel}
+                onPointerLeave={viewerLongPressHandlers.onPointerLeave}
+                onClickCapture={viewerLongPressHandlers.onClickCapture}
+                onContextMenu={viewerLongPressHandlers.onContextMenu}
+                style={{ touchAction: isZoomed ? 'none' : 'pan-y' }}
+                className={`relative w-full overflow-hidden bg-slate-50 dark:bg-slate-950/70 select-none flex items-center justify-center h-[min(210px,30dvh)] sm:h-[225px] md:h-full md:min-h-[340px] transition-[transform,box-shadow] duration-200 ${
+                  viewerHoldingKey === 'combo-viewer'
+                    ? 'scale-[0.985] ring-2 ring-[#1d6eed]/50'
+                    : ''
+                } ${
+                  isZoomed
+                    ? isDragging
+                      ? 'cursor-grabbing'
+                      : 'cursor-grab'
+                    : canCycleMainAngles
+                    ? 'cursor-pointer'
+                    : 'cursor-zoom-in'
+                }`}
+              >
+                <img
+                  ref={contentRef}
+                  loading="lazy"
+                  decoding="async"
+                  src={activeImageUrl}
+                  alt={partName || liveProduct.name}
+                  draggable={false}
+                  referrerPolicy="no-referrer"
+                  style={contentStyle}
+                  className={`w-full h-full object-contain p-2 sm:p-3 pointer-events-none select-none ${!inStock ? 'opacity-75 grayscale-[20%]' : ''}`}
+                />
+
+                {canCycleMainAngles && !isZoomed && (
+                  <>
+                    <button
+                      type="button"
+                      data-no-pinch="true"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={handlePrevAngle}
+                      className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/50 hover:bg-black/75 text-white flex items-center justify-center backdrop-blur-xs transition-transform active:scale-90 cursor-pointer shadow-md z-20"
+                      title="Previous Photo"
+                      aria-label="Previous Photo"
+                    >
+                      <ChevronLeft size={18} strokeWidth={2.5} />
+                    </button>
+                    <button
+                      type="button"
+                      data-no-pinch="true"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={handleNextAngle}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/50 hover:bg-black/75 text-white flex items-center justify-center backdrop-blur-xs transition-transform active:scale-90 cursor-pointer shadow-md z-20"
+                      title="Next Photo"
+                      aria-label="Next Photo"
+                    >
+                      <ChevronRight size={18} strokeWidth={2.5} />
+                    </button>
+                    <div className="pointer-events-none absolute bottom-2 inset-x-0 flex items-center justify-center gap-1.5 z-10">
+                      {mainAngles.map((_, dIdx) => (
+                        <span
+                          key={`dot-${dIdx}`}
+                          className={`h-1.5 rounded-full transition-all duration-300 ${
+                            dIdx === safeMainAngleIdx
+                              ? 'w-4 bg-[#009b86] shadow-xs'
+                              : 'w-1.5 bg-slate-400/60 dark:bg-slate-500/60'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Quiet Preview Context Indicator */}
+              <div className="pointer-events-none absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-white/85 dark:bg-slate-900/85 backdrop-blur-xs border border-slate-200/70 dark:border-slate-700/70 text-[11px] font-semibold text-slate-700 dark:text-slate-200 max-w-[75%] truncate z-10">
+                {selectedPart ? (partName || `Piece ${safeSelectedIdx! + 1}`) : 'Full Combo Set'}
+              </div>
+            </div>
+
+            {/* Angle Thumbnail Strip when viewing the main combo showcase (clean photo tiles without Front/Back text labels) */}
+            {selectedPart === null && mainAngles.length > 1 && (
+              <div className="shrink-0 px-3 py-1.5 border-t border-slate-200/70 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <div className="flex items-center gap-1.5">
+                  {mainAngles.map((ang, idx) => {
+                    const isActiveAngle = safeMainAngleIdx === idx;
+                    return (
+                      <button
+                        key={`ang-btn-${idx}`}
+                        type="button"
+                        onClick={() => setMainAngleIdx(idx)}
+                        aria-label={`View photo ${idx + 1}`}
+                        className={`relative w-11 h-11 rounded-lg overflow-hidden border-2 shrink-0 bg-slate-100 dark:bg-slate-800 p-0.5 cursor-pointer transition-all ${
+                          isActiveAngle
+                            ? 'border-[#009b86] ring-2 ring-[#009b86]/25'
+                            : 'border-slate-200 dark:border-slate-700 opacity-70 hover:opacity-100'
+                        }`}
+                      >
+                        <img
+                          loading="lazy"
+                          decoding="async"
+                          src={ang.url}
+                          alt={`Photo ${idx + 1}`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-contain"
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+                <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
+                  {safeMainAngleIdx + 1}/{mainAngles.length}
+                </span>
+              </div>
+            )}
+
+            {/* Owner Hub: Main Combo Sides (Front, Back & Plus Angles) */}
+            {isOwner && selectedPart === null && (
+              <div
+                className="shrink-0 px-3 py-2.5 space-y-2 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+                data-testid="combo-owner-main-sides"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                    Main Set Photos
+                  </span>
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Front · Back · Angles
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+                  {/* Front */}
+                  <div className={`relative w-14 h-14 rounded-xl border-2 bg-white dark:bg-slate-900 overflow-hidden shrink-0 ${safeMainAngleIdx === 0 ? 'border-[#009b86]' : 'border-slate-200 dark:border-slate-700'}`}>
+                    <button type="button" onClick={() => setMainAngleIdx(0)} className="w-full h-full cursor-pointer" title="View Front">
+                      <img loading="lazy" decoding="async" src={liveProduct.imageUrl} alt="Main front" className="w-full h-full object-contain" />
+                    </button>
+                    <label className="absolute bottom-0.5 right-0.5 p-1 rounded-md bg-black/70 text-white cursor-pointer" title="Replace Front">
+                      <Camera size={11} />
+                      <input type="file" accept="image/*" className="hidden" disabled={busyOwnerAction} onChange={handleReplaceMainFront} />
+                    </label>
+                  </div>
+
+                  {/* Back */}
+                  <div className={`relative w-14 h-14 rounded-xl border-2 bg-white dark:bg-slate-900 overflow-hidden shrink-0 ${mainBackUrl && safeMainAngleIdx === 1 ? 'border-[#009b86]' : 'border-slate-200 dark:border-slate-700'}`}>
+                    {mainBackUrl ? (
+                      <>
+                        <button type="button" onClick={() => setMainAngleIdx(1)} className="w-full h-full cursor-pointer" title="View Back">
+                          <img loading="lazy" decoding="async" src={mainBackUrl} alt="Main back" className="w-full h-full object-contain" />
+                        </button>
+                        <label className="absolute bottom-0.5 right-0.5 p-1 rounded-md bg-black/70 text-white cursor-pointer" title="Replace Back">
+                          <Camera size={11} />
+                          <input type="file" accept="image/*" className="hidden" disabled={busyOwnerAction} onChange={handleReplaceMainBack} />
+                        </label>
+                      </>
+                    ) : (
+                      <label className="w-full h-full flex flex-col items-center justify-center text-[11px] font-bold text-slate-500 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800" title="Add Back">
+                        <Plus size={14} />
+                        <span>Back</span>
+                        <input type="file" accept="image/*" className="hidden" disabled={busyOwnerAction} onChange={handleReplaceMainBack} />
+                      </label>
+                    )}
+                  </div>
+
+                  {/* Plus Angles */}
+                  {(liveProduct.extraAngles?.[0] || []).map((angUrl, aIdx) => {
+                    const angleOffset = (mainBackUrl ? 2 : 1) + aIdx;
+                    return (
+                      <div
+                        key={`${angUrl}-${aIdx}`}
+                        className={`relative w-14 h-14 rounded-xl border-2 bg-white dark:bg-slate-900 overflow-hidden shrink-0 ${safeMainAngleIdx === angleOffset ? 'border-[#009b86]' : 'border-slate-200 dark:border-slate-700'}`}
+                      >
+                        <button type="button" onClick={() => setMainAngleIdx(angleOffset)} className="w-full h-full cursor-pointer" title={`View Angle ${aIdx + 1}`}>
+                          <img loading="lazy" decoding="async" src={angUrl} alt={`Angle ${aIdx + 1}`} className="w-full h-full object-contain" />
+                        </button>
+                        <label className="absolute bottom-0.5 right-0.5 p-1 rounded-md bg-black/70 text-white cursor-pointer" title="Replace Angle">
+                          <Camera size={11} />
+                          <input type="file" accept="image/*" className="hidden" disabled={busyOwnerAction} onChange={(e) => handleReplaceMainAngleAt(aIdx, e)} />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteMainAngleAt(aIdx)}
+                          aria-label={`Remove angle ${aIdx + 1}`}
+                          className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-rose-600 text-white flex items-center justify-center text-[11px] font-bold cursor-pointer shadow-xs"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    );
+                  })}
+
+                  {/* + Plus Angle */}
+                  <label className="h-14 px-2.5 rounded-xl border-2 border-dashed border-sky-400 dark:border-sky-600 bg-sky-50/70 dark:bg-sky-950/30 hover:bg-sky-100/80 text-sky-700 dark:text-sky-300 text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 cursor-pointer shrink-0">
+                    <Plus size={14} />
+                    <span>Angle</span>
+                    <input type="file" accept="image/*" multiple className="hidden" disabled={busyOwnerAction} onChange={handleAddMainAngles} />
+                  </label>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* RIGHT WORKSPACE: Active Price + Organized Full Set & Pieces Selector */}
+          <div className="shrink-0 md:shrink md:flex-1 md:min-h-0 flex flex-col bg-white dark:bg-slate-900">
+            {/* Active Selection Summary & Live Price Bar */}
+            <div
+              className="shrink-0 px-3.5 py-2.5 sm:px-4 sm:py-3 bg-slate-50/90 dark:bg-slate-800/60 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3"
+              data-testid="combo-total"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
+                  {selectedPart
+                    ? (partName || `Piece ${safeSelectedIdx! + 1}`)
+                    : 'Full Combo Set'}
+                </p>
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate mt-0.5 tabular-nums">
+                  {selectedPart ? (
+                    <>
+                      <span>Individual piece</span>
+                      <span className="mx-1.5 text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                      <button
+                        type="button"
+                        onClick={() => { setSelectedPartIndex(null); setMainAngleIdx(0); }}
+                        className="text-[#009b86] dark:text-[#00c4aa] font-semibold hover:underline cursor-pointer"
+                      >
+                        Back to Full Set
+                      </button>
+                    </>
+                  ) : (
+                    `All ${parts.length} matching ${parts.length === 1 ? 'piece' : 'pieces'} included`
+                  )}
+                </p>
+              </div>
+              <div className="text-right shrink-0">
+                <div className="flex items-baseline justify-end gap-1.5 sm:gap-2">
+                  {activePriceInfo.onSale && (
+                    <span className="text-[11px] sm:text-xs font-mono line-through text-slate-400 dark:text-slate-500 tabular-nums">
+                      Rs. {activeOriginalPrice.toLocaleString()}
+                    </span>
+                  )}
+                  <span className="font-bold font-mono text-lg sm:text-2xl text-[#009b86] dark:text-[#00c4aa] tabular-nums leading-none">
+                    Rs. {activePriceInfo.price.toLocaleString()}
+                  </span>
+                </div>
+                {activePriceInfo.onSale && (
+                  <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 mt-0.5 tabular-nums">
+                    Save {activePriceInfo.percentOff}%
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Organized Selection Area: Dedicated Full Set Anchor + Individual Pieces */}
+            <div className="px-3.5 py-3 pb-4 sm:p-4 space-y-2.5 sm:space-y-3 md:flex-1 md:min-h-0 md:overflow-y-auto md:overscroll-contain">
+              {/* 1. Dedicated Full Set Anchor Row (Always positioned first, distinct from individual pieces) */}
+              <button
+                type="button"
+                onClick={() => { setSelectedPartIndex(null); setMainAngleIdx(0); }}
+                aria-pressed={selectedPartIndex === null}
+                aria-label="Whole combo"
+                data-testid="combo-full-card"
+                className={`w-full rounded-xl px-2.5 py-2 flex items-center gap-2.5 text-left transition-all cursor-pointer ${
+                  selectedPartIndex === null
+                    ? 'ring-2 ring-[#009b86] border border-[#009b86] bg-teal-50/45 dark:bg-teal-950/25 shadow-xs'
+                    : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/70 hover:border-slate-300 dark:hover:border-slate-600'
+                }`}
+              >
+                <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200/70 dark:border-slate-700 p-0.5 shrink-0 flex items-center justify-center overflow-hidden">
+                  <img
+                    loading="lazy"
+                    decoding="async"
+                    src={liveProduct.imageUrl}
+                    alt={liveProduct.name}
+                    referrerPolicy="no-referrer"
+                    draggable={false}
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <Layers size={13} className="text-[#009b86] shrink-0" aria-hidden="true" />
+                    <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
+                      Full Set
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                    Complete outfit · {parts.length} {parts.length === 1 ? 'piece' : 'pieces'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs sm:text-sm font-bold font-mono tabular-nums text-[#009b86] dark:text-[#00c4aa]">
+                    Rs. {comboInfo.price.toLocaleString()}
+                  </span>
+                  <span
+                    className={`w-5 h-5 rounded-full flex items-center justify-center transition-colors ${
+                      selectedPartIndex === null
+                        ? 'bg-[#009b86] text-white'
+                        : 'border border-slate-300 dark:border-slate-600 text-transparent'
+                    }`}
+                    aria-hidden="true"
+                  >
+                    <Check size={11} strokeWidth={3} />
+                  </span>
+                </div>
+              </button>
+
+              {/* 2. Corresponding Individual Pieces (Horizontal strip on phone for zero vertical scroll; 3-col grid on desktop) */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-200">
+                    {isOwner ? `Included Pieces (${parts.length})` : `Or Pick Individual Piece (${parts.length})`}
+                  </span>
+                  <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                    Tap to preview & order
+                  </span>
+                </div>
+
+                <div
+                  className="flex items-stretch gap-2 overflow-x-auto pb-1 md:grid md:grid-cols-3 md:overflow-visible md:pb-0 [scrollbar-width:thin]"
+                  data-testid="combo-parts"
+                >
+                  {parts.map((part, i) => {
+                    const info = getPriceInfo({ ...liveProduct, id: undefined, price: part.price });
+                    const active = safeSelectedIdx === i;
+                    const nm = part.name?.trim();
+                    return (
+                      <div
+                        key={part.id || i}
+                        className={`relative shrink-0 w-[86px] sm:w-[94px] md:w-auto rounded-xl overflow-hidden bg-white dark:bg-slate-800 transition-all flex flex-col justify-between ${
+                          active
+                            ? 'ring-2 ring-[#009b86] border border-[#009b86] bg-teal-50/25 dark:bg-teal-950/20 shadow-xs'
+                            : 'border border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPartIndex(i)}
+                          aria-pressed={active}
+                          aria-label={nm || `Item ${i + 1}`}
+                          data-testid={`combo-part-card-${i}`}
+                          className="w-full h-full flex flex-col justify-between text-center cursor-pointer"
+                        >
+                          <div className="relative h-[60px] sm:h-[66px] md:h-auto md:aspect-square w-full bg-slate-50 dark:bg-slate-900 flex items-center justify-center p-1">
+                            <img
+                              loading="lazy"
+                              decoding="async"
+                              src={part.imageUrl}
+                              alt={nm || `Part ${i + 1}`}
+                              referrerPolicy="no-referrer"
+                              draggable={false}
+                              className="w-full h-full object-contain"
+                            />
+                            {active && !isOwner && (
+                              <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-[#009b86] text-white flex items-center justify-center shadow-xs">
+                                <Check size={10} strokeWidth={3} />
+                              </span>
+                            )}
+                          </div>
+                          <div className="px-1.5 py-1.5 text-center border-t border-slate-100 dark:border-slate-700/80" data-testid="combo-part-price-tag">
+                            <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 truncate">
+                              {nm || `Piece ${i + 1}`}
+                            </div>
+                            <div className="text-xs font-bold font-mono tabular-nums text-slate-900 dark:text-white leading-tight">
+                              Rs. {info.price.toLocaleString()}
+                            </div>
+                            {info.onSale && (
+                              <div className="text-[10px] line-through text-slate-400 tabular-nums leading-tight">
+                                Rs. {part.price.toLocaleString()}
+                              </div>
+                            )}
+                          </div>
+                        </button>
+
+                        {/* Owner Hub Only: Replace or Delete part (never shown for Main photo) */}
+                        {isOwner && (
+                          <div className="flex items-center border-t border-slate-100 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/90">
+                            <label
+                              className="flex-1 py-1.5 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 cursor-pointer transition-colors"
+                              title="Replace part photo"
+                              aria-label={`Replace photo for part ${i + 1}`}
+                            >
+                              <Camera size={13} />
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                disabled={busyOwnerAction}
+                                onChange={(e) => handleReplacePartPhoto(i, e)}
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              disabled={parts.length <= 1 || busyOwnerAction}
+                              onClick={() => handleDeletePart(i)}
+                              title={parts.length <= 1 ? 'At least 1 part is required' : 'Delete this part'}
+                              aria-label={`Delete part ${i + 1}`}
+                              className={`flex-1 py-1.5 flex items-center justify-center border-l border-slate-200 dark:border-slate-700 transition-colors ${
+                                parts.length <= 1
+                                  ? 'text-slate-300 dark:text-slate-600 cursor-not-allowed'
+                                  : 'text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 cursor-pointer'
+                              }`}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {/* Owner Hub Only: '+' card at the end of all pieces */}
+                  {isOwner && parts.length + pendingParts.length < MAX_COMBO_PARTS && (
+                    <label
+                      className="shrink-0 w-[86px] sm:w-[94px] md:w-auto min-h-[100px] rounded-xl border-2 border-dashed border-[#009b86]/70 hover:border-[#009b86] bg-teal-50/40 dark:bg-teal-950/20 hover:bg-teal-50 dark:hover:bg-teal-950/40 transition-all cursor-pointer p-2 flex flex-col items-center justify-center text-center group select-none"
+                      title="Add part product to this combo"
+                      data-testid="combo-owner-add-part"
+                    >
+                      <input
+                        type="file"
+                        multiple
+                        accept="image/*"
+                        className="hidden"
+                        disabled={busyOwnerAction}
+                        onChange={handlePickAddParts}
+                      />
+                      <div className="w-8 h-8 rounded-xl bg-[#009b86] text-white flex items-center justify-center shadow-xs group-hover:scale-110 active:scale-95 transition-transform mb-1">
+                        {busyOwnerAction ? <Loader2 size={15} className="animate-spin" /> : <Plus size={18} strokeWidth={2.8} />}
+                      </div>
+                      <span className="text-[11px] font-bold text-teal-800 dark:text-teal-200 leading-tight">
+                        Add Piece
+                      </span>
+                    </label>
+                  )}
+                </div>
+              </div>
+
+              {/* Owner Hub Inline Form for Newly Picked '+' Parts */}
+              {isOwner && pendingParts.length > 0 && (
+                <div className="pt-2.5 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-teal-800 dark:text-teal-200">
+                      New Piece{pendingParts.length > 1 ? 's' : ''} ({pendingParts.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPendingParts([])}
+                      className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    {pendingParts.map((draft, idx) => (
+                      <div key={draft.id} className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800/60 p-2 rounded-xl border border-slate-200 dark:border-slate-700">
+                        <img
+                          loading="lazy"
+                          decoding="async"
+                          src={draft.imageUrl}
+                          alt={`New part ${idx + 1}`}
+                          className="w-11 h-11 rounded-lg object-contain bg-white dark:bg-slate-900 shrink-0 border border-slate-200 dark:border-slate-700"
+                        />
+                        <div className="flex-1 min-w-0 grid grid-cols-2 gap-1.5">
+                          <input
+                            type="text"
+                            maxLength={40}
+                            placeholder="Piece name (optional)"
+                            value={draft.partName}
+                            onChange={(e) =>
+                              setPendingParts((prev) =>
+                                prev.map((d) => (d.id === draft.id ? { ...d, partName: e.target.value } : d))
+                              )
+                            }
+                            className="px-2 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                          />
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            placeholder="Price Rs. *"
+                            value={draft.priceText}
+                            onChange={(e) => {
+                              const clean = e.target.value.replace(/[^\d]/g, '').slice(0, 7);
+                              setPendingParts((prev) =>
+                                prev.map((d) => (d.id === draft.id ? { ...d, priceText: clean } : d))
+                              );
+                            }}
+                            className="px-2 py-1.5 text-xs font-mono font-bold tabular-nums rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          aria-label="Remove new part"
+                          onClick={() => setPendingParts((prev) => prev.filter((d) => d.id !== draft.id))}
+                          className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer shrink-0"
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!pendingReady}
+                    onClick={handleSaveNewParts}
+                    className={`w-full min-h-10 py-2 rounded-xl text-xs font-bold transition-colors ${
+                      pendingReady
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+                    }`}
+                  >
+                    Add to Combo
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Sticky Action Bar (Pinned at bottom of modal card so content scrolls cleanly above it) */}
+        {isCustomer ? (
+          <div className="shrink-0 px-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] pt-2.5 sm:px-4 sm:pb-4 sm:pt-3 border-t border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center gap-2">
+            {liveProduct.isOutOfStock ? (
+              <a
+                href={productWhatsAppLink({
+                  settings,
+                  product: { ...liveProduct, name: partName ? `${liveProduct.name} (${partName})` : liveProduct.name },
+                  price: activePriceInfo.price,
+                  sizeRequired: false,
+                  customerName: currentCustomer?.name,
+                  isOutOfStock: true,
+                  selectedImageUrl: activeImageUrl
+                })}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={async (e) => {
+                  e.preventDefault();
+                  const res = await openProductWhatsApp({
+                    settings,
+                    product: { ...liveProduct, name: partName ? `${liveProduct.name} (${partName})` : liveProduct.name },
+                    price: activePriceInfo.price,
+                    sizeRequired: false,
+                    customerName: currentCustomer?.name,
+                    isOutOfStock: true,
+                    selectedImageUrl: activeImageUrl
+                  });
+                  if (res === 'opened_with_copied_image') {
+                    setWaPhotoNote('Selected photo copied — paste it right in WhatsApp chat!');
+                    window.setTimeout(() => setWaPhotoNote(null), 3500);
+                  }
+                }}
+                className="flex-1 min-h-11 px-4 bg-[#25D366] hover:bg-[#1ebe5a] active:scale-[0.98] text-white font-bold rounded-xl flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer text-sm"
+              >
+                <MessageCircle size={17} className="shrink-0" />
+                <span>Out of Stock · Ask on WhatsApp</span>
+              </a>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handleOrderClick}
+                  data-testid="combo-order-button"
+                  className="flex-1 min-w-0 min-h-11 px-4 bg-[#1d6eed] hover:bg-[#1558c7] active:scale-[0.98] text-white font-bold rounded-xl flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer text-sm whitespace-nowrap"
+                >
+                  <ShoppingCart size={16} className="shrink-0" />
+                  <span className="truncate">
+                    {selectedPart
+                      ? `Order ${partName || `Piece ${safeSelectedIdx! + 1}`} · Rs. ${activePriceInfo.price.toLocaleString()}`
+                      : `Order Full Set · Rs. ${activePriceInfo.price.toLocaleString()}`}
+                  </span>
+                </button>
+                <a
+                  href={productWhatsAppLink({
+                    settings,
+                    product: { ...liveProduct, name: partName ? `${liveProduct.name} (${partName})` : liveProduct.name },
+                    price: activePriceInfo.price,
+                    sizeRequired: false,
+                    customerName: currentCustomer?.name,
+                    isOutOfStock: false,
+                    selectedImageUrl: activeImageUrl
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={async (e) => {
+                    e.preventDefault();
+                    const res = await openProductWhatsApp({
+                      settings,
+                      product: { ...liveProduct, name: partName ? `${liveProduct.name} (${partName})` : liveProduct.name },
+                      price: activePriceInfo.price,
+                      sizeRequired: false,
+                      customerName: currentCustomer?.name,
+                      isOutOfStock: false,
+                      selectedImageUrl: activeImageUrl
+                    });
+                    if (res === 'opened_with_copied_image') {
+                      setWaPhotoNote('Selected photo copied — paste it right in WhatsApp chat!');
+                      window.setTimeout(() => setWaPhotoNote(null), 3500);
+                    }
+                  }}
+                  aria-label="Chat on WhatsApp"
+                  title="Chat on WhatsApp"
+                  className="shrink-0 min-h-11 px-3.5 bg-[#25D366] hover:bg-[#1ebe5a] active:scale-[0.98] text-white font-bold rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer text-xs sm:text-sm"
+                >
+                  <MessageCircle size={17} className="shrink-0" />
+                  <span className="hidden sm:inline">WhatsApp</span>
+                </a>
+                <button
+                  type="button"
+                  data-testid="combo-share-button"
+                  onClick={async () => {
+                    const allProducts = groups.flatMap((g) => g.items || []);
+                    const res = await shareProduct(liveProduct, comboInfo.price, settings?.shopName, allProducts);
+                    if (res === 'copied') {
+                      setWaPhotoNote('Product link copied!');
+                      window.setTimeout(() => setWaPhotoNote(null), 2600);
+                    } else if (res === 'failed') {
+                      setWaPhotoNote('Could not share right now.');
+                      window.setTimeout(() => setWaPhotoNote(null), 2600);
+                    }
+                  }}
+                  aria-label="Share product"
+                  title="Share product"
+                  className="shrink-0 min-h-11 px-3 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 font-bold rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer text-xs sm:text-sm"
+                >
+                  <Share2 size={16} className="shrink-0" />
+                </button>
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="shrink-0 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900 flex items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-slate-600 dark:text-slate-300 tabular-nums truncate">
+              {parts.length} {parts.length === 1 ? 'piece' : 'pieces'} · Set Total Rs. {comboInfo.price.toLocaleString()}
+            </span>
+            <button
+              type="button"
+              onClick={onClose}
+              className="shrink-0 min-h-9 px-4 py-1.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold cursor-pointer"
+            >
+              Done
+            </button>
+          </div>
+        )}
+      </div>
+      {waPhotoNote && (
+        <div role="status" className="fixed left-1/2 -translate-x-1/2 bottom-6 z-[95] px-4 py-2 rounded-full bg-slate-900 text-white text-xs font-bold shadow-xl">
+          {waPhotoNote}
+        </div>
+      )}
+    </div>
+  );
+};

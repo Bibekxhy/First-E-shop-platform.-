@@ -1,0 +1,109 @@
+# Automatic checks of the shop code, run on GitHub's own servers (NOT on your website).
+#
+# WHAT IT DOES
+#   1. installs the packages, runs all the unit tests
+#   2. builds the site exactly like a deploy does
+#   3. starts the REAL server on the GitHub machine and tests sign-up, PIN log-in, forgot-PIN, lock-outs,
+#      the security headers (CSP / HSTS) and a real browser walk-through of the built site
+#   4. a load test: a big throw-away shop (3,000 orders) with 300 visitors browsing and 60 customers ordering at once
+#   5. every Monday: checks the packages for known security problems (npm audit)
+#
+# WHY IT CANNOT HARM YOUR SHOP OR YOUR DATA
+#   - it only READS the code (permissions: contents: read). It cannot change the repository or its settings.
+#   - it uses NO secrets (no key from AI Studio / GitHub secrets is referenced anywhere in this file).
+#   - the test server runs on the GitHub machine with its own empty temporary data folder, no cloud copy,
+#     no Sentry, no AI keys and no mail account. "E-mails" go to a fake mail server on the same machine.
+#   - it only ever talks to 127.0.0.1 (the GitHub machine itself), never to your live website.
+#   - nothing is deployed and nothing is written back. The machine is thrown away at the end.
+#
+# If a run turns red, GitHub e-mails the repository owner. Look at the first red step in Actions > Shop checks.
+name: Shop checks
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '30 3 * * 1'   # every Monday 03:30 UTC
+  workflow_dispatch:        # Actions > Shop checks > Run workflow
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shop-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # package-lock.json pins every package version, so this tests exactly what a deploy installs.
+      # If this step says package.json and package-lock.json are out of sync: run `npm install` once and commit package-lock.json.
+      - name: Install packages
+        run: npm ci --no-audit --no-fund
+
+      - name: Tests (every scripts/test_*.ts and scripts/test_*.mjs)
+        run: |
+          # all of them run, even after one fails, so a single run shows every problem; the step fails at the end if any failed
+          failed=""
+          for f in scripts/test_*.ts scripts/test_*.mjs; do
+            echo "::group::$f"
+            if ! npx tsx "$f"; then failed="$failed $f"; echo "::error::$f failed"; fi
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then echo "FAILED:$failed"; exit 1; fi
+
+      - name: Type check (a type error fails the run)
+        run: npm run lint
+
+      - name: Build the site (same as a deploy)
+        run: npm run build
+
+      - name: Install a test browser
+        run: |
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+
+      - name: Real server + real browser end-to-end test (throw-away data, fake mail)
+        run: node scripts/ci/e2e.mjs
+
+      # A big shop (300 products, 3,000 orders, 400 customers) on the real server: 300 visitors browsing, 60 customers signing in and ordering
+      # at once, the owner opening the order list. Fails on server errors, lost orders or runaway memory; speed is printed in the run summary.
+      - name: Load test (real server, big throw-away shop)
+        run: node scripts/ci/load.mjs
+
+      - name: Keep the test server log if something failed (contains only test data)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-failure-details
+          path: |
+            /tmp/shop-e2e-server.log
+            /tmp/shop-load-server.log
+            /tmp/shop-e2e-failure.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  audit:
+    # packages with known security problems: weekly and on demand only
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # the repository has no lock file, so one is made just for this check (nothing is committed)
+      - run: npm install --package-lock-only --ignore-scripts --no-fund
+      - name: Full report (for reading)
+        run: npm audit --omit=dev || true
+      - name: Fail on HIGH / CRITICAL problems in packages the running shop uses
+        run: npm audit --omit=dev --audit-level=high

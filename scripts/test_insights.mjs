@@ -1,0 +1,21 @@
+import { salesInsights } from '../src/utils/insights.ts';
+import { addSale } from '../src/server/salesLedger.ts';
+let f=0; const ok=(c,m)=>{console.log((c?'ok   ':'FAIL ')+m); if(!c)f++;};
+const now=new Date('2026-11-14T10:00:00Z');
+const groups=[{id:'g1',name:'Tee',category:'tshirt',items:[{id:'p1',name:'Red Tee',oosCount:3,isOutOfStock:true},{id:'p2',name:'Blue Tee'}]},{id:'g2',name:'Jeans',category:'jeans',items:[{id:'p3',name:'Slim Jeans',oosCount:1}]}];
+const mk=(id,status,items,at='2026-11-14T08:00:00Z')=>({id,status,items,createdAt:at,deliveredAt:at});
+const orders=[mk('o1','completed',[{productId:'p1',name:'Red Tee',price:500,quantity:2},{productId:'p3',name:'Slim Jeans',price:1500,quantity:1}]),mk('o2','pending',[{productId:'p2',name:'Blue Tee',price:500,quantity:9}]),mk('o3','completed',[{productId:'p2',name:'Blue Tee',price:500,quantity:1}],'2026-10-01T08:00:00Z')];
+// a deleted order kept in the ledger (new style with items) and an old one (money only)
+const ledger=[]; addSale(ledger,mk('o4','completed',[{productId:'p1',name:'Red Tee',price:500,quantity:1}]),(pid)=>pid==='p1'?'tshirt':''); ledger.push({id:'old',amount:700,at:'2026-11-02T00:00:00Z'});
+ok(ledger[0].items?.[0].cat==='tshirt' && ledger[0].items[0].amount===500,'ledger line keeps product, category and money');
+let r=salesInsights(orders,ledger,groups,'all',now);
+ok(r.bestSellers[0].name==='Red Tee' && r.bestSellers[0].qty===3,'best seller counts live + deleted orders');
+ok(!r.bestSellers.some(b=>b.name==='Blue Tee'&&b.qty===9),'pending orders do not count');
+ok(r.byCategory[0].category==='tshirt' && r.byCategory[0].amount===2000 && r.byCategory[1].category==='jeans' && r.byCategory[1].amount===1500,'categories sorted by money (T-shirts 2000 incl. the deleted order, jeans 1500)');
+ok(r.untrackedAmount===700,'old money-only sales are reported separately');
+ok(r.totalAmount===500*2+1500+500+500+700,'total matches (all time)');
+r=salesInsights(orders,ledger,groups,'today',now); ok(r.totalAmount===3000,'today only (UTC day) '+r.totalAmount);
+r=salesInsights(orders,ledger,groups,'month',now); ok(r.totalAmount===3700,'this month '+r.totalAmount);
+ok(r.outOfStock[0].name==='Red Tee' && r.outOfStock[0].times===3 && r.outOfStock[0].outNow,'most out-of-stock first');
+ok(salesInsights([],[],[],'all',now).bestSellers.length===0,'empty shop is fine');
+console.log(f?'FAILED':'all passed'); process.exit(f?1:0);

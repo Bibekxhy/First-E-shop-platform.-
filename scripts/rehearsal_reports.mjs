@@ -1,0 +1,58 @@
+// Real server: report a problem.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { signup } from './lib/rehearsal_signup.mjs';
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const T = fs.mkdtempSync(path.join(os.tmpdir(), 'rep-'));
+const PORT = 3194, B = `http://localhost:${PORT}`;
+let pass = 0, fail = 0;
+const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ok   ' + n); } else { fail++; console.log('  FAIL ' + n + ' ' + x); } };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const call = async (m, p, body, tok) => { const r = await fetch(B + p, { method: m, headers: { 'Content-Type': 'application/json', Origin: B, ...(tok ? { Authorization: 'Bearer ' + tok } : {}) }, body: body ? JSON.stringify(body) : undefined }); let j = null; try { j = await r.json(); } catch {} return { s: r.status, j }; };
+const env = { ...process.env, DATA_DIR: path.join(T, 'data'), CRED_BACKUP_FILE: path.join(T, 'o', 'c.json'), OPS_DURABLE_DIR: path.join(T, 'cloud'), PORT: String(PORT), NODE_ENV: 'production', OWNER_PASSWORD: 'ownerpass1', SERVICE_PASSKEY: 'svcpass1', OPS_SENTINEL: 'off', OPS_NIGHTLY: 'off', ORDER_GAP_SECONDS: '0' };
+let child;
+const start = async () => { child = spawn(path.join(ROOT, 'node_modules/.bin/tsx'), ['server.ts'], { cwd: ROOT, env, stdio: 'ignore', detached: true }); for (let i = 0; i < 60; i++) { try { if ((await fetch(B + '/api/health')).ok) return; } catch {} await sleep(500); } };
+const stop = async () => { try { process.kill(-child.pid, 'SIGKILL'); } catch {} await sleep(800); };
+const done = async (code) => { await stop(); process.exit(code); };
+try {
+  await start();
+  const o = (await call('POST', '/api/auth/login', { role: 'owner', id: 'owner', password: 'ownerpass1' })).j?.token;
+  const m = (await call('POST', '/api/auth/login', { role: 'service', id: 'manager', password: 'svcpass1' })).j?.token;
+  const x = await signup(call, { name: 'Secret Name', phone: '9800000077', district: 'Kathmandu', municipality: 'KMC', wardNo: '1', place: 'A' });
+  const c = x.j.token;
+  let r = await call('POST', '/api/reports', { text: 'The size chart is wrong' });
+  ok(r.s === 401, 'a visitor who is not signed in cannot send (' + r.s + ')');
+  r = await call('POST', '/api/reports', { text: 'hi' }, c);
+  ok(r.s === 400, 'too short is refused');
+  r = await call('POST', '/api/reports', { text: 'x'.repeat(700) }, c);
+  ok(r.s === 400, 'too long is refused');
+  r = await call('POST', '/api/reports', { text: 'The size chart is wrong' }, c);
+  ok(r.j?.ok, 'customer sends a report');
+  r = await call('GET', '/api/reports', null, o);
+  ok(r.j?.ok && r.j.reports.length === 1 && r.j.reports[0].text === 'The size chart is wrong', 'owner sees the exact text');
+  const raw = JSON.stringify(r.j);
+  ok(!/Secret Name|9800000077|NP-|customerNumber|"by"/.test(raw), 'no name, phone or account number is shown to the owner');
+  r = await call('GET', '/api/reports', null, m);
+  ok(r.s === 403 || r.s === 401, 'manager cannot read them (' + r.s + ')');
+  r = await call('GET', '/api/reports', null, c);
+  ok(r.s === 403 || r.s === 401, 'customer cannot read them (' + r.s + ')');
+  r = await call('GET', '/api/sales/ledger', null, o);
+  ok(r.j?.ok && Array.isArray(r.j.ledger), 'owner can read the sales ledger');
+  r = await call('GET', '/api/sales/ledger', null, m);
+  ok(r.s === 403 || r.s === 401, 'manager cannot read the sales ledger (' + r.s + ')');
+  for (let i = 0; i < 5; i++) r = await call('POST', '/api/reports', { text: 'again number ' + i }, c);
+  ok(r.s === 429, 'too many reports in an hour are slowed down (' + r.s + ')');
+  r = await call('GET', '/api/reports', null, o);
+  ok(r.j.reports.every((x) => typeof x.groupSize === 'number' && x.groupId), 'every report says which group it is in');
+  ok(r.j.reports.filter((x) => /again number/.test(x.text)).every((x) => x.groupSize >= 4), 'the repeated reports are found as one common problem (' + r.j.reports.map((x) => x.groupSize).join(',') + ')');
+  await sleep(1200); await stop(); await start();
+  const o2 = (await call('POST', '/api/auth/login', { role: 'owner', id: 'owner', password: 'ownerpass1' })).j?.token;
+  r = await call('GET', '/api/reports', null, o2);
+  ok(r.j?.reports?.length === 5, 'reports survive a restart');
+  await stop(); env.REPORT_TTL_HOURS = '0.0004'; await start(); // about 1.4 seconds, to see the automatic delete
+  const o3 = (await call('POST', '/api/auth/login', { role: 'owner', id: 'owner', password: 'ownerpass1' })).j?.token;
+  await sleep(2500);
+  r = await call('GET', '/api/reports', null, o3);
+  ok(r.j?.ok && r.j.reports.length === 0, 'old reports are deleted by themselves');
+} catch (e) { console.log('ERROR', e); fail++; }
+console.log('\n' + pass + ' passed, ' + fail + ' failed'); await done(fail ? 1 : 0);

@@ -1,0 +1,14 @@
+import { checkDiscountPercent, checkCategorySale } from '../src/utils/priceSettings.ts';
+import { computePrice } from '../src/utils/pricing.ts';
+let f = 0; const ok = (c: boolean, m: string) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) f++; };
+for (const v of [0, 10, 90, '25', '', null]) ok(checkDiscountPercent(v).ok, `discount ${JSON.stringify(v)} accepted`);
+for (const v of [150, -1, 91, 12.5, 'abc', NaN, Infinity]) ok(!checkDiscountPercent(v).ok, `discount ${String(v)} refused`);
+ok(checkDiscountPercent('').ok && (checkDiscountPercent('') as any).value === 0, 'empty discount means 0');
+const good = { active: true, allCategories: false, categoryIds: ['a', 'b'], salePrice: 999, discountPercent: 0, timerValue: 2, timerUnit: 'days', endsAt: 1800000000000, themeId: 't1', evil: '<x>' };
+const r: any = checkCategorySale(good);
+ok(r.ok && r.value.salePrice === 999 && r.value.categoryIds.length === 2 && !('evil' in r.value), 'a normal sale passes; unknown fields are dropped');
+ok(checkCategorySale(null).ok && (checkCategorySale(null) as any).value === undefined, 'null clears the sale');
+for (const [n, b] of Object.entries({ pct: { discountPercent: 500 }, neg: { salePrice: -5 }, big: { salePrice: 1e12 }, unit: { timerUnit: 'fortnights' }, ends: { endsAt: 'soon' }, ids: { categoryIds: 'all' } })) ok(!checkCategorySale({ ...good, ...b }).ok, `bad sale refused: ${n}`);
+ok(!checkCategorySale('hello').ok && !checkCategorySale([1]).ok, 'non-objects refused');
+ok(computePrice(1000, 'a', { isDiscountActive: true, discountPercent: 90 }).price === 100, 'the highest allowed discount never gives a free product');
+console.log(f ? 'FAILED' : 'all passed'); process.exit(f ? 1 : 0);

@@ -1,0 +1,37 @@
+# Weekly look at known security problems (advisories) in the libraries the shop uses. Read-only: it only reports, it never changes the code.
+# Needs no secrets. Run by hand any time: Actions > "Dependency audit" > Run workflow.
+name: Dependency audit
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '20 4 * * 1'   # every Monday 04:20 UTC
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: List the known problems
+        run: |
+          npm install --package-lock-only --no-audit --no-fund >/dev/null 2>&1 || true
+          echo '### Libraries the live shop runs (production only)' >> "$GITHUB_STEP_SUMMARY"
+          npm audit --omit=dev --json > /tmp/prod.json || true
+          node -e '
+            const a = JSON.parse(require("fs").readFileSync("/tmp/prod.json","utf8"));
+            const v = a.vulnerabilities || {}; const m = a.metadata?.vulnerabilities || {};
+            console.log("production totals:", JSON.stringify(m));
+            const rows = Object.values(v).sort((x,y)=>["critical","high","moderate","low"].indexOf(x.severity)-["critical","high","moderate","low"].indexOf(y.severity));
+            for (const x of rows) console.log(`${x.severity.padEnd(9)} ${x.name}  direct=${x.isDirect}  fix=${x.fixAvailable && x.fixAvailable.name ? x.fixAvailable.name+"@"+x.fixAvailable.version+(x.fixAvailable.isSemVerMajor?" (major)":"") : x.fixAvailable}  via=${(x.via||[]).map(y=>typeof y==="string"?y:y.title+" ["+(y.url||"")+"]").join("; ").slice(0,300)}`);
+            const out = ["| severity | package | direct | fix |","|---|---|---|---|", ...rows.map(x=>`| ${x.severity} | ${x.name} | ${x.isDirect} | ${x.fixAvailable && x.fixAvailable.name ? x.fixAvailable.name+"@"+x.fixAvailable.version : x.fixAvailable} |`)];
+            require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, (rows.length ? out.join("\n") : "No known problems in production libraries.") + "\n");
+          '
+          echo '--- all libraries (including build tools) ---'
+          npm audit --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log("all totals:",JSON.stringify(JSON.parse(s).metadata.vulnerabilities))}catch(e){console.log("could not read")}})'

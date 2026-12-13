@@ -1,0 +1,12 @@
+import { cleanEmail, repairEmail, typeEmail, typePhone } from '../src/utils/email.ts';
+let f=0; const ok=(c,m)=>{console.log((c?'ok   ':'FAIL ')+m); if(!c)f++;};
+ok(cleanEmail('owner.test@gmail.com')==='owner.test@gmail.com','a normal address is accepted');
+ok(cleanEmail(' a.b+c@shop.com.np ')==='a.b+c@shop.com.np','spaces around it are trimmed');
+const broken='owner.test@gmail.coSize exchange within 3 days if unused and tags on.”m';
+ok(cleanEmail(broken)===null,'the broken value from the screenshot is rejected');
+ok(repairEmail(broken,['owner.test@gmail.com'])==='owner.test@gmail.com','it is repaired from the owner address');
+ok(repairEmail(broken,['someone@else.com'])===null && repairEmail(broken,[undefined,''])===null,'never invents an address when unsure');
+ok(cleanEmail('two@a.com three@b.com')===null && cleanEmail('no-at.com')===null && cleanEmail('a@b')===null,'two addresses, missing @, missing dot are rejected');
+ok(typeEmail('a b\nc@d.com')==='abc@d.com' && typeEmail('x'.repeat(200)).length===80,'typing filter removes spaces and caps length');
+ok(typePhone('98 04-27x5586 hello')==='98 04-275586 ','phone filter keeps only number characters');
+console.log(f?'FAILED':'all passed'); process.exit(f?1:0);

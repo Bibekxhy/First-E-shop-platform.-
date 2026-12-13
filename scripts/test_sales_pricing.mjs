@@ -1,0 +1,13 @@
+import { totalSales } from '../src/utils/sales.ts';
+let p=0,f=0; const ok=(c,n)=>{c?p++:(f++,console.log('FAIL',n))};
+const o=(status,price,qty=1,extra={})=>({id:Math.random()+'',status,items:[{price,quantity:qty}],totalPrice:price*qty,createdAt:'2026-11-12T05:00:00Z',deliveredAt:'2026-11-12T08:00:00Z',...extra});
+const now=new Date('2026-11-12T10:00:00Z');
+const orders=[o('completed',2000),o('completed',999,2),o('pending',5000),o('rejected',700),o('cancelled',800),o('returned',900),o('out_for_delivery',123),o('accepted',321)];
+ok(totalSales(orders,'all',now).amount===3998,'only completed counted at saved price (2000 + 999x2)');
+ok(totalSales(orders,'all',now).count===2,'count');
+ok(totalSales([o('completed',2000,1,{deliveredAt:'2026-11-11T08:00:00Z'})],'today',now).amount===0,'yesterday not today');
+ok(totalSales([o('completed',2000,1,{deliveredAt:'2026-11-11T08:00:00Z'})],'month',now).amount===2000,'yesterday in month');
+ok(totalSales([o('completed',2000,1,{deliveredAt:'2026-10-30T08:00:00Z'})],'month',now).amount===0,'last month excluded');
+ok(totalSales([{id:'x',status:'completed',items:[],totalPrice:500}],'all',now).amount===500,'fallback totalPrice');
+ok(totalSales([],'all',now).amount===0,'empty');
+console.log(`${p} passed, ${f} failed`); process.exit(f?1:0);

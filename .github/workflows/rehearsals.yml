@@ -1,0 +1,76 @@
+# Runs every "rehearsal" script (scripts/rehearsal_*.mjs) against the REAL server on a GitHub machine, one after the other, and lists
+# which ones pass. The rehearsals include the disaster drills: disk wiped then restored from the cloud copy, repeated redeploys,
+# backup round-trip, the login sentinel. Each one uses its own throw-away folders and a local port; none touches the live shop.
+# Like shop-checks.yml: read-only permissions, no secrets, only 127.0.0.1.
+name: Rehearsals
+
+on:
+  workflow_dispatch:
+    inputs:
+      pattern:
+        description: 'which rehearsals to run (a file pattern, e.g. rehearsal_@(wipe_restore|sentinel).mjs)'
+        default: 'rehearsal_*.mjs'
+  push:
+    branches: [main]
+    paths: ['server.ts', 'src/ops/**', 'src/server/**', 'scripts/rehearsal_*.mjs', 'scripts/lib/**', '.github/workflows/rehearsals.yml']
+  schedule:
+    - cron: '45 3 * * 3'   # every Wednesday 03:45 UTC
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rehearsals
+  cancel-in-progress: true
+
+jobs:
+  rehearsals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install packages
+        run: npm ci --no-audit --no-fund
+      - name: Build the site (the real server serves it)
+        run: npm run build
+      - name: Run every rehearsal
+        env:
+          PATTERN: ${{ github.event.inputs.pattern }}
+        run: |
+          shopt -s extglob   # lets a pattern like rehearsal_@(wipe_restore|sentinel).mjs pick several
+          mkdir -p /tmp/reh
+          : > /tmp/reh/summary.md
+          echo '| rehearsal | result | checks | first problem |' >> /tmp/reh/summary.md
+          echo '|---|---|---|---|' >> /tmp/reh/summary.md
+          bad=0
+          for f in scripts/${PATTERN:-rehearsal_*.mjs}; do
+            n=$(basename "$f" .mjs)
+            if grep -q '^// REHEARSAL-SKIP' "$f"; then echo "SKIP  $n  ($(grep -m1 '^// REHEARSAL-SKIP' "$f" | cut -c1-120))"; echo "| $n | SKIP | | |" >> /tmp/reh/summary.md; continue; fi
+            if timeout 300 node "$f" > "/tmp/reh/$n.log" 2>&1; then r="PASS"; else r="FAIL"; bad=$((bad+1)); fi
+            ok=$(grep -c '^  ok ' "/tmp/reh/$n.log" || true)
+            ko=$(grep -c 'FAIL' "/tmp/reh/$n.log" || true)
+            first=$(grep -m1 -E 'FAIL|Error|did not start' "/tmp/reh/$n.log" | cut -c1-140 | tr '|' '/' || true)
+            echo "$r  $n  ($ok ok, $ko fail)"
+            if [ "$r" = "FAIL" ]; then
+              echo "::group::what $n showed"
+              grep -nE 'FAIL|Error|error|PHASE|did not start|ENOENT|EADDR' "/tmp/reh/$n.log" | head -14 | cut -c1-300
+              echo '--- last lines ---'; tail -6 "/tmp/reh/$n.log" | cut -c1-300
+              echo "::endgroup::"
+            fi
+            echo "| $n | $r | $ok ok / $ko fail | $first |" >> /tmp/reh/summary.md
+            pkill -f 'tsx server.ts' || true
+            sleep 1
+          done
+          cat /tmp/reh/summary.md >> "$GITHUB_STEP_SUMMARY"
+          echo "$bad rehearsal(s) failed"
+          [ "$bad" = "0" ]
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rehearsal-logs
+          path: /tmp/reh
+          retention-days: 7

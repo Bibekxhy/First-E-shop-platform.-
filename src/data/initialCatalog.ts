@@ -1,0 +1,36 @@
+import { SHOP } from '../shopConfig';
+import { StoreSettings } from '../types/store';
+
+// The shop starts EMPTY. There is no built-in demo catalog: products only ever come from the owner.
+export const INITIAL_STORE_SETTINGS: StoreSettings = {
+  shopName: SHOP.shopName,
+  shopNameColor: "#ffffff",
+  location: SHOP.location,
+  curvedTitle: true,
+  theme: "light",
+  phone: SHOP.phone,
+  whatsapp: SHOP.whatsapp,
+  email: "",
+  tiktokFb: SHOP.tiktokFb,
+  ownerId: "owner",
+  ownerPassword: "",
+  serviceId: "manager",
+  servicePasskey: "",
+  recoveryPhone: SHOP.recoveryPhone,
+  recoveryEmail: "",
+  defaultDeliveryPhone: SHOP.defaultDeliveryPhone,
+  deliveryDriverPhones: [...SHOP.deliveryDriverPhones],
+  isOwnerConfigured: true,
+  cardBgColor: "#d6d9dc",
+  cardOrderButtonColor: "#ef4444",
+  cardOrderButtonText: "ORDER",
+  cardPriceColor: "#0f172a",
+  cardTextColor: "#1e293b",
+  discountPercent: 0,
+  isDiscountActive: false,
+  removeAnimation: false,
+  removedAnimations: {},
+  disabledAnimationClasses: {},
+  customCategories: [],
+  removedCategoryIds: [],
+};

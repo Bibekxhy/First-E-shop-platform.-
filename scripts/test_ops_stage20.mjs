@@ -1,0 +1,15 @@
+import { isExpired, expiryClock } from '../src/server/orderExpiry.ts';
+let pass = 0, fail = 0; const ok = (c, n) => { if (c) { pass++; console.log('  ok   ' + n); } else { fail++; console.log('  FAIL ' + n); } };
+const ago = (h) => new Date(Date.now() - h * 3600000).toISOString();
+const O = (status, extra = {}) => ({ id: 'x', status, createdAt: ago(100), ...extra });
+ok(!isExpired(O('completed', { deliveredAt: ago(25) })) && isExpired(O('completed', { deliveredAt: ago(24 * 7 + 1) })), 'completed 25 h ago is kept for the customer, deleted after 7 days (the manager list drops it at 24 h)');
+ok(!isExpired(O('completed', { deliveredAt: ago(23) })), 'completed 23 h ago is kept');
+ok(isExpired(O('cancelled', { cancelledAt: ago(30) })) && !isExpired(O('cancelled', { cancelledAt: ago(2) })), 'cancelled follows the 24 hours');
+ok(isExpired(O('rejected', { rejectedAt: ago(30) })) && !isExpired(O('rejected', { rejectedAt: ago(2) })), '"Not accepted" (declined) follows the 24 hours');
+ok(!isExpired(O('pending')) && !isExpired(O('accepted')) && !isExpired(O('out_for_delivery')), 'new, pending, accepted and on-the-way orders are never deleted, however old');
+ok(!isExpired(O('rejected', { rejectedAt: ago(500), rejectReason: 'out_of_stock', stockHold: { products: [], by: 'manager', at: ago(500) } })), 'Stock pending is never deleted, however old');
+ok(!isExpired(O('rejected', { rejectedAt: ago(500), stockHold: { products: [], by: 'm', at: ago(500), restockedAt: ago(3) } })), 'after restock the 24 hours start from the restock');
+ok(isExpired(O('rejected', { rejectedAt: ago(500), stockHold: { products: [], by: 'm', at: ago(500), restockedAt: ago(26) } })), '... and it is deleted 24 h after the restock');
+ok(!isExpired(O('returned', { updatedAt: ago(500) })), 'returned orders are not touched');
+ok(!isExpired(null) && !isExpired(O('completed', { deliveredAt: 'garbage', createdAt: 'garbage' })), 'broken records are kept, not deleted');
+console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

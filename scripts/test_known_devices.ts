@@ -1,0 +1,23 @@
+// Run: tsx scripts/test_known_devices.ts
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { createKnownDevices, describeDevice, newDeviceEmail, deviceKeyOf } from '../src/server/knownDevices.ts';
+let failed = 0; const ok = (n: string, c: unknown) => { console.log(c ? '[PASS]' : '[FAIL]', n); if (!c) failed++; };
+const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'kd-')), 'known_devices.json');
+const phone = { ip: '1.1.1.1', userAgent: 'Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36', deviceId: 'aaaaaaaaaaaaaaaa1111' };
+const laptop = { ip: '2.2.2.2', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120 Safari/537.36', deviceId: 'bbbbbbbbbbbbbbbb2222' };
+let k = createKnownDevices(f);
+ok('the very first device of a hub is remembered silently', k.note('owner', phone) === 'first');
+ok('the same device again is known (no e-mail)', k.note('owner', phone) === 'known');
+ok('a different device is NEW (e-mail the owner)', k.note('owner', laptop) === 'new');
+ok('manager hub keeps its own list: its first device is silent', k.note('manager', laptop) === 'first');
+ok('the same phone moving to another network is still the same device', k.note('owner', { ...phone, ip: '9.9.9.9' }) === 'known');
+k = createKnownDevices(f);
+ok('remembered after a server restart', k.note('owner', laptop) === 'known' && k.count('owner') === 2);
+const noId = { ip: '3.3.3.3', userAgent: 'UA-x', deviceId: '' };
+ok('a browser with no device id is recognised by address + browser', createKnownDevices(f).note('owner', noId) === 'new' && deviceKeyOf(noId) === deviceKeyOf({ ...noId }));
+ok('device label reads well', describeDevice(phone.userAgent) === 'Android phone, Chrome' && describeDevice(laptop.userAgent) === 'Windows computer, Chrome');
+const m = newDeviceEmail({ shopName: 'TrendWear', role: 'owner', info: phone, when: new Date('2026-11-17T12:00:00Z') });
+ok('alert e-mail names hub, time in Nepal, device, address and what to do', /Owner Hub/.test(m.text) && /17:45|5:45/.test(m.text) && /Android phone, Chrome/.test(m.text) && /1\.1\.1\.1/.test(m.text) && /change the owner password/.test(m.text));
+ok('alert e-mail never contains a password', !/password:/i.test(m.text));
+fs.writeFileSync(f, '{ broken'); ok('a broken file just starts fresh', createKnownDevices(f).note('owner', phone) === 'first');
+if (failed) { console.log(failed, 'FAILED'); process.exit(1); } console.log('All known-device checks passed.');

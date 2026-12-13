@@ -1,0 +1,18 @@
+import { telHref, addressLine, mapsDirectionsUrl } from '../src/utils/dispatchLinks.ts';
+let p=0,f=0; const ok=(c,n)=>{c?p++:(f++,console.log('FAIL',n))};
+ok(telHref('+977 98-4123 4567')==='tel:+9779841234567','tel strips spaces and dashes');
+ok(telHref('9841234567')==='tel:9841234567','tel plain');
+ok(addressLine({place:'Near Ganesh Temple',municipality:'Kathmandu',district:'Kathmandu',wardNo:'5'})==='Near Ganesh Temple, Kathmandu, Kathmandu, Nepal','address line');
+ok(addressLine({district:'Morang'})==='Morang, Nepal','missing parts skipped');
+const u=mapsDirectionsUrl({municipality:'Biratnagar',district:'Morang',place:'Main Rd & 5th'});
+ok(u.startsWith('https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=')&&u.includes('Main%20Rd%20%26%205th'),'directions url encodes destination: '+u);
+ok(!u.includes('origin='),'no fixed origin: the map starts from the live location');
+import { cleanPin } from '../src/utils/deliveryPin.ts';
+const pu=mapsDirectionsUrl({municipality:'X',district:'Y',pin:{lat:26.4525,lng:87.2718}});
+ok(pu.endsWith('destination=26.4525,87.2718'),'pin wins over the written address: '+pu);
+ok(cleanPin({lat:'27.7172',lng:85.324,accuracy:12.6,at:'2026-11-13T10:00:00Z'}).lat===27.7172&&cleanPin({lat:27.7,lng:85.3,accuracy:12.6}).accuracy===13,'cleanPin keeps good values');
+ok(cleanPin({lat:95,lng:10})===undefined,'lat out of range rejected');
+ok(cleanPin({lat:0,lng:0})===undefined,'0,0 rejected');
+ok(cleanPin({lat:'abc',lng:1})===undefined&&cleanPin(null)===undefined&&cleanPin('x')===undefined,'garbage rejected');
+ok(cleanPin({lat:27.123456789,lng:85.987654321}).lat===27.123457,'rounded to 6 decimals');
+console.log(`${p} passed, ${f} failed`); process.exit(f?1:0);
