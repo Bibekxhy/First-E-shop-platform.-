@@ -3,6 +3,9 @@ import type { ComboPart, ProductItem } from '../types/store';
 import { allAnglesOfProduct } from '../utils/sides';
 import { useIntersectionLazyLoad } from '../hooks/useIntersectionLazyLoad';
 import { LazyProductImage } from './LazyProductImage';
+import { warmSingleImageUrl } from '../utils/imageLoadQueue';
+import { isRateLimited } from '../utils/rateLimitBackoff';
+import { toOptimizedImgUrl, type ThumbWidth } from '../utils/thumbUrl';
 
 // Slow, smooth optical mix / morph timing aligned with ProductCardImageGallery
 const MIX_MS = 2400;
@@ -18,6 +21,7 @@ export interface ComboCardMediaProps {
   autoFlip?: boolean;
   lazyLoad?: boolean;
   fetchPriority?: 'high' | 'low' | 'auto';
+  thumbWidth?: ThumbWidth;
 }
 
 interface MixFrame {
@@ -39,7 +43,8 @@ export const ComboCardMedia: React.FC<ComboCardMediaProps> = ({
   onActiveImageChange,
   autoFlip = true,
   lazyLoad = true,
-  fetchPriority = 'auto'
+  fetchPriority = 'auto',
+  thumbWidth = 480
 }) => {
   const parts: ComboPart[] = useMemo(
     () => (Array.isArray(product.comboParts) ? product.comboParts.filter((p) => Boolean(p && p.imageUrl)) : []),
@@ -106,10 +111,12 @@ export const ComboCardMedia: React.FC<ComboCardMediaProps> = ({
   const [isMixTransitionActive, setIsMixTransitionActive] = useState(false);
   const [activePlaylistIdx, setActivePlaylistIdx] = useState(0);
 
+  const [layerBReady, setLayerBReady] = useState(false);
+
   const rootRef = useRef<HTMLDivElement>(null);
   const isLazyInView = useIntersectionLazyLoad(rootRef, {
     enabled: lazyLoad,
-    rootMargin: '250px 0px',
+    rootMargin: '380px 0px',
     threshold: 0.01
   });
   const shouldLoadImages = !lazyLoad || isLazyInView;
@@ -141,20 +148,6 @@ export const ComboCardMedia: React.FC<ComboCardMediaProps> = ({
     return () => io.disconnect();
   }, [autoFlip, hasAutoSequence]);
 
-  // Warm upcoming images so incoming mix layers never flash blank
-  useEffect(() => {
-    if (!shouldLoadImages || !hasAutoSequence) return;
-    const seen = new Set<string>();
-    playlist.slice(1, 8).forEach((frame) => {
-      if (!frame.url || seen.has(frame.url)) return;
-      seen.add(frame.url);
-      const img = new Image();
-      img.referrerPolicy = 'no-referrer';
-      img.decoding = 'async';
-      img.src = frame.url;
-    });
-  }, [shouldLoadImages, hasAutoSequence, playlistKey]);
-
   const hasMultipleMainAngles = allAnglesOfProduct(product).length > 1;
 
   // Reset strictly to complete Front view when product changes
@@ -165,6 +158,7 @@ export const ComboCardMedia: React.FC<ComboCardMediaProps> = ({
     setActivePlaylistIdx(0);
     setLayerA(playlist[0] || frontFrame);
     setLayerB(playlist[1] || playlist[0] || frontFrame);
+    setLayerBReady(false);
     setIsMixTransitionActive(false);
     if (frontFrame.url) {
       onActiveImageChangeRef.current?.(frontFrame.url, 0);
@@ -179,17 +173,20 @@ export const ComboCardMedia: React.FC<ComboCardMediaProps> = ({
     let stepTimer: ReturnType<typeof setTimeout> | undefined;
     let bufferTimer: ReturnType<typeof setTimeout> | undefined;
     let willChangeTimer: ReturnType<typeof setTimeout> | undefined;
+    let cancelWarm: (() => void) | undefined;
     const count = playlist.length;
 
     const scheduleStep = (nextStep: number, targetIdx: number, waitMs: number) => {
       stepTimer = setTimeout(() => {
         if (!alive) return;
-        if (!visibleRef.current || document.hidden) {
-          scheduleStep(nextStep, targetIdx, 900);
+        if (!visibleRef.current || document.hidden || isRateLimited()) {
+          scheduleStep(nextStep, targetIdx, 1200);
           return;
         }
         const safeIdx = ((targetIdx % count) + count) % count;
         const nextFrame = playlist[safeIdx];
+
+        setLayerBReady(true);
 
         if (nextStep % 2 === 1) {
           setLayerB(nextFrame);
@@ -217,6 +214,10 @@ export const ComboCardMedia: React.FC<ComboCardMediaProps> = ({
           const upcomingIdx = (safeIdx + 1) % count;
           const upcomingFrame = playlist[upcomingIdx];
           if (upcomingFrame) {
+            if (upcomingFrame.url && visibleRef.current && !isRateLimited()) {
+              cancelWarm?.();
+              cancelWarm = warmSingleImageUrl(toOptimizedImgUrl(upcomingFrame.url, thumbWidth));
+            }
             if (nextStep % 2 === 1) {
               setLayerA(upcomingFrame);
             } else {
@@ -235,10 +236,11 @@ export const ComboCardMedia: React.FC<ComboCardMediaProps> = ({
 
     const startStep = mixStepRef.current + 1;
     const startIdx = (activePlaylistIdxRef.current + 1) % count;
-    scheduleStep(startStep, startIdx, 2900 + Math.random() * 1500);
+    scheduleStep(startStep, startIdx, 3300 + Math.random() * 1800);
 
     return () => {
       alive = false;
+      cancelWarm?.();
       if (stepTimer) clearTimeout(stepTimer);
       if (bufferTimer) clearTimeout(bufferTimer);
       if (willChangeTimer) clearTimeout(willChangeTimer);
@@ -295,6 +297,7 @@ export const ComboCardMedia: React.FC<ComboCardMediaProps> = ({
             <LazyProductImage
               src={layerA.url}
               alt={`${product.name} - ${layerA.label}`}
+              thumbWidth={thumbWidth}
               isInViewOverride={shouldLoadImages}
               eager={!lazyLoad}
               fetchPriority={fetchPriority}
@@ -322,8 +325,9 @@ export const ComboCardMedia: React.FC<ComboCardMediaProps> = ({
             <LazyProductImage
               src={layerB.url}
               alt={`${product.name} - ${layerB.label}`}
-              isInViewOverride={shouldLoadImages}
-              eager={!lazyLoad}
+              thumbWidth={thumbWidth}
+              isInViewOverride={shouldLoadImages && (layerBReady || !layerAActive)}
+              eager={false}
               fetchPriority="low"
               showPlaceholder={false}
               wrapperClassName="relative w-full h-full flex items-center justify-center"
@@ -335,6 +339,7 @@ export const ComboCardMedia: React.FC<ComboCardMediaProps> = ({
         <LazyProductImage
           src={frontFrame.url}
           alt={product.name}
+          thumbWidth={thumbWidth}
           isInViewOverride={shouldLoadImages}
           eager={!lazyLoad}
           fetchPriority={fetchPriority}

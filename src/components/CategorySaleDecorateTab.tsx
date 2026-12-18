@@ -7,6 +7,8 @@ import {
   Menu,
   LogIn,
   Moon,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import {
   DEFAULT_PAGE_DECOR,
@@ -14,6 +16,7 @@ import {
   OFFER_DECOR_THEMES,
   PAGE_DECOR_THEMES,
   formatHangingBarTitle,
+  getDefaultHangingBarSublabel,
   getDefaultHangingBarTitle,
   isNewYearDecorId,
   pageDecorById,
@@ -107,6 +110,7 @@ export const CategorySaleDecorateTab: React.FC<CategorySaleDecorateTabProps> = (
   offerSummaryLabel,
 }) => {
   const [themeFilter, setThemeFilter] = useState<ThemeFilter>('all');
+  const [showMobilePreview, setShowMobilePreview] = useState(false);
 
   const selectedTheme = pageDecorById(value.themeId);
   const isDefault = selectedTheme.id === 'default';
@@ -124,7 +128,8 @@ export const CategorySaleDecorateTab: React.FC<CategorySaleDecorateTabProps> = (
       : 'Normal Storefront'
     : formatHangingBarTitle(selectedTheme, value.customTitle, value.customYear);
 
-  const previewSublabel = offerSummaryLabel || (isDefault ? 'Standard Look' : 'Festive Edition');
+  const previewSublabel = offerSummaryLabel || getDefaultHangingBarSublabel(selectedTheme);
+  const hasCustomTitleOverride = Boolean((value.customTitle || '').trim());
   const willShowNow = !isDefault && (value.activationMode === 'always' || isSaleLive);
   const previewDark = !isDefault && Boolean(selectedTheme.forceDarkSurface);
 
@@ -139,9 +144,11 @@ export const CategorySaleDecorateTab: React.FC<CategorySaleDecorateTabProps> = (
   }, [isDefault, value.effectLevel, selectedTheme.particleStyle]);
 
   const selectTheme = (theme: PageDecorTheme) => {
+    const switchingTheme = theme.id !== value.themeId;
     update({
       themeId: theme.id,
       customYear: theme.supportsCustomYear ? value.customYear || '' : '',
+      ...(switchingTheme ? { customTitle: '' } : {}),
     });
   };
 
@@ -388,30 +395,46 @@ export const CategorySaleDecorateTab: React.FC<CategorySaleDecorateTabProps> = (
 
   return (
     <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-      {/* Mobile / Tablet Static Top Preview (sits outside scroll area — 0px movement while scrolling) */}
+      {/* Mobile / Tablet Compact Collapsible Preview Bar (maximizes scroll room while keeping 1-tap live preview) */}
       <div
         data-testid="decorate-static-preview-mobile"
-        className="lg:hidden shrink-0 px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/90 dark:bg-zinc-900/50 space-y-2"
+        className="lg:hidden shrink-0 px-4 py-2.5 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/90 dark:bg-zinc-900/60 space-y-2.5"
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <Eye size={14} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
             <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
               {isDefault ? 'Default Storefront' : selectedTheme.name}
             </span>
+            {!isDefault && (
+              <span className="text-[11px] text-zinc-500 dark:text-zinc-400 hidden min-[380px]:inline truncate">
+                · {value.activationMode === 'always' ? 'Always on' : 'During sale'}
+              </span>
+            )}
           </div>
-          {!isDefault && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            {!isDefault && (
+              <button
+                type="button"
+                onClick={() => onChange({ ...DEFAULT_PAGE_DECOR })}
+                className="min-h-8 px-2 rounded-lg text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+              >
+                <RotateCcw size={12} />
+                <span>Reset</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => onChange({ ...DEFAULT_PAGE_DECOR })}
-              className="text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white inline-flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap"
+              onClick={() => setShowMobilePreview((v) => !v)}
+              aria-expanded={showMobilePreview}
+              className="min-h-8 px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-semibold text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
             >
-              <RotateCcw size={12} />
-              Reset
+              <span>{showMobilePreview ? 'Hide' : 'Preview'}</span>
+              {showMobilePreview ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
             </button>
-          )}
+          </div>
         </div>
-        {livePreviewCard(true)}
+        {showMobilePreview && livePreviewCard(true)}
       </div>
 
       {/* ========================================================================
@@ -533,16 +556,39 @@ export const CategorySaleDecorateTab: React.FC<CategorySaleDecorateTabProps> = (
           {/* Custom Hanging Bar Name */}
           {!isDefault && (
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="decor-custom-title"
-                  className="text-xs font-semibold text-zinc-700 dark:text-zinc-300"
-                >
-                  Custom Hanging Bar Name (Optional)
-                </label>
-                <span className="text-xs font-mono tabular-nums text-zinc-400">
-                  {(value.customTitle || '').length}/40
-                </span>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 min-w-0">
+                  <label
+                    htmlFor="decor-custom-title"
+                    className="text-xs font-semibold text-zinc-700 dark:text-zinc-300"
+                  >
+                    Custom Hanging Bar Name (Optional)
+                  </label>
+                  <span
+                    className={`text-[11px] font-medium ${
+                      hasCustomTitleOverride
+                        ? 'text-amber-700 dark:text-amber-300'
+                        : 'text-emerald-700 dark:text-emerald-400'
+                    }`}
+                  >
+                    · {hasCustomTitleOverride ? 'Custom override' : 'Theme default'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {hasCustomTitleOverride && (
+                    <button
+                      type="button"
+                      onClick={() => update({ customTitle: '' })}
+                      className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    >
+                      <RotateCcw size={11} />
+                      Reset to theme default
+                    </button>
+                  )}
+                  <span className="text-xs font-mono tabular-nums text-zinc-400">
+                    {(value.customTitle || '').length}/40
+                  </span>
+                </div>
               </div>
               <input
                 id="decor-custom-title"
@@ -554,7 +600,9 @@ export const CategorySaleDecorateTab: React.FC<CategorySaleDecorateTabProps> = (
                 className="w-full min-h-10 px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-50 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500"
               />
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                Leave blank to display <span className="font-semibold text-zinc-700 dark:text-zinc-300">{defaultBarTitle}</span>, or enter your own event title.
+                Leave blank to automatically display{' '}
+                <span className="font-semibold text-zinc-700 dark:text-zinc-300">{defaultBarTitle}</span>.
+                Switching themes automatically resets any custom name.
               </p>
             </div>
           )}
@@ -603,7 +651,7 @@ export const CategorySaleDecorateTab: React.FC<CategorySaleDecorateTabProps> = (
                 <ThemePresetCard
                   theme={PAGE_DECOR_THEMES[0]}
                   selected={value.themeId === 'default'}
-                  onSelect={() => update({ themeId: 'default', customYear: '' })}
+                  onSelect={() => update({ themeId: 'default', customYear: '', customTitle: '' })}
                 />
               </div>
             </div>

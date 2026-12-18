@@ -21,6 +21,7 @@ export interface SyncBroadcastPayload {
   cv?: number;
   fv?: number;
   type?: string;
+  orderId?: string;
   targetCustomerNumbers?: string[];
   targetStaffRoles?: Array<'owner' | 'service'>;
   staffOnly?: boolean;
@@ -277,7 +278,7 @@ export function createRealtimeHub(deps: RealtimeHubDeps) {
     }
 
     // Broadcast path (e.g. catalog/settings/global updates): skip guest sockets cleanly when signedInOnly
-    if (signedInOnly) {
+    if (signedInOnly || wirePayload.type === 'orders' || wirePayload.type === 'messages' || wirePayload.type === 'chat' || wirePayload.type === 'presence') {
       for (const client of Array.from(staffClients)) sendToClient(client, frame);
       for (const bucket of Array.from(customerBuckets.values())) {
         for (const client of Array.from(bucket)) sendToClient(client, frame);
@@ -285,8 +286,11 @@ export function createRealtimeHub(deps: RealtimeHubDeps) {
       return;
     }
 
+    const guestWire: Record<string, unknown> = { ...wirePayload };
+    delete guestWire.ov;
+    const guestFrame = `data: ${JSON.stringify(guestWire)}\n\n`;
     for (const client of Array.from(rawClients)) {
-      sendToClient(client, frame);
+      sendToClient(client, client.role === 'guest' ? guestFrame : frame);
     }
   }
 

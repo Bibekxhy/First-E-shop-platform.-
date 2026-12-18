@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Timer, CalendarClock, AlertCircle, Tag } from 'lucide-react';
+import { Timer, CalendarClock, AlertCircle, Tag, ArrowRight, Sparkles } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import {
   categorySaleEndingSoon,
@@ -9,6 +9,8 @@ import {
   formatSaleCountdown
 } from '../utils/pricing';
 import { saleThemeById } from '../data/saleThemes';
+import { resolvePageDecor } from '../data/pageDecorThemes';
+import { HeaderDecorTrim } from './PageDecorAtmosphere';
 import { SaleBoard, SaleBoardStyles } from './SaleBoard';
 
 export interface SaleBannerProps {
@@ -18,9 +20,8 @@ export interface SaleBannerProps {
 }
 
 /**
- * Adaptive Category Sale banner shown at the top of the storefront.
- * Supports live sales, <2h "Ending Soon" urgency state, scheduled upcoming teasers,
- * one-tap category jump buttons (single or multi-category), and an "On Sale" filter action.
+ * Full-width adaptive Category Sale & Storewide Sale banner shown at the top of the storefront.
+ * Aligned flush with the catalog search bar and product grid across mobile, tablet, and desktop.
  */
 export const SaleBanner: React.FC<SaleBannerProps> = ({
   onSaleOnly = false,
@@ -34,6 +35,7 @@ export const SaleBanner: React.FC<SaleBannerProps> = ({
 
   const saleLive = categorySaleLive(sale, now);
   const saleUpcoming = !saleLive && categorySaleScheduled(sale, now);
+  const storewideActive = !saleLive && !saleUpcoming && Boolean(settings.isDiscountActive && Number(settings.discountPercent ?? 0) > 0);
   const endingSoon = categorySaleEndingSoon(sale, now);
   const timed = Boolean((saleLive && sale?.endsAt) || (saleUpcoming && sale?.startsAt));
 
@@ -64,10 +66,10 @@ export const SaleBanner: React.FC<SaleBannerProps> = ({
     } else {
       caption = 'All categories';
     }
-  } else if (settings.isDiscountActive && Number(settings.discountPercent ?? 0) > 0) {
+  } else if (storewideActive) {
     big = `${Math.floor(Number(settings.discountPercent))}%`;
     small = 'OFF';
-    caption = 'Whole store';
+    caption = 'All categories';
   }
   if (!big) return null;
 
@@ -98,6 +100,8 @@ export const SaleBanner: React.FC<SaleBannerProps> = ({
 
   const singleCat = targetCategories.length === 1 ? targetCategories[0] : undefined;
   const theme = saleThemeById(sale?.themeId);
+  const decor = resolvePageDecor(settings, now);
+  const decorActive = Boolean(decor.active && decor.barTitle);
   const leftText =
     saleUpcoming && sale?.startsAt
       ? `Starts in ${formatSaleCountdown(sale.startsAt - now)}`
@@ -107,7 +111,12 @@ export const SaleBanner: React.FC<SaleBannerProps> = ({
 
   const isFixedPrice = Boolean((saleLive || saleUpcoming) && sale && Math.floor(Number(sale.salePrice) || 0) > 0);
   const line1 = saleUpcoming ? 'SOON' : isFixedPrice ? 'SALE' : 'UP TO';
-  const headline = isFixedPrice ? `Rs. ${big} Only` : `${big} Off`;
+  const headline = isFixedPrice
+    ? `Rs. ${big} Flat Price`
+    : storewideActive
+    ? `${big} Off Storewide`
+    : `${big} Off Sale`;
+
   const kindLabel = saleUpcoming
     ? 'Upcoming Sale'
     : endingSoon
@@ -116,153 +125,235 @@ export const SaleBanner: React.FC<SaleBannerProps> = ({
     ? 'Category Sale'
     : 'Storewide Sale';
 
-  return (
-    <section id="storefront-sale-banner" ref={rootRef} aria-label={`Sale: ${headline}`} className="w-full max-w-3xl mx-auto">
-      <div
-        className={`flex items-center gap-3 sm:gap-4 p-3 sm:p-4 rounded-2xl border shadow-xs transition-colors ${
-          endingSoon
-            ? 'bg-rose-50/95 dark:bg-rose-950/35 border-rose-300 dark:border-rose-800'
-            : saleUpcoming
-            ? 'bg-amber-50/85 dark:bg-amber-950/25 border-amber-200 dark:border-amber-800/80'
-            : 'bg-white dark:bg-slate-900/95 border-slate-200 dark:border-slate-800'
+  const canShopNow = saleLive || storewideActive;
+  const showCategoryStrip = saleLive && !singleCat && targetCategories.length > 1;
+  const ctaStyle: React.CSSProperties | undefined = endingSoon
+    ? undefined
+    : decorActive
+    ? { backgroundColor: decor.theme.accentBg, color: decor.theme.accentText }
+    : { backgroundColor: theme.ambience.accentHex, color: '#ffffff' };
+
+  const primaryCta = (() => {
+    if (!canShopNow) return null;
+    if (singleCat) {
+      return (
+        <button
+          type="button"
+          onClick={() => openCategory(singleCat.id)}
+          style={ctaStyle}
+          className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-10 rounded-xl text-white text-xs sm:text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98] transition-opacity hover:opacity-95 ${
+            endingSoon ? 'bg-rose-600 hover:bg-rose-700' : ''
+          }`}
+        >
+          <span>Shop {singleCat.name}</span>
+          <ArrowRight size={14} aria-hidden="true" />
+        </button>
+      );
+    }
+    if (onOpenSaleFilter && onSaleCount > 0) {
+      return (
+        <button
+          type="button"
+          onClick={handleViewAllSale}
+          style={ctaStyle}
+          className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-10 rounded-xl text-white text-xs sm:text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98] transition-opacity hover:opacity-95 ${
+            endingSoon ? 'bg-rose-600 hover:bg-rose-700' : ''
+          }`}
+        >
+          <Tag size={13} aria-hidden="true" />
+          <span>{onSaleOnly ? `Viewing Sale (${onSaleCount})` : `Shop Sale Items (${onSaleCount})`}</span>
+        </button>
+      );
+    }
+    return null;
+  })();
+
+  const secondaryAllSaleBtn =
+    singleCat && canShopNow && onOpenSaleFilter && onSaleCount > 0 ? (
+      <button
+        type="button"
+        onClick={handleViewAllSale}
+        className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl text-xs sm:text-[13px] font-semibold border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+          onSaleOnly
+            ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
+            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500'
         }`}
       >
-        <div className="w-24 min-[360px]:w-28 min-[420px]:w-36 sm:w-44 md:w-48 shrink-0">
-          <SaleBoard
-            theme={theme}
-            big={big}
-            small={small}
-            line1={line1}
-            className={singleCat && saleLive ? 'cursor-pointer active:scale-[0.985] transition-transform' : ''}
-            boardProps={
-              singleCat && saleLive
-                ? ({
-                    role: 'button',
-                    tabIndex: 0,
-                    'aria-label': `Sale ${headline}: open ${singleCat.name}`,
-                    onClick: () => openCategory(singleCat.id),
-                    onKeyDown: (e: React.KeyboardEvent) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        openCategory(singleCat.id);
-                      }
-                    }
-                  } as any)
-                : undefined
-            }
-          />
-        </div>
+        <span>All Sale ({onSaleCount})</span>
+      </button>
+    ) : null;
 
-        <div className="flex-1 min-w-0 flex flex-col justify-center gap-1.5">
-          {/* Status + Countdown Line (clean unboxed metadata with typographic separator) */}
-          <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[11px] sm:text-xs font-semibold">
-            <span
-              className={`inline-flex items-center gap-1 font-bold ${
-                endingSoon
-                  ? 'text-rose-700 dark:text-rose-300'
-                  : saleUpcoming
-                  ? 'text-amber-700 dark:text-amber-300'
-                  : 'text-red-600 dark:text-red-400'
-              }`}
-            >
-              {endingSoon && <AlertCircle size={12} className="shrink-0" aria-hidden="true" />}
-              {saleUpcoming && <CalendarClock size={12} className="shrink-0" aria-hidden="true" />}
-              {kindLabel}
-            </span>
-            {leftText && (
-              <>
-                <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+  const isDarkTheme = Boolean(decor.forceDark || settings.theme === 'dark');
+
+  return (
+    <section id="storefront-sale-banner" ref={rootRef} aria-label={`Sale: ${headline}`} className="w-full">
+      <div
+        style={
+          decorActive && !endingSoon && !saleUpcoming
+            ? {
+                borderColor: isDarkTheme
+                  ? decor.theme.surfaceBorderDark
+                  : decor.theme.surfaceBorderLight,
+              }
+            : undefined
+        }
+        className={`rounded-2xl border overflow-hidden transition-colors ${
+          endingSoon
+            ? 'bg-rose-50/90 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900/80'
+            : saleUpcoming
+            ? 'bg-amber-50/80 dark:bg-amber-950/20 border-amber-200 dark:border-amber-900/70'
+            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+        }`}
+      >
+        {decorActive && <HeaderDecorTrim theme={decor.theme} active heightClass="h-[3px]" />}
+        <div className="p-3.5 sm:p-4 lg:px-5 lg:py-4 flex flex-col gap-3">
+          {/* Primary Row: Visual Board + Copy + Desktop CTA */}
+          <div className="flex items-center gap-3.5 sm:gap-4 lg:gap-5">
+            <div className="w-24 min-[400px]:w-28 sm:w-36 md:w-40 shrink-0">
+              <SaleBoard
+                theme={theme}
+                big={big}
+                small={small}
+                line1={line1}
+                decorate={true}
+                className={singleCat && saleLive ? 'cursor-pointer active:scale-[0.985] transition-transform' : ''}
+                boardProps={
+                  singleCat && saleLive
+                    ? ({
+                        role: 'button',
+                        tabIndex: 0,
+                        'aria-label': `Sale ${headline}: open ${singleCat.name}`,
+                        onClick: () => openCategory(singleCat.id),
+                        onKeyDown: (e: React.KeyboardEvent) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openCategory(singleCat.id);
+                          }
+                        }
+                      } as any)
+                    : undefined
+                }
+              />
+            </div>
+
+            <div className="flex-1 min-w-0 flex flex-col justify-center gap-1">
+              {/* Unboxed Metadata Line */}
+              <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[11px] sm:text-xs font-medium">
+                {decorActive && (
+                  <>
+                    <span
+                      className="inline-flex items-center gap-1 font-bold"
+                      style={{ color: isDarkTheme ? decor.theme.headerAccentText : decor.theme.accentBg }}
+                    >
+                      <Sparkles size={11} className="shrink-0" aria-hidden="true" />
+                      {decor.barTitle}
+                    </span>
+                    <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                  </>
+                )}
                 <span
-                  className={`inline-flex items-center gap-1 tabular-nums font-mono font-bold ${
+                  className={`inline-flex items-center gap-1 font-semibold ${
                     endingSoon
                       ? 'text-rose-700 dark:text-rose-300'
-                      : 'text-amber-700 dark:text-amber-300'
+                      : saleUpcoming
+                      ? 'text-amber-700 dark:text-amber-300'
+                      : 'text-red-600 dark:text-red-400'
                   }`}
                 >
-                  <Timer size={11} className="shrink-0" aria-hidden="true" />
-                  {leftText}
+                  {endingSoon && <AlertCircle size={12} className="shrink-0" aria-hidden="true" />}
+                  {saleUpcoming && <CalendarClock size={12} className="shrink-0" aria-hidden="true" />}
+                  {kindLabel}
                 </span>
-              </>
+
+                {leftText && (
+                  <>
+                    <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                    <span
+                      className={`inline-flex items-center gap-1 tabular-nums font-mono font-semibold ${
+                        endingSoon
+                          ? 'text-rose-700 dark:text-rose-300'
+                          : 'text-amber-700 dark:text-amber-300'
+                      }`}
+                    >
+                      <Timer size={11} className="shrink-0" aria-hidden="true" />
+                      {leftText}
+                    </span>
+                  </>
+                )}
+
+                {canShopNow && onSaleCount > 0 && (
+                  <>
+                    <span className="text-slate-300 dark:text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
+                    <span className="hidden sm:inline text-slate-500 dark:text-slate-400 tabular-nums">
+                      {onSaleCount} {onSaleCount === 1 ? 'item' : 'items'}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <h2 className="text-base sm:text-lg lg:text-xl font-bold tracking-tight text-slate-900 dark:text-white leading-snug tabular-nums truncate">
+                {headline}
+              </h2>
+
+              {caption && (
+                <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-300 leading-snug line-clamp-2">
+                  {saleUpcoming
+                    ? 'Scheduled for '
+                    : isFixedPrice
+                    ? `Eligible items capped at Rs. ${big} · `
+                    : 'Applies to '}
+                  <span className="font-semibold text-slate-800 dark:text-slate-100">{caption}</span>
+                </p>
+              )}
+            </div>
+
+            {/* Desktop Right-Aligned Action Cluster */}
+            {(primaryCta || secondaryAllSaleBtn) && (
+              <div className="hidden md:flex items-center gap-2 shrink-0">
+                {secondaryAllSaleBtn}
+                {primaryCta}
+              </div>
             )}
           </div>
 
-          <h2 className="text-base min-[400px]:text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white leading-tight tabular-nums truncate">
-            {headline}
-          </h2>
+          {/* Mobile / Tablet Actions + Single-Row Scrollable Category Jump Strip */}
+          {((primaryCta || secondaryAllSaleBtn) || showCategoryStrip) && (
+            <div
+              className={`flex flex-col md:flex-row md:items-center gap-2.5 pt-2.5 border-t border-slate-200/75 dark:border-slate-800/80 ${
+                !showCategoryStrip ? 'md:hidden' : ''
+              }`}
+            >
+              {(primaryCta || secondaryAllSaleBtn) && (
+                <div className="flex md:hidden items-center gap-2">
+                  <div className="flex-1 flex">{primaryCta}</div>
+                  {secondaryAllSaleBtn}
+                </div>
+              )}
 
-          {caption && (
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-snug line-clamp-2">
-              {saleUpcoming
-                ? `Scheduled offer for `
-                : isFixedPrice
-                ? `Eligible items capped at Rs. ${big} · `
-                : 'Discount applied · '}
-              <span className="font-semibold text-slate-800 dark:text-slate-100">{caption}</span>
-            </p>
-          )}
-
-          {/* Interactive Action Row: Single Category, Multi-Category Jump Buttons, and "On Sale" Filter */}
-          {saleLive && (
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              {singleCat ? (
-                <button
-                  type="button"
-                  onClick={() => openCategory(singleCat.id)}
-                  style={{ backgroundColor: endingSoon ? undefined : theme.ambience.accentHex }}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 min-h-8 rounded-xl text-white text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 shadow-xs cursor-pointer active:scale-95 transition-opacity hover:opacity-95 ${
-                    endingSoon ? 'bg-rose-600 hover:bg-rose-700' : ''
-                  }`}
-                >
-                  <span>Shop {singleCat.name}</span>
-                  <span aria-hidden="true">→</span>
-                </button>
-              ) : (
-                <>
-                  {onOpenSaleFilter && onSaleCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleViewAllSale}
-                      style={{ backgroundColor: endingSoon ? undefined : theme.ambience.accentHex }}
-                      className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 min-h-8 rounded-xl text-white text-xs font-bold whitespace-nowrap shrink-0 shadow-xs cursor-pointer active:scale-95 transition-opacity hover:opacity-95 ${
-                        endingSoon ? 'bg-rose-600 hover:bg-rose-700' : ''
-                      }`}
-                    >
-                      <Tag size={12} aria-hidden="true" />
-                      <span>{onSaleOnly ? `Viewing ${onSaleCount} Sale Items` : `View All Sale Items (${onSaleCount})`}</span>
-                    </button>
-                  )}
-                  {targetCategories.slice(0, 5).map((cat) => {
+              {showCategoryStrip && (
+                <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0 pr-1">
+                    Jump to:
+                  </span>
+                  {targetCategories.map((cat) => {
                     const isActive = selectedCategory === cat.id;
                     return (
                       <button
                         key={cat.id}
                         type="button"
                         onClick={() => openCategory(cat.id)}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 min-h-8 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                        className={`inline-flex items-center gap-1 px-3 py-1.5 min-h-8 rounded-lg text-xs font-semibold border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                           isActive
                             ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
-                            : 'bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500'
+                            : 'bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500'
                         }`}
                       >
                         <span>{cat.name}</span>
-                        <span aria-hidden="true">→</span>
+                        <ArrowRight size={11} className="opacity-70" aria-hidden="true" />
                       </button>
                     );
                   })}
-                </>
-              )}
-              {singleCat && onOpenSaleFilter && onSaleCount > 0 && (
-                <button
-                  type="button"
-                  onClick={handleViewAllSale}
-                  className={`inline-flex items-center gap-1 px-3 py-1.5 min-h-8 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                    onSaleOnly
-                      ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
-                      : 'bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-slate-400'
-                  }`}
-                >
-                  <span>On Sale ({onSaleCount})</span>
-                </button>
+                </div>
               )}
             </div>
           )}

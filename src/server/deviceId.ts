@@ -159,32 +159,7 @@ export async function resolveIpLocation(ip: string, headers?: Record<string, unk
         }
       }
     }
-  } catch { /* try fallback */ }
-
-  // 2. Fallback lookup (ip-api.com)
-  try {
-    const r = await fetch(`http://ip-api.com/json/${encodeURIComponent(cleanIp)}?fields=status,country,regionName,city,isp`, {
-      signal: AbortSignal.timeout(1500),
-      headers: { Accept: 'application/json' }
-    });
-    if (r.ok) {
-      const j = (await r.json()) as {
-        status?: string;
-        city?: string;
-        regionName?: string;
-        country?: string;
-        isp?: string;
-      };
-      if (j && j.status === 'success') {
-        const place = [j.city, j.regionName, j.country].map((s) => String(s || '').trim()).filter(Boolean);
-        const uniquePlace = place.filter((v, idx) => place.indexOf(v) === idx).join(', ');
-        const isp = String(j.isp || '').trim();
-        if (uniquePlace) {
-          return remember(isp ? `${uniquePlace} (${isp})` : uniquePlace);
-        }
-      }
-    }
-  } catch { /* ignore */ }
+  } catch { /* fall back to proxy headers */ }
 
   return proxyFallback || 'Location unavailable';
 }

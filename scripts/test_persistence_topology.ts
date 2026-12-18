@@ -23,7 +23,7 @@ const check = (name: string, fn: () => void) => {
 
 console.log('Running Persistence Topology & Graceful Shutdown Tests...');
 
-check('auto mode prioritizes Supabase -> Firestore -> file and warns on dual-cloud ambiguity', () => {
+check('auto mode prioritizes Supabase -> Firestore -> file cleanly without spurious dual-cloud warning', () => {
   const plan = resolvePersistenceTopology({
     env: { OPS_DURABLE_DIR: '/var/backups/shop-durable' },
     dataDir: '/app/data',
@@ -34,12 +34,42 @@ check('auto mode prioritizes Supabase -> Firestore -> file and warns on dual-clo
   assert.equal(plan.disabled, false);
   assert.equal(plan.dualCloudConfigured, true);
   assert.deepEqual(plan.candidateOrder, ['supabase', 'firestore', 'file']);
-  assert.ok(plan.warnings.some((w) => w.includes('Both Supabase and Firestore')), 'Must warn on dual-cloud ambiguity');
+  assert.equal(plan.warnings.length, 0, 'Deterministic auto selection must not emit spurious dual-cloud warning');
 
   const active = summarizeActiveTopology(plan, 'supabase');
   assert.equal(active.activeBackend, 'supabase');
   assert.equal(active.persistenceMode, 'cloud-replicated');
   assert.equal(active.multiInstanceMode, 'single-writer-cloud-backed');
+  assert.equal(active.warnings.length, 0);
+
+  const checks = goLiveChecks({
+    isProduction: true,
+    env: {
+      SESSION_SECRET: 'a'.repeat(64),
+      CREDENTIAL_ENCRYPTION_KEY: 'b'.repeat(64),
+      APP_URL: 'https://shop.example.com'
+    },
+    durableConfigured: true,
+    persistenceTopology: active,
+    credentialSource: 'file',
+    emailConfigured: true,
+    sessionSecretEnvSet: true
+  });
+  const topoChecks = checks.filter((c) => c.name === 'Persistence & Scaling Topology');
+  assert.equal(topoChecks.length, 1);
+  assert.equal(topoChecks[0].level, 'ok');
+  assert.ok(topoChecks[0].detail.includes('Standby backend configured'));
+});
+
+check('unrecognized OPS_DURABLE_BACKEND emits clear fallback warning', () => {
+  const plan = resolvePersistenceTopology({
+    env: { OPS_DURABLE_BACKEND: 'invalid-backend' },
+    dataDir: '/app/data',
+    supabaseAvailable: true,
+    firestoreAvailable: true
+  });
+  assert.equal(plan.preference, 'auto');
+  assert.ok(plan.warnings.some((w) => w.includes('not recognized')));
 });
 
 check('explicit OPS_DURABLE_BACKEND=firestore pins single authoritative backend without dual-cloud warning', () => {
@@ -171,6 +201,9 @@ check('server.ts wires idempotent 503 draining and awaits cloud flushes on grace
 
   const opsIndex = fs.readFileSync(path.join(root, 'src/ops/index.ts'), 'utf8');
   assert.ok(opsIndex.includes('draining ? 503 : 200'), 'health endpoints must return HTTP 503 during draining');
+
+  const durableIndex = fs.readFileSync(path.join(root, 'src/ops/durable/index.ts'), 'utf8');
+  assert.ok(!durableIndex.includes("name: 'Persistence topology'"), 'durable healthChecks must not duplicate goLiveChecks topology line');
 });
 
 console.log(`\n✔ Persistence Topology & Shutdown Tests passed (${passed}/${passed} checks).`);

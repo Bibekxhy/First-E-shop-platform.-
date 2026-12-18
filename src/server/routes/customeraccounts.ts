@@ -12,7 +12,18 @@ import express from 'express';
 export type CustomerAccountRoutesDeps = Record<string, any>;
 
 export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRoutesDeps): void {
-  const { guardIds, loginGuard, accountPinGuard, lockedReply, isNepalMobile, customerCodes, codeProblem, shared, samePhone, flushShared, flushSharedAsync, pushCustomerNow, createSession, setSessionCookie, clearSessionCookie, publicCustomer, digitsOf, nudgeSentinelNow, customerAcctOfSession, ipMayAskForCode, mailCustomerCode, getSessionFromRequest, isPhoneBlacklisted, isEmailBlacklisted, isCustomerBlacklisted, getBlacklistInfo, BLACKLIST_BLOCK_MSG, findCustomerByNumber, findCustomerByPhone: findCustomerByPhoneDep, findCustomerByEmail: findCustomerByEmailDep, invalidateCustomerIndex } = deps;
+  const { guardIds, loginGuard, accountPinGuard, lockedReply, isNepalMobile, customerCodes, codeProblem, shared, samePhone, flushShared, flushSharedAsync, pushCustomerNow, createSession, setSessionCookie, clearSessionCookie, publicCustomer, digitsOf, nudgeSentinelNow, customerAcctOfSession, ipMayAskForCode, mailCustomerCode, getSessionFromRequest, isPhoneBlacklisted, isEmailBlacklisted, isCustomerBlacklisted, getBlacklistInfo, BLACKLIST_BLOCK_MSG, findCustomerByNumber, findCustomerByPhone: findCustomerByPhoneDep, findCustomerByEmail: findCustomerByEmailDep, invalidateCustomerIndex, broadcastRealtimeSync, sessions, persistSessions } = deps;
+  const revokeCustomerSessions = (customerNumber: string, keepToken?: string) => {
+    if (!sessions || typeof sessions.entries !== 'function' || !customerNumber) return;
+    let changed = false;
+    for (const [tok, sess] of Array.from(sessions.entries()) as Array<[string, any]>) {
+      if (sess?.role === 'customer' && sess?.customerNumber === customerNumber && tok !== keepToken) {
+        sessions.delete(tok);
+        changed = true;
+      }
+    }
+    if (changed) persistSessions?.();
+  };
   const saveDiskAsync = async (): Promise<boolean> =>
     typeof flushSharedAsync === 'function' ? await flushSharedAsync() : Boolean(flushShared());
   const lookupByNum = (num: string) =>
@@ -395,6 +406,7 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
     pushCustomerNow('customer PIN reset');
     accountPinGuard.clear(acct.customerNumber);
     loginGuard.success('customer', gids);
+    revokeCustomerSessions(acct.customerNumber);
     const session = createSession('customer', acct.customerNumber, { username: acct.username, customerNumber: acct.customerNumber });
     setSessionCookie(res, session.token);
     deps.noteCustomerSignIn?.(req, acct.customerNumber);
@@ -481,6 +493,8 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
     }
     pushCustomerNow('customer PIN changed');
     accountPinGuard.clear(acct.customerNumber);
+    const currentSession = getSessionFromRequest(req);
+    revokeCustomerSessions(acct.customerNumber, currentSession?.token);
     return res.json({ ok: true, customer: publicCustomer(acct) });
   });
 
@@ -537,6 +551,20 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
       if (pin) acct.pin = pin; else delete acct.pin;
     }
 
+    // Propagate pin (and updated landmark note) to this customer's active orders so riders & managers see it immediately
+    const touchedActiveOrders: { order: any; prevPin: any; prevPlace: any }[] = [];
+    if (data.pin !== undefined && Array.isArray(shared.orders)) {
+      const ACTIVE_STATUSES = new Set(['pending', 'accepted', 'out_for_delivery']);
+      for (const o of shared.orders) {
+        if (!o || o.customerNumber !== acct.customerNumber) continue;
+        if (!ACTIVE_STATUSES.has(String(o.status || ''))) continue;
+        touchedActiveOrders.push({ order: o, prevPin: o.pin, prevPlace: o.place });
+        if (acct.pin) o.pin = acct.pin;
+        else delete o.pin;
+        if (data.place !== undefined) o.place = acct.place;
+      }
+    }
+
     if (data.username !== undefined) {
       const u = String(data.username).trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 40);
       if (u && !shared.customers.some((c: any) => c !== acct && String(c.username || '').toLowerCase() === u)) {
@@ -552,6 +580,12 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
     const restoreAcct = () => {
       for (const k of Object.keys(acct)) delete acct[k];
       Object.assign(acct, prevAcct);
+      for (const entry of touchedActiveOrders) {
+        if (entry.prevPin !== undefined) entry.order.pin = entry.prevPin;
+        else delete entry.order.pin;
+        if (entry.prevPlace !== undefined) entry.order.place = entry.prevPlace;
+        else delete entry.order.place;
+      }
       invalidateCustomerIndex?.();
     };
     invalidateCustomerIndex?.();
@@ -568,6 +602,21 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
         restoreAcct();
         await saveDiskAsync();
         return res.status(500).json({ ok: false, error: 'Could not save your changes right now. Please try again.' });
+      }
+    }
+    if (touchedActiveOrders.length > 0) {
+      shared.ov = (Number(shared.ov) || 0) + 1;
+      broadcastRealtimeSync?.({
+        ov: shared.ov,
+        type: 'orders',
+        targetCustomerNumbers: [String(acct.customerNumber)]
+      });
+      for (const entry of touchedActiveOrders) {
+        broadcastRealtimeSync?.({
+          type: 'tracking',
+          orderId: String(entry.order.id),
+          targetCustomerNumbers: [String(acct.customerNumber)]
+        });
       }
     }
     pushCustomerNow('customer profile updated');

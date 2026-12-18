@@ -688,7 +688,10 @@ export function buildPublicProductPayload(opts: {
 }) {
   const { product, group, canonicalSlug, settings } = opts;
   const catId = itemCategoryId(product, group);
-  const priceInfo = computePrice(Number(product?.price) || 0, catId, settings);
+  const priceInfo = computePrice(Number(product?.price) || 0, catId, settings, undefined, {
+    productId: String(product.id),
+    subcategory: product.subcategory ? String(product.subcategory) : undefined
+  });
   const candidates = collectProductImageCandidates(product, { shopLogoUrl: settings?.logoUrl });
   const frontImages = (Array.isArray(product?.images) ? product.images : [])
     .map((x: any) => String(x || '').trim())

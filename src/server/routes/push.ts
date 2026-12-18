@@ -5,7 +5,10 @@ import {
   addSubscription,
   removeSubscription,
   getPushSubscriberStats,
-  sendSaleBroadcastPush
+  sendSaleBroadcastPush,
+  isSafePushEndpoint,
+  isValidPushKeys,
+  verifyPushEndpointDns
 } from '../../push/serverPush.ts';
 import { categorySaleLabel, categorySaleLive, formatSaleCountdown } from '../../utils/pricing.ts';
 import { resolveCategories } from '../../data/categories.ts';
@@ -91,17 +94,24 @@ export function registerPushRoutes(app: any, deps: PushRoutesDeps): void {
   });
 
   // Register or update push subscription for authenticated customer
-  app.post('/api/push/subscribe', (req: any, res: any) => {
+  app.post('/api/push/subscribe', async (req: any, res: any) => {
     const session = getSessionFromRequest(req);
     if (!session || session.role !== 'customer' || !session.customerNumber) {
       return res.status(401).json({ ok: false, error: 'Customer sign-in required.' });
     }
     const subscription = req.body?.subscription;
-    if (!subscription || !subscription.endpoint || !subscription.keys) {
-      return res.status(400).json({ ok: false, error: 'Valid push subscription object required.' });
+    if (!subscription || !isSafePushEndpoint(subscription.endpoint) || !isValidPushKeys(subscription.keys)) {
+      return res.status(400).json({ ok: false, error: 'Valid public HTTPS push subscription required.' });
+    }
+    const dnsSafe = await verifyPushEndpointDns(subscription.endpoint);
+    if (!dnsSafe) {
+      return res.status(400).json({ ok: false, error: 'Push subscription endpoint could not be verified as a public host.' });
     }
     const userAgent = String(req.headers['user-agent'] || '');
     const ok = addSubscription(session.customerNumber, subscription, userAgent);
+    if (!ok) {
+      return res.status(400).json({ ok: false, error: 'Could not save push subscription.' });
+    }
     return res.json({ ok });
   });
 

@@ -95,7 +95,7 @@ import {
   assert.ok(imgSrc.includes('optimizeReplacedImageDataUrl'), 'image.ts must export/use optimizeReplacedImageDataUrl');
   assert.ok(imgSrc.includes('encodeCanvasAdaptive'), 'image.ts must use adaptive canvas encoding');
 
-  const ctxSrc = fs.readFileSync('src/context/StoreContext.tsx', 'utf8');
+  const ctxSrc = fs.readFileSync('src/context/StoreContext.tsx', 'utf8') + '\n' + fs.readFileSync('src/context/storeCatalogActions.ts', 'utf8');
   assert.ok(
     ctxSrc.includes('optimizeReplacedProductImagesInBackground'),
     'StoreContext must define automated background optimizer for replaced images'

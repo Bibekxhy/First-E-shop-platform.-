@@ -4,6 +4,7 @@ import { summaryByProduct, isVerifiedBuyer, summarize as summarizeFeedback, publ
 import { groupReports } from '../reportGroups.ts';
 import { summarizeSales, pruneSalesLedgerBeforeReset } from '../salesLedger.ts';
 import { declineForStock, waitingFor } from '../stockHold.ts';
+import { applyManualRestock } from '../stockReserve.ts';
 import { releasePromoUsage } from '../promoRelease.ts';
 import crypto from 'crypto';
 import express from 'express';
@@ -12,6 +13,8 @@ import {
   rpcMarkOutOfStock,
   syncOrderPartialStockAdjustments,
   rpcRestockOrders,
+  setProductStockInSupabase,
+  saveSettingsAndVersionsToSupabase,
   markCustomerMessagesReadInSupabase,
   syncReportsInSupabase,
   upsertFeedbackInSupabase,
@@ -62,11 +65,20 @@ export function registerStockAndReviewRoutes(app: any, deps: StockAndReviewRoute
     const prevPromos = JSON.parse(JSON.stringify(shared.promos || []));
     const prevPv = shared.pv;
 
-    for (const id of ids) setProductStock(id, true);
+    for (const id of ids) {
+      setProductStock(id, true);
+      const prod = findProduct(id);
+      if (prod?.autoOutOfStock) delete prod.autoOutOfStock; // Manual OOS stays locked until manually restocked
+    }
     // this order AND every other still-pending order for the same product(s) are declined; each customer gets the apology
     const changed = declineForStock(shared.orders, orderId, ids, (id, line) => { const it = findProduct(id) || {}; return { name: String(it.name || line.name || 'Product'), code: String(it.code || '') }; }, by, nowIso);
     // an order declined for stock will never be delivered: the customer gets the promo use back (they are told to order again)
-    for (const c of changed) if (!c.partial && c.order?.status === 'rejected') releasePromoUsage(shared, c.order);
+    for (const c of changed) {
+      if (!c.partial && c.order?.status === 'rejected') {
+        releasePromoUsage(shared, c.order);
+        if (c.order.stockReserved) c.order.stockReleased = true; // never auto-restore stock on OOS-declined orders
+      }
+    }
     shared.ov++;
     if (!(await saveDiskAsync())) {
       shared.groups = prevGroups;
@@ -138,6 +150,15 @@ export function registerStockAndReviewRoutes(app: any, deps: StockAndReviewRoute
 
   app.post('/api/stock/restock', requireRole('owner', 'service'), async (req: any, res: any) => {
     const productId = String(req.body?.productId || '');
+    const rawRestockQty = req.body?.restockQty;
+    let parsedRestockQty: number | null = null;
+    if (rawRestockQty !== undefined && rawRestockQty !== null && rawRestockQty !== '') {
+      const n = Number(rawRestockQty);
+      if (!Number.isFinite(n) || !Number.isInteger(n) || n < 1 || n > 999) {
+        return res.status(400).json({ ok: false, error: 'Restock quantity must be a whole number from 1 to 999 (or leave empty for unlimited stock).' });
+      }
+      parsedRestockQty = n;
+    }
     const nowIso = new Date().toISOString();
     const by = stockActor(req);
     // every declined-for-stock order waiting for this product, whichever customer it belongs to
@@ -149,9 +170,14 @@ export function registerStockAndReviewRoutes(app: any, deps: StockAndReviewRoute
     const prevOrders = JSON.parse(JSON.stringify(shared.orders));
     const prevOv = shared.ov;
     const prevGv = shared.gv;
-    const prevGroups = shared.groups;
+    const prevSv = shared.sv;
+    const prevGroups = JSON.parse(JSON.stringify(shared.groups));
+    const prevSettings = shared.settings ? JSON.parse(JSON.stringify(shared.settings)) : shared.settings;
 
-    setProductStock(productId, false);
+    const restockRes = applyManualRestock(shared, productId, parsedRestockQty, findProduct);
+    if (restockRes.groupsChanged) shared.gv = (Number(shared.gv) || 0) + 1;
+    if (restockRes.settingsChanged) shared.sv = (Number(shared.sv) || 0) + 1;
+
     const byCustomer = new Map<string, any[]>();
     for (const o of waiting) { if (!o.customerNumber) continue; (byCustomer.get(o.customerNumber) || byCustomer.set(o.customerNumber, []).get(o.customerNumber)!).push(o); }
     for (const o of waiting) {
@@ -166,7 +192,9 @@ export function registerStockAndReviewRoutes(app: any, deps: StockAndReviewRoute
       shared.orders = prevOrders;
       shared.ov = prevOv;
       shared.gv = prevGv;
+      shared.sv = prevSv;
       shared.groups = prevGroups;
+      shared.settings = prevSettings;
       return res.status(500).json({ ok: false, error: 'Could not save right now. Please try again.' });
     }
     if (isSupabaseConfigured()) {
@@ -176,16 +204,33 @@ export function registerStockAndReviewRoutes(app: any, deps: StockAndReviewRoute
           shared.orders = prevOrders;
           shared.ov = prevOv;
           shared.gv = prevGv;
+          shared.sv = prevSv;
           shared.groups = prevGroups;
+          shared.settings = prevSettings;
           await saveDiskAsync();
           return res.status(500).json({ ok: false, error: rpcRes.error || 'Could not restock right now.' });
+        }
+        const liveProd = findProduct(productId);
+        if (liveProd) {
+          await setProductStockInSupabase(
+            productId,
+            false,
+            liveProd.oosCount,
+            shared.gv,
+            typeof liveProd.stockQty === 'number' ? liveProd.stockQty : null
+          );
+        }
+        if (restockRes.settingsChanged) {
+          await saveSettingsAndVersionsToSupabase(shared);
         }
       } catch (err) {
         console.warn('[supabase] rpcRestockOrders failed:', sanitizeErr(err));
         shared.orders = prevOrders;
         shared.ov = prevOv;
         shared.gv = prevGv;
+        shared.sv = prevSv;
         shared.groups = prevGroups;
+        shared.settings = prevSettings;
         await saveDiskAsync();
         return res.status(500).json({ ok: false, error: 'Could not save right now. Please try again.' });
       }
@@ -198,7 +243,22 @@ export function registerStockAndReviewRoutes(app: any, deps: StockAndReviewRoute
     if (waiting.length) {
       broadcastRealtimeSync({ ov: shared.ov, type: 'orders', targetCustomerNumbers: Array.from(byCustomer.keys()) });
     }
-    return res.json({ ok: true, ov: shared.ov, gv: shared.gv, orders: waiting.length, customersTold });
+    if (restockRes.groupsChanged || restockRes.settingsChanged) {
+      broadcastRealtimeSync({
+        ...(restockRes.groupsChanged ? { gv: shared.gv } : {}),
+        ...(restockRes.settingsChanged ? { sv: shared.sv } : {}),
+        type: restockRes.groupsChanged && restockRes.settingsChanged ? 'sync' : restockRes.groupsChanged ? 'groups' : 'settings'
+      });
+    }
+    return res.json({
+      ok: true,
+      ov: shared.ov,
+      gv: shared.gv,
+      sv: shared.sv,
+      orders: waiting.length,
+      customersTold,
+      appliedQty: restockRes.appliedQty
+    });
   });
 
   // Restock by hand: only the chosen waiting orders are restocked (Select all = every waiting order).

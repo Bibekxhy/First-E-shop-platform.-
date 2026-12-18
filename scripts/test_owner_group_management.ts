@@ -46,12 +46,13 @@ const zoomModalPath = path.resolve('src/components/ImageZoomModal.tsx');
 const zoomModalContent = fs.readFileSync(zoomModalPath, 'utf8');
 
 { const r = everyUseBehindCustomerGuard(zoomModalContent, 'setOrderTargetItem(', 6500); assert(r.ok, `Order in ImageZoomModal must be customer-only (found ${r.n})`); }
-assert(zoomModalContent.includes('handleOwnerAddPhotos'), 'Owner add photos in ImageZoomModal must exist');
+assert(zoomModalContent.includes('handleOwnerReplacePhoto') && zoomModalContent.includes('handleOwnerEditProduct'), 'Owner replace/edit controls in ImageZoomModal must exist');
 assert(zoomModalContent.includes('handleOwnerDeleteCurrentImage'), 'Owner delete photo in ImageZoomModal must exist');
 
 // 3. Test StoreContext logic for addImagesToGroup and deleteChoiceFromGroup
 const storeContextPath = path.resolve('src/context/StoreContext.tsx');
-const storeContextContent = fs.readFileSync(storeContextPath, 'utf8');
+const storeTypesPath = path.resolve('src/context/storeTypes.ts');
+const storeContextContent = fs.readFileSync(storeContextPath, 'utf8') + '\n' + fs.readFileSync(storeTypesPath, 'utf8');
 
 assert(storeContextContent.includes('addImagesToGroup: (groupId: string, newImages: string[]) => void;'), 'addImagesToGroup must be defined in StoreContextType');
 assert(storeContextContent.includes('deleteChoiceFromGroup: (groupId: string, itemId: string, imageUrl?: string) => { success: boolean; closedGroup?: boolean };'), 'deleteChoiceFromGroup must be defined in StoreContextType');

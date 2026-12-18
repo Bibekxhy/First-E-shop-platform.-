@@ -359,7 +359,7 @@ export const DataResetBackupModal: React.FC = () => {
                       href={exportResult.url}
                       download={exportResult.fileName}
                       target="_blank"
-                      rel="noopener"
+                      rel="noopener noreferrer"
                       className="font-bold underline text-blue-700 dark:text-blue-400"
                     >
                       tap here to save the file
@@ -371,7 +371,7 @@ export const DataResetBackupModal: React.FC = () => {
                       <a
                         href={window.location.href}
                         target="_blank"
-                        rel="noopener"
+                        rel="noopener noreferrer"
                         className="font-bold underline text-blue-700 dark:text-blue-400"
                       >
                         open the shop in its own browser tab

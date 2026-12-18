@@ -11,6 +11,7 @@ import { useDialogA11y } from '../hooks/useDialogA11y';
 import { SheetGrabHandle, SheetFullScreenButton } from './SheetGrabHandle';
 import { telHref, openRoute } from '../utils/dispatchLinks';
 import { copyText } from '../utils/clipboard';
+import ManagerLiveTrackPanel from './ManagerLiveTrackPanel';
 import {
   X,
   CheckCircle,
@@ -24,9 +25,21 @@ import {
   Phone,
   ChevronDown,
   Plus,
-  Copy,
   MapPin
 } from 'lucide-react';
+import {
+  acquireSheetDepth,
+  consumeModalOriginStyle,
+  pushCraftToast,
+  recordModalOrigin
+} from '../utils/craftMotion';
+import {
+  AccordionChevron,
+  CopyTickButton,
+  MagneticSegmentedControl,
+  RollingNumber,
+  SmoothAccordion
+} from './CraftMotionPrimitives';
 
 type StageFilter = 'all' | 'placed' | 'accepted' | 'packing' | 'on_the_way';
 
@@ -59,30 +72,36 @@ export const OrderManagementModal: React.FC = () => {
   const [stageFilter, setStageFilter] = useState<StageFilter>('all');
   const [selectedBatchKey, setSelectedBatchKey] = useState<string | null>(null);
   const [recentlyAdvanced, setRecentlyAdvanced] = useState<Record<string, number>>({});
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [confirmAcceptAll, setConfirmAcceptAll] = useState(false);
+  const [tabDrift, setTabDrift] = useState<'left' | 'right'>('right');
+  const [tabDriftTick, setTabDriftTick] = useState(0);
+  const [expandedCardKeys, setExpandedCardKeys] = useState<Record<string, boolean>>({});
+  const [newArrivalKeys, setNewArrivalKeys] = useState<Record<string, boolean>>({});
+  const [detailOriginStyle, setDetailOriginStyle] = useState<React.CSSProperties | undefined>(undefined);
+  const seenOrderIdsRef = useRef<Set<string> | null>(null);
   const advanceTimersRef = useRef<Record<string, number>>({});
-  const copyTimerRef = useRef<number | null>(null);
   const detailDialogRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isOrderManagerOpen) return;
+    return acquireSheetDepth();
+  }, [isOrderManagerOpen]);
 
   useEffect(() => {
     const timers = advanceTimersRef.current;
     return () => {
       Object.values(timers).forEach((t) => window.clearTimeout(t));
-      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
     };
   }, []);
 
-  const triggerCopy = async (key: string, value: string) => {
-    if (!value.trim()) return;
-    if (await copyText(value.trim())) {
-      setCopiedKey(key);
-      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = window.setTimeout(() => {
-        copyTimerRef.current = null;
-        setCopiedKey(null);
-      }, 1800);
-    }
+  const handleStageChange = (next: StageFilter) => {
+    const order: StageFilter[] = ['all', 'placed', 'accepted', 'packing', 'on_the_way'];
+    const prevIdx = order.indexOf(stageFilter);
+    const nextIdx = order.indexOf(next);
+    setTabDrift(nextIdx >= prevIdx ? 'right' : 'left');
+    setTabDriftTick((t) => t + 1);
+    setStageFilter(next);
+    setConfirmAcceptAll(false);
   };
 
   const markBatchAdvanced = (orderIds: string[]) => {
@@ -121,6 +140,8 @@ export const OrderManagementModal: React.FC = () => {
   const [customDriverInput, setCustomDriverInput] = useState('');
   const [customDriverError, setCustomDriverError] = useState('');
   const [saveCustomDriver, setSaveCustomDriver] = useState(false);
+  const [isEditingActiveDriver, setIsEditingActiveDriver] = useState(false);
+  const [showFullJourney, setShowFullJourney] = useState(false);
 
   const applyCustomDriver = (): string | null => {
     const clean = customDriverInput.trim().replace(/\D/g, '');
@@ -163,6 +184,48 @@ export const OrderManagementModal: React.FC = () => {
     });
     return groupOrdersIntoBatches(sorted);
   }, [activeOrders, sortOrder]);
+
+  // Detect newly arrived open orders while the queue is visible (#10 Live Slide-In Sweep)
+  useEffect(() => {
+    if (!isOrderManagerOpen) {
+      seenOrderIdsRef.current = null;
+      setNewArrivalKeys({});
+      return;
+    }
+    const currentIds = new Set(activeOrders.map((o) => o.id));
+    if (seenOrderIdsRef.current === null) {
+      seenOrderIdsRef.current = currentIds;
+      return;
+    }
+    const arrived: string[] = [];
+    currentIds.forEach((id) => {
+      if (!seenOrderIdsRef.current?.has(id)) arrived.push(id);
+    });
+    seenOrderIdsRef.current = currentIds;
+    if (arrived.length > 0) {
+      setNewArrivalKeys((prev) => {
+        const next = { ...prev };
+        arrived.forEach((id) => {
+          next[id] = true;
+        });
+        return next;
+      });
+      pushCraftToast({
+        title: arrived.length === 1 ? 'New order arrived' : `${arrived.length} new orders arrived`,
+        message: 'Live order queue updated',
+        tone: 'info'
+      });
+      window.setTimeout(() => {
+        setNewArrivalKeys((prev) => {
+          const next = { ...prev };
+          arrived.forEach((id) => {
+            delete next[id];
+          });
+          return next;
+        });
+      }, 2400);
+    }
+  }, [isOrderManagerOpen, activeOrders]);
 
   const stageCounts = useMemo(() => {
     let placed = 0;
@@ -231,6 +294,8 @@ export const OrderManagementModal: React.FC = () => {
     setSelectedBatchKey(null);
     setIsDriverSelectorOpen(false);
     setIsCustomDriverOpen(false);
+    setIsEditingActiveDriver(false);
+    setShowFullJourney(false);
     setCustomDriverError('');
   };
 
@@ -239,6 +304,8 @@ export const OrderManagementModal: React.FC = () => {
     setSelectedBatchKey(null);
     setIsDriverSelectorOpen(false);
     setIsCustomDriverOpen(false);
+    setIsEditingActiveDriver(false);
+    setShowFullJourney(false);
     setCustomDriverError('');
     setConfirmAcceptAll(false);
   };
@@ -270,6 +337,10 @@ export const OrderManagementModal: React.FC = () => {
     markBatchAdvanced(placedIds);
     batchUpdateOrderStatus(placedIds, 'accepted');
     setConfirmAcceptAll(false);
+    pushCraftToast({
+      title: `Accepted ${placedIds.length} placed order${placedIds.length === 1 ? '' : 's'}`,
+      tone: 'success'
+    });
   };
 
   if (!isOrderManagerOpen) return null;
@@ -280,6 +351,11 @@ export const OrderManagementModal: React.FC = () => {
     if (selectedBatchKey === batch.key) {
       setSelectedBatchKey(`${batch.customerKey}::accepted`);
     }
+    pushCraftToast({
+      title: `Order #${batch.leadOrder.orderNumber} accepted`,
+      message: batch.leadOrder.customerName,
+      tone: 'success'
+    });
   };
 
   const handlePacking = (batch: OrderBatch) => {
@@ -288,6 +364,11 @@ export const OrderManagementModal: React.FC = () => {
     if (selectedBatchKey === batch.key) {
       setSelectedBatchKey(`${batch.customerKey}::packing`);
     }
+    pushCraftToast({
+      title: `Packing Order #${batch.leadOrder.orderNumber}`,
+      message: batch.leadOrder.customerName,
+      tone: 'info'
+    });
   };
 
   const handleDispatch = (batch: OrderBatch) => {
@@ -304,12 +385,51 @@ export const OrderManagementModal: React.FC = () => {
     }
     setIsDriverSelectorOpen(false);
     setIsCustomDriverOpen(false);
+    setIsEditingActiveDriver(false);
+    pushCraftToast({
+      title: `Dispatched #${batch.leadOrder.orderNumber}`,
+      message: `Driver ${driverPhone}`,
+      tone: 'success'
+    });
+  };
+
+  const handleUpdateActiveDriverPhone = (batch: OrderBatch, explicitPhone?: string) => {
+    let driverPhone = (explicitPhone || '').trim();
+    if (!driverPhone) {
+      if (customDriverInput.trim()) {
+        const applied = applyCustomDriver();
+        if (!applied) return;
+        driverPhone = applied;
+      } else {
+        driverPhone = chosenDriverPhone || settings.defaultDeliveryPhone || driverPhonesList[0] || SHOP.defaultDeliveryPhone;
+      }
+    } else {
+      setChosenDriverPhone(driverPhone);
+      updateSetting('defaultDeliveryPhone', driverPhone);
+    }
+    batchUpdateOrderStatus(batch.orderIds, 'out_for_delivery', driverPhone);
+    if (selectedBatchKey === batch.key) {
+      setSelectedBatchKey(`${batch.customerKey}::out_for_delivery:${driverPhone.trim()}`);
+    }
+    setIsDriverSelectorOpen(false);
+    setIsCustomDriverOpen(false);
+    setIsEditingActiveDriver(false);
+    pushCraftToast({
+      title: `Driver updated for #${batch.leadOrder.orderNumber}`,
+      message: `Driver ${driverPhone}`,
+      tone: 'success'
+    });
   };
 
   const handleDelivered = (batch: OrderBatch) => {
     markBatchAdvanced(batch.orderIds);
     batchUpdateOrderStatus(batch.orderIds, 'completed');
     closeDetailModal();
+    pushCraftToast({
+      title: `Order #${batch.leadOrder.orderNumber} delivered`,
+      message: batch.leadOrder.customerName,
+      tone: 'success'
+    });
   };
 
   const getStepMeta = (batch: OrderBatch) => {
@@ -435,31 +555,21 @@ export const OrderManagementModal: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
-            {/* Newest / Oldest */}
-            <div className="flex items-center bg-slate-100 dark:bg-slate-800 rounded-xl p-1 text-xs font-semibold flex-1 sm:flex-none">
-              <button
-                type="button"
-                onClick={() => setSortOrder('newest')}
-                className={`flex-1 sm:flex-none min-h-9 px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                  sortOrder === 'newest'
-                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Newest
-              </button>
-              <button
-                type="button"
-                onClick={() => setSortOrder('oldest')}
-                className={`flex-1 sm:flex-none min-h-9 px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                  sortOrder === 'oldest'
-                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Oldest
-              </button>
-            </div>
+            {/* Newest / Oldest Magnetic Segmented Pill (#1) */}
+            <MagneticSegmentedControl
+              ariaLabel="Sort order queue"
+              value={sortOrder}
+              onChange={(val) => setSortOrder(val)}
+              options={[
+                { value: 'newest', label: 'Newest' },
+                { value: 'oldest', label: 'Oldest' }
+              ]}
+              className="flex-1 sm:flex-none bg-slate-100 dark:bg-slate-800"
+              pillClassName="bg-white dark:bg-slate-700 shadow-xs"
+              activeTextClassName="text-slate-900 dark:text-white"
+              inactiveTextClassName="text-slate-500 hover:text-slate-900 dark:hover:text-white"
+              buttonClassName="min-h-8 px-3 py-1 text-xs font-semibold flex-1 sm:flex-none"
+            />
 
             <SheetFullScreenButton
               isFullScreen={sheet.isFullScreen}
@@ -480,33 +590,24 @@ export const OrderManagementModal: React.FC = () => {
           </div>
         </div>
 
-        {/* Stage Tabs + Bulk Accept All Placed */}
+        {/* Stage Tabs (#1 Magnetic Pill + #2 Rolling Counters) + Bulk Accept All Placed */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-3">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {stageTabs.map((tab) => {
-              const active = stageFilter === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => {
-                    setStageFilter(tab.id);
-                    setConfirmAcceptAll(false);
-                  }}
-                  className={`min-h-8 rounded-lg px-2.5 py-1 text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
-                    active
-                      ? 'bg-slate-900 dark:bg-emerald-600 text-white border-slate-900 dark:border-emerald-500'
-                      : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700/80 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <span>{tab.label}</span>
-                  <span className={`font-mono font-bold tabular-nums text-[11px] ${active ? 'text-white/95' : 'text-slate-500 dark:text-slate-400'}`}>
-                    {tab.count}
-                  </span>
-                </button>
-              );
-            })}
+          <div className="overflow-x-auto max-w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <MagneticSegmentedControl
+              ariaLabel="Filter orders by fulfillment stage"
+              value={stageFilter}
+              onChange={handleStageChange}
+              options={stageTabs.map((tab) => ({
+                value: tab.id,
+                label: tab.label,
+                badge: <RollingNumber value={tab.count} />
+              }))}
+              className="bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80"
+              pillClassName="bg-slate-900 dark:bg-emerald-600 shadow-xs"
+              activeTextClassName="text-white"
+              inactiveTextClassName="text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+              buttonClassName="min-h-8 px-2.5 py-1 text-xs font-semibold"
+            />
           </div>
 
           {stageCounts.placed >= 2 && (stageFilter === 'all' || stageFilter === 'placed') && (
@@ -579,7 +680,12 @@ export const OrderManagementModal: React.FC = () => {
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 py-3 overflow-y-auto">
+          <div
+            key={`om-stage-${tabDriftTick}`}
+            className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 py-3 overflow-y-auto ${
+              tabDriftTick > 0 ? (tabDrift === 'right' ? 'np-tab-drift-right' : 'np-tab-drift-left') : ''
+            }`}
+          >
             {batchedOrders.map((batch, idx) => {
               const order = batch.leadOrder;
               const isMulti = batch.orders.length > 1;
@@ -589,16 +695,22 @@ export const OrderManagementModal: React.FC = () => {
               // Keep card mounted across status transitions (Placed -> Accepted -> Packing -> On the Way) so progress bar animates
               const stableCardKey = batch.orderIds.slice().sort().join('|') || `${batch.key}-${idx}`;
               const isJustAdvanced = batch.orderIds.some((id) => Boolean(recentlyAdvanced[id]));
+              const isNewArrival = batch.orderIds.some((id) => Boolean(newArrivalKeys[id]));
+              const isItemsExpanded = Boolean(expandedCardKeys[stableCardKey]);
               return (
                 <div
                   key={`om-batch-${stableCardKey}`}
                   data-testid={`om-batch-card-${idx}`}
-                  onClick={() => {
+                  onClick={(e) => {
+                    recordModalOrigin(e);
+                    setDetailOriginStyle(consumeModalOriginStyle());
                     setCustomDriverError('');
                     setSelectedBatchKey(batch.key);
                   }}
                   className={`p-3.5 rounded-xl border transition-all duration-300 cursor-pointer flex flex-col justify-between gap-3 ${
                     isJustAdvanced ? 'np-order-card-advance' : ''
+                  } ${
+                    isNewArrival ? 'np-order-slide-in' : ''
                   } ${
                     selectedBatch?.key === batch.key
                       ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500 ring-2 ring-emerald-500/20'
@@ -607,18 +719,33 @@ export const OrderManagementModal: React.FC = () => {
                 >
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-xs gap-1.5">
-                      <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                        #{order.orderNumber || idx + 1}
-                        {isMulti ? ` · ${batch.orders.length} orders` : ''}
+                      <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums inline-flex items-center gap-1.5">
+                        {batch.status === 'pending' && (
+                          <span className="np-order-beacon text-emerald-500" aria-hidden="true" />
+                        )}
+                        <span>
+                          #{order.orderNumber || idx + 1}
+                          {isMulti ? ` · ${batch.orders.length} orders` : ''}
+                        </span>
                       </span>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <span
-                          key={`badge-${step.kind}-${step.badgeLabel}`}
-                          className={`px-2 py-0.5 rounded-md border text-[11px] font-bold transition-colors duration-300 ${
+                          className={`np-status-pill-morph inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-bold ${
                             isJustAdvanced ? 'np-stage-badge-in' : ''
                           } ${step.badgeCls}`}
                         >
-                          {step.badgeLabel}
+                          <span key={`badge-ic-${step.kind}`} className="np-status-icon-pop inline-flex items-center">
+                            {step.kind === 'accept' ? (
+                              <Clock size={10} />
+                            ) : step.kind === 'pack' ? (
+                              <Check size={10} />
+                            ) : step.kind === 'dispatch' ? (
+                              <Package size={10} />
+                            ) : (
+                              <Truck size={10} />
+                            )}
+                          </span>
+                          <span>{step.badgeLabel}</span>
                         </span>
                         <span
                           className={`text-[11px] flex items-center gap-1 tabular-nums ${
@@ -681,7 +808,7 @@ export const OrderManagementModal: React.FC = () => {
                               : undefined
                           }
                         >
-                          Rs. {batch.toPay.toLocaleString()}
+                          <RollingNumber value={batch.toPay} prefix="Rs. " />
                         </span>
                         {(batch.promoDiscount > 0 || batch.promoCodes.length > 0) && (
                           <span className="block text-[11px] font-mono font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums truncate">
@@ -689,13 +816,68 @@ export const OrderManagementModal: React.FC = () => {
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5">
                         <StaffPayBadge order={order} orders={batch.orders} compact /> {/* [payments] */}
-                        <span className="text-xs text-slate-500 dark:text-slate-400 font-semibold tabular-nums">
-                          {activeQty} item{activeQty === 1 ? '' : 's'}
-                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setExpandedCardKeys((prev) => ({
+                              ...prev,
+                              [stableCardKey]: !prev[stableCardKey]
+                            }));
+                          }}
+                          aria-expanded={isItemsExpanded}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300 font-semibold tabular-nums hover:border-emerald-400 cursor-pointer transition-colors"
+                          title="Preview items in this order"
+                        >
+                          <span>{activeQty} item{activeQty === 1 ? '' : 's'}</span>
+                          <AccordionChevron open={isItemsExpanded} size={11} />
+                        </button>
                       </div>
                     </div>
+
+                    {/* Smooth Height Physics Accordion Items Preview (#11) */}
+                    <SmoothAccordion open={isItemsExpanded}>
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="rounded-lg bg-white/90 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-700/80 p-2 space-y-1.5 mb-1"
+                      >
+                        {batch.items.slice(0, 4).map((ref, itemIdx) => (
+                          <div
+                            key={`${ref.orderId}-acc-${ref.itemIndex}-${itemIdx}`}
+                            className="flex items-center gap-2 text-[11px]"
+                          >
+                            {ref.item.imageUrl ? (
+                              <img
+                                src={ref.item.imageUrl}
+                                alt={ref.item.name}
+                                loading="lazy"
+                                decoding="async"
+                                referrerPolicy="no-referrer"
+                                className="w-7 h-7 rounded bg-slate-50 dark:bg-slate-800 object-contain p-0.5 border border-slate-200/70 dark:border-slate-700 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-7 h-7 rounded bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 shrink-0">
+                                <Package size={12} />
+                              </div>
+                            )}
+                            <span className={`truncate flex-1 font-semibold ${ref.item.outOfStock ? 'line-through text-slate-400' : 'text-slate-700 dark:text-slate-200'}`}>
+                              {ref.item.name}
+                            </span>
+                            <span className="font-mono text-slate-500 dark:text-slate-400 shrink-0">
+                              {ref.item.selectedSize || 'Std'} ×{ref.item.quantity || 1}
+                            </span>
+                          </div>
+                        ))}
+                        {batch.items.length > 4 && (
+                          <p className="text-[10px] font-semibold text-slate-400 text-right">
+                            +{batch.items.length - 4} more item{batch.items.length - 4 === 1 ? '' : 's'}
+                          </p>
+                        )}
+                      </div>
+                    </SmoothAccordion>
+
                     <button
                       type="button"
                       onClick={(e) => {
@@ -729,6 +911,18 @@ export const OrderManagementModal: React.FC = () => {
         {selectedBatch && (() => {
           const modalStep = getStepMeta(selectedBatch);
           const isModalJustAdvanced = selectedBatch.orderIds.some((id) => Boolean(recentlyAdvanced[id]));
+          const isReadyToDispatch = selectedBatch.status === 'accepted' && selectedBatch.isPacking;
+          const isOutForDelivery = selectedBatch.status === 'out_for_delivery';
+          const showDriverSection = isReadyToDispatch || isOutForDelivery;
+          const fullAddress = [
+            selectedBatch.leadOrder.place?.trim(),
+            selectedBatch.leadOrder.municipality,
+            `Ward No. ${selectedBatch.leadOrder.wardNo}`,
+            selectedBatch.leadOrder.district
+          ]
+            .filter(Boolean)
+            .join(', ');
+
           return (
             <div
               onClick={closeDetailModal}
@@ -739,179 +933,405 @@ export const OrderManagementModal: React.FC = () => {
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="order-detail-modal-title"
+                style={detailOriginStyle}
                 onClick={(e) => e.stopPropagation()}
-                className="relative w-full max-w-lg bg-white dark:bg-slate-900 rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-6 flex flex-col max-h-[88vh] focus:outline-none"
+                className="np-modal-origin-in relative w-full max-w-lg bg-white dark:bg-slate-900 rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col max-h-[90dvh] sm:max-h-[88vh] overflow-hidden focus:outline-none"
               >
-                <button
-                  type="button"
-                  onClick={closeDetailModal}
-                  className="absolute top-3.5 right-3.5 min-w-9 min-h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-                  aria-label="Close Order Detail"
-                >
-                  <X size={20} />
-                </button>
+                {/* Pinned Compact Header */}
+                <div className="shrink-0 px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-white dark:bg-slate-900">
+                  <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                    <h3 id="order-detail-modal-title" className="text-base sm:text-lg font-bold text-slate-900 dark:text-white truncate">
+                      {selectedBatch.orders.length > 1
+                        ? `Orders #${selectedBatch.orderNumbers.join(', #')} (${selectedBatch.orders.length})`
+                        : `Order #${selectedBatch.leadOrder.orderNumber} Details`}
+                    </h3>
+                    <span
+                      className={`np-status-pill-morph inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-bold shrink-0 ${
+                        isModalJustAdvanced ? 'np-stage-badge-in' : ''
+                      } ${modalStep.badgeCls}`}
+                    >
+                      <span key={`modal-ic-${modalStep.kind}`} className="np-status-icon-pop inline-flex items-center">
+                        {modalStep.kind === 'accept' ? (
+                          <Clock size={10} />
+                        ) : modalStep.kind === 'pack' ? (
+                          <Check size={10} />
+                        ) : modalStep.kind === 'dispatch' ? (
+                          <Package size={10} />
+                        ) : (
+                          <Truck size={10} />
+                        )}
+                      </span>
+                      <span>{modalStep.badgeLabel}</span>
+                    </span>
+                  </div>
 
-                <div className="flex items-center gap-2 mb-3 pr-10 flex-wrap">
-                  <h3 id="order-detail-modal-title" className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
-                    {selectedBatch.orders.length > 1
-                      ? `Orders #${selectedBatch.orderNumbers.join(', #')} (${selectedBatch.orders.length} combined)`
-                      : `Order #${selectedBatch.leadOrder.orderNumber} Details`}
-                  </h3>
-                  <span
-                    key={`modal-badge-${modalStep.kind}-${modalStep.badgeLabel}`}
-                    className={`px-2 py-0.5 rounded-md border text-[11px] font-bold transition-colors duration-300 ${
-                      isModalJustAdvanced ? 'np-stage-badge-in' : ''
-                    } ${modalStep.badgeCls}`}
+                  <button
+                    type="button"
+                    onClick={closeDetailModal}
+                    className="min-w-9 min-h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                    aria-label="Close Order Detail"
                   >
-                    {modalStep.badgeLabel}
-                  </span>
+                    <X size={20} />
+                  </button>
                 </div>
 
-                <DeliveryProgressBar
-                  status={selectedBatch.status}
-                  assignedRider={selectedBatch.assignedRider}
-                  packing={selectedBatch.isPacking}
-                  orders={selectedBatch.orders}
-                  className="mb-3"
-                />
-
-                {/* Single Customer Info Block with 1-Tap Call / Map Route / Copy */}
-                {(() => {
-                  const fullAddress = [
-                    selectedBatch.leadOrder.place?.trim(),
-                    selectedBatch.leadOrder.municipality,
-                    `Ward No. ${selectedBatch.leadOrder.wardNo}`,
-                    selectedBatch.leadOrder.district
-                  ]
-                    .filter(Boolean)
-                    .join(', ');
-                  return (
-                    <div className="p-3.5 bg-slate-50 dark:bg-slate-800/80 rounded-xl text-xs space-y-2 mb-3 border border-slate-200 dark:border-slate-700">
-                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-700/80">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <StaffAvatar
-                            customerNumber={selectedBatch.leadOrder.customerNumber}
-                            name={selectedBatch.leadOrder.customerName}
-                            size={42}
-                            previewable
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="font-bold text-sm text-slate-900 dark:text-white truncate">
-                              {selectedBatch.leadOrder.customerName}
-                            </p>
-                            <p className="font-mono text-slate-500 dark:text-slate-400 tabular-nums truncate">
-                              {selectedBatch.leadOrder.customerNumber} · {selectedBatch.leadOrder.phone}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <a
-                            href={telHref(selectedBatch.leadOrder.phone)}
-                            className="h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold inline-flex items-center gap-1 transition-colors"
-                            title={`Call ${selectedBatch.leadOrder.phone}`}
-                          >
-                            <Phone size={12} aria-hidden="true" />
-                            <span>Call</span>
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => void triggerCopy('phone', selectedBatch.leadOrder.phone)}
-                            className="h-8 px-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer transition-colors"
-                            aria-label="Copy customer phone"
-                            title="Copy phone"
-                          >
-                            {copiedKey === 'phone' ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="flex items-start justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => openRoute(selectedBatch.leadOrder)}
-                          className="text-left text-slate-700 dark:text-slate-200 hover:text-sky-700 dark:hover:text-sky-300 cursor-pointer flex items-start gap-1.5 min-w-0"
-                          title="Open delivery route on map"
-                        >
-                          <MapPin size={13} className="text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" aria-hidden="true" />
-                          <span className="leading-snug">
-                            <span className="font-semibold">Address:</span> {fullAddress}
+                {/* Single Unified Scrollable Body (Nothing gets crushed off-screen on mobile) */}
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5 py-3.5 space-y-3.5">
+                  {/* Priority Section: Delivery Driver Phone Selection / Submission (Packing & Out for Delivery) */}
+                  {showDriverSection && (
+                    <div
+                      data-testid="om-driver-assignment-card"
+                      className="p-3.5 bg-sky-50/80 dark:bg-sky-950/35 rounded-xl border border-sky-200 dark:border-sky-900/70 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-sky-950 dark:text-sky-100 flex items-center gap-1.5">
+                          <Truck size={14} className="text-sky-600 dark:text-sky-400 shrink-0" />
+                          <span>
+                            {isOutForDelivery ? 'Delivery Driver Contact' : 'Assign Delivery Driver'}
                           </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void triggerCopy('address', fullAddress)}
-                          className="h-7 px-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer shrink-0 transition-colors"
-                          aria-label="Copy delivery address"
-                        >
-                          {copiedKey === 'address' ? <Check size={11} className="text-emerald-600" /> : <Copy size={11} />}
-                          <span>{copiedKey === 'address' ? 'Copied' : 'Copy'}</span>
-                        </button>
+                        </span>
+                        <span className="text-[11px] font-medium text-sky-700/80 dark:text-sky-300/80 tabular-nums">
+                          {driverPhonesList.length} saved
+                        </span>
                       </div>
 
-                      <p className="text-slate-700 dark:text-slate-200 tabular-nums">
-                        <span className="font-semibold">Placed:</span>{' '}
-                        {new Date(selectedBatch.latestCreatedAt || selectedBatch.leadOrder.createdAt).toLocaleString()}
-                      </p>
-                      {selectedBatch.tokens.length > 0 && (
-                        <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                          <span className="font-semibold text-slate-700 dark:text-slate-200">Tokens:</span>
-                          {selectedBatch.tokens.map((tok, tIdx) => {
-                            const tokKey = `tok-${tok}`;
-                            return (
-                              <button
-                                key={tIdx}
-                                type="button"
-                                onClick={() => void triggerCopy(tokKey, tok)}
-                                title="Tap to copy token"
-                                className="font-mono font-bold text-amber-800 dark:text-amber-200 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 dark:hover:bg-amber-950 px-2 py-0.5 rounded border border-amber-300 dark:border-amber-700 inline-flex items-center gap-1 text-xs cursor-pointer transition-colors"
+                      <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-sky-200/80 dark:border-slate-800 space-y-2.5">
+                        {isOutForDelivery && !isEditingActiveDriver ? (
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Phone size={14} className="text-sky-600 dark:text-sky-400 shrink-0" aria-hidden="true" />
+                              <a
+                                href={telHref(selectedBatch.assignedRider || chosenDriverPhone)}
+                                className="text-sm font-mono font-bold text-sky-700 dark:text-sky-300 hover:underline tabular-nums"
                               >
-                                <Key size={11} aria-hidden="true" />
-                                <span>{tok}</span>
-                                {copiedKey === tokKey ? (
-                                  <Check size={11} className="text-emerald-600 dark:text-emerald-400" />
-                                ) : (
-                                  <Copy size={10} className="opacity-65" />
-                                )}
+                                {selectedBatch.assignedRider || chosenDriverPhone}
+                              </a>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <CopyTickButton
+                                text={selectedBatch.assignedRider || chosenDriverPhone}
+                                onCopy={copyText}
+                                label="Copy"
+                                copiedLabel="Copied"
+                                iconSize={11}
+                                ariaLabel="Copy driver phone"
+                                className="h-8 px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                              />
+                              <button
+                                type="button"
+                                data-testid="om-edit-active-driver"
+                                onClick={() => {
+                                  setChosenDriverPhone(selectedBatch.assignedRider || chosenDriverPhone);
+                                  setCustomDriverInput('');
+                                  setCustomDriverError('');
+                                  setIsDriverSelectorOpen(false);
+                                  setIsCustomDriverOpen(true);
+                                  setIsEditingActiveDriver(true);
+                                }}
+                                className="h-8 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap"
+                              >
+                                Change Phone
                               </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5">
+                            {/* Saved Driver Dropdown + Add New Toggle */}
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => setIsDriverSelectorOpen((v) => !v)}
+                                className="flex-1 min-w-[165px] min-h-10 px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 font-mono font-bold text-xs text-slate-900 dark:text-white flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                              >
+                                <span className="inline-flex items-center gap-1.5 truncate">
+                                  <Phone size={13} className="text-sky-600 dark:text-sky-400 shrink-0" />
+                                  <span>{chosenDriverPhone}</span>
+                                </span>
+                                <ChevronDown size={14} className={`text-slate-500 shrink-0 transition-transform ${isDriverSelectorOpen ? 'rotate-180' : ''}`} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsCustomDriverOpen((v) => !v);
+                                  setCustomDriverError('');
+                                }}
+                                className={`min-h-10 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition-colors whitespace-nowrap ${
+                                  isCustomDriverOpen
+                                    ? 'bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100'
+                                    : 'bg-sky-600 hover:bg-sky-700 text-white'
+                                }`}
+                                title="Enter a new driver phone number"
+                                aria-label="Add new driver number"
+                                data-testid="om-custom-driver-plus"
+                              >
+                                <Plus size={14} strokeWidth={2.5} />
+                                <span>New Number</span>
+                              </button>
+                            </div>
 
-                {/* Ordered Products */}
-                <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+                            {isDriverSelectorOpen && (
+                              <div className="bg-slate-50 dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700 p-1.5 space-y-1 max-h-40 overflow-y-auto">
+                                {driverPhonesList.map((ph) => {
+                                  const isSelected = ph === chosenDriverPhone;
+                                  return (
+                                    <button
+                                      key={ph}
+                                      type="button"
+                                      onClick={() => {
+                                        if (isOutForDelivery) {
+                                          handleUpdateActiveDriverPhone(selectedBatch, ph);
+                                        } else {
+                                          setChosenDriverPhone(ph);
+                                          updateSetting('defaultDeliveryPhone', ph);
+                                          setIsDriverSelectorOpen(false);
+                                        }
+                                      }}
+                                      className={`w-full text-left px-3 py-2 rounded-lg text-xs font-mono font-bold flex items-center justify-between cursor-pointer transition-colors ${
+                                        isSelected
+                                          ? 'bg-sky-600 text-white'
+                                          : 'text-slate-800 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700'
+                                      }`}
+                                    >
+                                      <span>{ph}</span>
+                                      {isSelected && <Check size={13} strokeWidth={3} className="shrink-0" />}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {/* Direct 10-Digit Driver Phone Input & Submit */}
+                            {(isCustomDriverOpen || isEditingActiveDriver) && (
+                              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                                <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 block">
+                                  Enter 10-digit driver phone number (97/98...)
+                                </label>
+                                <div className="flex items-center gap-2">
+                                  <input
+                                    type="tel"
+                                    inputMode="numeric"
+                                    maxLength={10}
+                                    value={customDriverInput}
+                                    onChange={(e) => {
+                                      setCustomDriverInput(e.target.value.replace(/\D/g, ''));
+                                      setCustomDriverError('');
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        if (isOutForDelivery) {
+                                          handleUpdateActiveDriverPhone(selectedBatch);
+                                        } else {
+                                          applyCustomDriver();
+                                        }
+                                      }
+                                    }}
+                                    placeholder="98XXXXXXXX"
+                                    className="flex-1 min-w-0 min-h-10 px-3 py-1.5 text-sm font-mono font-bold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+                                    data-testid="om-custom-driver-input"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (isOutForDelivery) {
+                                        handleUpdateActiveDriverPhone(selectedBatch);
+                                      } else {
+                                        applyCustomDriver();
+                                      }
+                                    }}
+                                    className="min-h-10 px-4 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold cursor-pointer shrink-0 whitespace-nowrap transition-colors"
+                                  >
+                                    {isOutForDelivery ? 'Submit Phone' : 'Use Number'}
+                                  </button>
+                                </div>
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                                    <input
+                                      type="checkbox"
+                                      checked={saveCustomDriver}
+                                      onChange={(e) => setSaveCustomDriver(e.target.checked)}
+                                      className="rounded border-slate-300"
+                                    />
+                                    <span>Save to driver list</span>
+                                  </label>
+                                  {isOutForDelivery && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setIsEditingActiveDriver(false);
+                                        setIsCustomDriverOpen(false);
+                                        setCustomDriverError('');
+                                      }}
+                                      className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  )}
+                                </div>
+                                {customDriverError && (
+                                  <p className="text-xs text-rose-600 dark:text-rose-400 font-semibold">{customDriverError}</p>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Compact Order Progress with Optional Expandable Full Timeline */}
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-800/45 p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Order Journey
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowFullJourney((v) => !v)}
+                        className="text-[11px] font-semibold text-sky-700 dark:text-sky-400 hover:underline cursor-pointer whitespace-nowrap"
+                      >
+                        {showFullJourney ? 'Compact view' : 'View timestamps'}
+                      </button>
+                    </div>
+                    <DeliveryProgressBar
+                      status={selectedBatch.status}
+                      assignedRider={selectedBatch.assignedRider}
+                      packing={selectedBatch.isPacking}
+                      orders={selectedBatch.orders}
+                      compact={!showFullJourney}
+                    />
+                  </div>
+
+                  {/* Customer Info Card — Full Un-Truncated Phone Number + 1-Tap Call / Map / Copy */}
+                  <div className="p-3.5 bg-slate-50 dark:bg-slate-800/70 rounded-xl text-xs space-y-2.5 border border-slate-200 dark:border-slate-700/80">
+                    <div className="flex items-start justify-between gap-2.5 pb-2.5 border-b border-slate-200/80 dark:border-slate-700/80">
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <StaffAvatar
+                          customerNumber={selectedBatch.leadOrder.customerNumber}
+                          name={selectedBatch.leadOrder.customerName}
+                          size={40}
+                          previewable
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="font-bold text-sm text-slate-900 dark:text-white truncate">
+                            {selectedBatch.leadOrder.customerName}
+                          </p>
+                          <p className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-200 tabular-nums mt-0.5">
+                            {selectedBatch.leadOrder.phone}
+                          </p>
+                          <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
+                            {selectedBatch.leadOrder.customerNumber}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <a
+                          href={telHref(selectedBatch.leadOrder.phone)}
+                          className="h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                          title={`Call ${selectedBatch.leadOrder.phone}`}
+                        >
+                          <Phone size={13} aria-hidden="true" />
+                          <span>Call</span>
+                        </a>
+                        <CopyTickButton
+                          text={selectedBatch.leadOrder.phone}
+                          onCopy={copyText}
+                          iconSize={13}
+                          copiedLabel=""
+                          title="Copy phone"
+                          ariaLabel="Copy customer phone"
+                          className="h-9 w-9 justify-center rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openRoute(selectedBatch.leadOrder)}
+                        className="text-left text-slate-700 dark:text-slate-200 hover:text-sky-700 dark:hover:text-sky-300 cursor-pointer flex items-start gap-1.5 min-w-0"
+                        title="Open delivery route on map"
+                      >
+                        <MapPin size={14} className="text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" aria-hidden="true" />
+                        <span className="leading-snug">
+                          <span className="font-semibold">Address:</span> {fullAddress}
+                        </span>
+                      </button>
+                      <CopyTickButton
+                        text={fullAddress}
+                        onCopy={copyText}
+                        label="Copy"
+                        copiedLabel="Copied"
+                        iconSize={11}
+                        ariaLabel="Copy delivery address"
+                        className="h-8 px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                      />
+                    </div>
+
+                    <p className="text-slate-600 dark:text-slate-300 tabular-nums">
+                      <span className="font-semibold text-slate-700 dark:text-slate-200">Placed:</span>{' '}
+                      {new Date(selectedBatch.latestCreatedAt || selectedBatch.leadOrder.createdAt).toLocaleString()}
+                    </p>
+
+                    {selectedBatch.tokens.length > 0 && (
+                      <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                        <span className="font-semibold text-slate-700 dark:text-slate-200">Tokens:</span>
+                        {selectedBatch.tokens.map((tok, tIdx) => (
+                          <CopyTickButton
+                            key={tIdx}
+                            text={tok}
+                            onCopy={copyText}
+                            label={tok}
+                            copiedLabel={tok}
+                            iconSize={10}
+                            title="Tap to copy token"
+                            ariaLabel={`Copy token ${tok}`}
+                            className="font-mono font-bold text-amber-800 dark:text-amber-200 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 dark:hover:bg-amber-950 px-2 py-0.5 rounded border border-amber-300 dark:border-amber-700 text-xs"
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Live Delivery Map & Rider GPS Sharing */}
+                  <ManagerLiveTrackPanel
+                    order={selectedBatch.leadOrder}
+                    orderIds={selectedBatch.orders.map((o) => o.id)}
+                    senderName={settings.ownerId || 'Owner'}
+                  />
+
+                  {/* Ordered Products */}
                   <div>
                     <p className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-2 tabular-nums">
                       Ordered Products ({selectedBatch.items.length})
                     </p>
 
-                    <div className="flex gap-3 overflow-x-auto pb-2 pt-1">
+                    <div className="flex gap-2.5 overflow-x-auto pb-1.5 pt-0.5">
                       {selectedBatch.items.map((ref, idx) => {
                         const item = ref.item;
                         return (
                           <div
                             key={`${ref.orderId}-${ref.itemIndex}-${idx}`}
-                            className={`min-w-[144px] w-36 rounded-xl p-2.5 flex flex-col items-center text-center shrink-0 border ${
+                            className={`min-w-[138px] w-36 rounded-xl p-2.5 flex flex-col items-center text-center shrink-0 border ${
                               item.outOfStock
                                 ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900/60'
                                 : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700'
                             }`}
                           >
                             {item.imageUrl && item.imageUrl.trim() ? (
-                              <img loading="lazy" decoding="async"
+                              <img
+                                loading="lazy"
+                                decoding="async"
                                 src={item.imageUrl}
                                 alt={item.name}
                                 referrerPolicy="no-referrer"
-                                className={`w-24 h-24 object-contain bg-white dark:bg-slate-900 rounded-lg p-1 mb-1.5 ${
+                                className={`w-20 h-20 object-contain bg-white dark:bg-slate-900 rounded-lg p-1 mb-1.5 ${
                                   item.outOfStock ? 'opacity-60 grayscale-[35%]' : ''
                                 }`}
                               />
                             ) : (
-                              <div className="w-24 h-24 rounded-lg bg-slate-200/70 dark:bg-slate-700/60 flex items-center justify-center text-slate-400 mb-1.5">
-                                <Package size={24} />
+                              <div className="w-20 h-20 rounded-lg bg-slate-200/70 dark:bg-slate-700/60 flex items-center justify-center text-slate-400 mb-1.5">
+                                <Package size={22} />
                               </div>
                             )}
                             {selectedBatch.orders.length > 1 && ref.orderNumber && (
@@ -952,156 +1372,20 @@ export const OrderManagementModal: React.FC = () => {
                       })}
                     </div>
                   </div>
-
-                  {/* Driver Selection — shown ONLY at Packing -> On the Way (or read-only when On the Way) */}
-                  {((selectedBatch.status === 'accepted' && selectedBatch.isPacking) ||
-                    selectedBatch.status === 'out_for_delivery') && (
-                    <div className="p-3 bg-sky-50/70 dark:bg-sky-950/30 rounded-xl border border-sky-200 dark:border-sky-900/60 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-sky-900 dark:text-sky-200 flex items-center gap-1.5">
-                          <Truck size={14} className="text-sky-600" />
-                          <span>Delivery Driver</span>
-                        </span>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                          {driverPhonesList.length} saved
-                        </span>
-                      </div>
-
-                      <div className="p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800">
-                        {selectedBatch.status === 'out_for_delivery' ? (
-                          <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <Phone size={13} className="text-sky-600 shrink-0" aria-hidden="true" />
-                              <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">Driver Contact:</span>
-                              <a
-                                href={telHref(selectedBatch.assignedRider || chosenDriverPhone)}
-                                className="text-xs font-mono font-bold text-sky-700 dark:text-sky-400 hover:underline tabular-nums"
-                              >
-                                {selectedBatch.assignedRider || chosenDriverPhone}
-                              </a>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => void triggerCopy('driver', selectedBatch.assignedRider || chosenDriverPhone)}
-                              className="h-7 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer transition-colors"
-                            >
-                              {copiedKey === 'driver' ? <Check size={11} className="text-emerald-600" /> : <Copy size={11} />}
-                              <span>{copiedKey === 'driver' ? 'Copied' : 'Copy'}</span>
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="space-y-2">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="text-xs font-semibold text-slate-600 dark:text-slate-400 shrink-0">Driver:</span>
-                              <button
-                                type="button"
-                                onClick={() => setIsDriverSelectorOpen((v) => !v)}
-                                className="min-h-9 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 font-mono font-bold text-xs text-slate-900 dark:text-white flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <Phone size={12} className="text-sky-600 shrink-0" />
-                                <span>{chosenDriverPhone}</span>
-                                <ChevronDown size={13} className={`text-slate-500 transition-transform ${isDriverSelectorOpen ? 'rotate-180' : ''}`} />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setIsCustomDriverOpen((v) => !v);
-                                  setCustomDriverError('');
-                                }}
-                                className="w-9 h-9 rounded-lg bg-sky-600 hover:bg-sky-700 text-white flex items-center justify-center cursor-pointer shrink-0"
-                                title="Enter a new driver number"
-                                aria-label="Add new driver number"
-                                data-testid="om-custom-driver-plus"
-                              >
-                                <Plus size={14} strokeWidth={2.75} />
-                              </button>
-                            </div>
-
-                            {isDriverSelectorOpen && (
-                              <div className="bg-slate-50 dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700 p-1.5 space-y-0.5 max-h-36 overflow-y-auto">
-                                {driverPhonesList.map((ph) => {
-                                  const isSelected = ph === chosenDriverPhone;
-                                  return (
-                                    <button
-                                      key={ph}
-                                      type="button"
-                                      onClick={() => {
-                                        setChosenDriverPhone(ph);
-                                        updateSetting('defaultDeliveryPhone', ph);
-                                        setIsDriverSelectorOpen(false);
-                                      }}
-                                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center justify-between cursor-pointer ${
-                                        isSelected
-                                          ? 'bg-sky-600 text-white'
-                                          : 'text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
-                                      }`}
-                                    >
-                                      <span>{ph}</span>
-                                      {isSelected && <Check size={12} strokeWidth={3} className="shrink-0" />}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
-
-                            {isCustomDriverOpen && (
-                              <div className="space-y-1.5">
-                                <div className="flex items-center gap-1.5">
-                                  <input
-                                    type="tel"
-                                    inputMode="numeric"
-                                    maxLength={10}
-                                    value={customDriverInput}
-                                    onChange={(e) => {
-                                      setCustomDriverInput(e.target.value.replace(/\D/g, ''));
-                                      setCustomDriverError('');
-                                    }}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter') {
-                                        e.preventDefault();
-                                        applyCustomDriver();
-                                      }
-                                    }}
-                                    placeholder="98XXXXXXXX"
-                                    className="w-36 min-h-9 px-2.5 py-1.5 text-xs font-mono font-bold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
-                                    data-testid="om-custom-driver-input"
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={applyCustomDriver}
-                                    className="min-h-9 px-3 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-bold cursor-pointer"
-                                  >
-                                    Use
-                                  </button>
-                                </div>
-                                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer select-none">
-                                  <input
-                                    type="checkbox"
-                                    checked={saveCustomDriver}
-                                    onChange={(e) => setSaveCustomDriver(e.target.checked)}
-                                    className="rounded border-slate-300"
-                                  />
-                                  <span>Save number to driver list</span>
-                                </label>
-                                {customDriverError && <p className="text-[11px] text-rose-600 font-semibold">{customDriverError}</p>}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
                 </div>
 
-                {/* Footer */}
-                <div className="pt-3 mt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 flex-wrap">
-                  <div>
-                    <span className="text-xs text-slate-500">
-                      {selectedBatch.deliveryCharge > 0 ? 'Collect (products + delivery):' : 'Order Total:'}
+                {/* Pinned Footer — Always Visible & Reachable */}
+                <div className="shrink-0 px-4 sm:px-5 pt-3 pb-[max(0.85rem,env(safe-area-inset-bottom))] border-t border-slate-200 dark:border-slate-800 bg-slate-50/85 dark:bg-slate-900/95 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="min-w-0">
+                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
+                      {selectedBatch.deliveryCharge > 0 ? 'Collect (products + delivery)' : 'Order Total'}
                     </span>
-                    <p className="text-lg font-mono font-extrabold text-slate-900 dark:text-white tabular-nums">
-                      Rs. {selectedBatch.toPay.toLocaleString()}
-                    </p>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-lg font-mono font-extrabold text-slate-900 dark:text-white tabular-nums leading-tight">
+                        Rs. {selectedBatch.toPay.toLocaleString()}
+                      </p>
+                      <StaffPayBadge order={selectedBatch.leadOrder} orders={selectedBatch.orders} compact /> {/* [payments] */}
+                    </div>
                     {(selectedBatch.promoDiscount > 0 || selectedBatch.promoCodes.length > 0) && (
                       <p className="text-[11px] font-mono font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
                         Promo {selectedBatch.promoCodes.join(', ')}
@@ -1109,19 +1393,17 @@ export const OrderManagementModal: React.FC = () => {
                       </p>
                     )}
                     {selectedBatch.deliveryCharge > 0 && (
-                      <p className="text-[11px] font-mono text-slate-500 tabular-nums">
+                      <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                         Products Rs. {selectedBatch.productsTotal.toLocaleString()} + Delivery Rs. {selectedBatch.deliveryCharge}
-                        {selectedBatch.orders.length > 1 ? ' (once)' : ''}
                       </p>
                     )}
-                    <StaffPayBadge order={selectedBatch.leadOrder} orders={selectedBatch.orders} detail /> {/* [payments] */}
                   </div>
 
-                  <div className="flex items-center gap-2 ml-auto">
+                  <div className="flex items-center gap-2 ml-auto shrink-0">
                     <button
                       type="button"
                       onClick={() => runBatchStepFromModal(selectedBatch)}
-                      className={`min-h-11 px-5 py-2 active:scale-[0.98] text-white font-bold text-sm rounded-xl transition-colors duration-300 flex items-center gap-1.5 cursor-pointer ${modalStep.btnCls}`}
+                      className={`min-h-11 px-5 py-2 active:scale-[0.98] text-white font-bold text-sm rounded-xl transition-colors duration-300 flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${modalStep.btnCls}`}
                     >
                       <span
                         key={`modal-btn-${modalStep.kind}`}

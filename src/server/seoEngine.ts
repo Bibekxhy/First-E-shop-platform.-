@@ -689,7 +689,7 @@ export function injectHomepageSeoIntoHtml(opts: {
   const description = defaultHomepageSeoDescription(settings);
   const keywords = defaultHomepageSeoKeywords(settings);
   const canonicalUrl = `${cleanOrigin}/`;
-  const ogImageUrl = `${cleanOrigin}/api/og/storefront.jpg`;
+  const ogImageUrl = `${cleanOrigin}/api/og/storefront.jpg?v=4`;
   const gscToken = resolveGoogleSiteVerification(settings, env);
   const bingToken = resolveBingSiteVerification(env);
   const categories = getVisibleCategories(settings);
@@ -714,7 +714,7 @@ export function injectHomepageSeoIntoHtml(opts: {
     image: ogImageUrl,
     logo: {
       '@type': 'ImageObject',
-      url: ogImageUrl
+      url: `${cleanOrigin}/assets/brand-icon-512.png`
     },
     priceRange: 'NPR',
     currenciesAccepted: 'NPR',
@@ -994,8 +994,29 @@ export function injectNotFoundSeoIntoHtml(opts: { templateHtml: string; settings
 }
 
 /**
+ * Resolves the store's new brand logo PNG buffer from disk for compositing into OpenGraph share cards.
+ */
+function loadBrandLogoBuffer(publicDir?: string): Buffer | null {
+  const candidates = [
+    publicDir ? path.join(publicDir, 'assets', 'brand-icon-512.png') : '',
+    path.resolve(process.cwd(), 'public', 'assets', 'brand-icon-512.png'),
+    path.resolve(process.cwd(), 'dist', 'assets', 'brand-icon-512.png')
+  ].filter(Boolean);
+  for (const p of candidates) {
+    try {
+      if (fs.existsSync(p) && fs.statSync(p).isFile()) {
+        return fs.readFileSync(p);
+      }
+    } catch {
+      /* try next candidate */
+    }
+  }
+  return null;
+}
+
+/**
  * Renders a 1200x630 OpenGraph storefront cover JPEG using `sharp`.
- * Uses the owner's uploaded `homeBannerUrl` when available, otherwise renders a clean branded studio card.
+ * Always brands the share preview with the new shop logo emblem.
  */
 export async function renderStorefrontOgBanner(opts: {
   settings: any;
@@ -1003,17 +1024,31 @@ export async function renderStorefrontOgBanner(opts: {
   deps: ImageResolutionDeps;
 }): Promise<Buffer> {
   const { settings, productsCount, deps } = opts;
+  const logoBuf = loadBrandLogoBuffer(deps.publicDir);
+
   const bannerCandidate = String(settings?.homeBannerUrl || '').trim();
   if (bannerCandidate) {
     const src = await resolveProductOgImageSource([bannerCandidate], deps);
     if (src && src.kind === 'buffer') {
       try {
-        return await sharp(src.buffer)
+        let pipeline = sharp(src.buffer)
           .rotate()
           .resize(1200, 630, { fit: 'cover', position: 'centre' })
-          .flatten({ background: '#0f172a' })
-          .jpeg({ quality: 84, mozjpeg: true })
-          .toBuffer();
+          .flatten({ background: '#0f172a' });
+        if (logoBuf) {
+          const badgeLogo = await sharp(logoBuf)
+            .resize(112, 112, { fit: 'contain', background: '#faf9f4' })
+            .png()
+            .toBuffer();
+          const badgeFrame = Buffer.from(
+            `<svg width="136" height="136" viewBox="0 0 136 136" xmlns="http://www.w3.org/2000/svg"><rect x="2" y="2" width="132" height="132" rx="28" fill="#faf9f4" stroke="rgba(15,23,42,0.18)" stroke-width="3"/></svg>`
+          );
+          pipeline = pipeline.composite([
+            { input: badgeFrame, top: 32, left: 1032 },
+            { input: badgeLogo, top: 44, left: 1044 }
+          ]);
+        }
+        return await pipeline.jpeg({ quality: 86, mozjpeg: true }).toBuffer();
       } catch {
         /* fall through to studio SVG card */
       }
@@ -1022,8 +1057,16 @@ export async function renderStorefrontOgBanner(opts: {
 
   const shopName = String(settings?.shopName || SHOP.shopName).trim() || SHOP.shopName;
   const location = String(settings?.location || 'All 77 Districts of Nepal').trim();
-  const tagline = defaultHomepageSeoDescription(settings).slice(0, 118);
-  const badgeText = productsCount > 0 ? `${productsCount}+ Styles Ready to Ship · Cash on Delivery` : 'Nepal 77-District Delivery · Cash on Delivery';
+  const tagline = defaultHomepageSeoDescription(settings).slice(0, 108);
+  const badgeText =
+    productsCount > 0
+      ? `${productsCount}+ Styles Ready to Ship · Cash on Delivery`
+      : 'Nepal 77-District Delivery · Cash on Delivery';
+
+  const hasLogo = Boolean(logoBuf);
+  const titleSize = shopName.length > 18 ? 58 : 68;
+  const line1 = tagline.slice(0, hasLogo ? 46 : 62);
+  const line2 = tagline.length > (hasLogo ? 46 : 62) ? tagline.slice(hasLogo ? 46 : 62, hasLogo ? 92 : 124) : '';
 
   const svg = `<svg width="1200" height="630" viewBox="0 0 1200 630" xmlns="http://www.w3.org/2000/svg">
     <defs>
@@ -1034,14 +1077,30 @@ export async function renderStorefrontOgBanner(opts: {
       </linearGradient>
     </defs>
     <rect width="1200" height="630" fill="url(#bg)"/>
-    <rect x="56" y="56" width="1088" height="518" rx="28" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="2"/>
-    <text x="104" y="156" fill="#5eead4" font-family="sans-serif" font-size="22" font-weight="700" letter-spacing="3">${escapeXml(location.toUpperCase())}</text>
-    <text x="104" y="270" fill="#ffffff" font-family="serif" font-size="76" font-weight="700">${escapeXml(shopName.slice(0, 26))}</text>
-    <text x="104" y="346" fill="#cbd5e1" font-family="sans-serif" font-size="28">${escapeXml(tagline.slice(0, 62))}</text>
-    ${tagline.length > 62 ? `<text x="104" y="388" fill="#cbd5e1" font-family="sans-serif" font-size="28">${escapeXml(tagline.slice(62, 124))}</text>` : ''}
-    <rect x="104" y="454" width="640" height="56" rx="14" fill="rgba(20,184,166,0.18)" stroke="rgba(94,234,212,0.45)" stroke-width="1.5"/>
-    <text x="132" y="490" fill="#99f6e4" font-family="sans-serif" font-size="22" font-weight="600">${escapeXml(badgeText)}</text>
+    <rect x="48" y="48" width="1104" height="534" rx="28" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="2"/>
+    ${hasLogo ? `<rect x="782" y="143" width="320" height="320" rx="44" fill="#faf9f4" stroke="rgba(94,234,212,0.35)" stroke-width="3"/>` : ''}
+    <text x="96" y="160" fill="#5eead4" font-family="sans-serif" font-size="21" font-weight="700" letter-spacing="3">${escapeXml(location.toUpperCase().slice(0, 34))}</text>
+    <text x="96" y="258" fill="#ffffff" font-family="serif" font-size="${titleSize}" font-weight="700">${escapeXml(shopName.slice(0, 24))}</text>
+    <text x="96" y="330" fill="#cbd5e1" font-family="sans-serif" font-size="26">${escapeXml(line1)}</text>
+    ${line2 ? `<text x="96" y="370" fill="#cbd5e1" font-family="sans-serif" font-size="26">${escapeXml(line2)}</text>` : ''}
+    <rect x="96" y="446" width="632" height="56" rx="14" fill="rgba(20,184,166,0.18)" stroke="rgba(94,234,212,0.45)" stroke-width="1.5"/>
+    <text x="124" y="482" fill="#99f6e4" font-family="sans-serif" font-size="21" font-weight="600">${escapeXml(badgeText)}</text>
   </svg>`;
+
+  if (logoBuf) {
+    try {
+      const renderedLogo = await sharp(logoBuf)
+        .resize(272, 272, { fit: 'contain', background: '#faf9f4' })
+        .png()
+        .toBuffer();
+      return await sharp(Buffer.from(svg))
+        .composite([{ input: renderedLogo, left: 806, top: 167 }])
+        .jpeg({ quality: 88, mozjpeg: true })
+        .toBuffer();
+    } catch {
+      /* fall through to plain SVG render */
+    }
+  }
 
   return await sharp(Buffer.from(svg)).jpeg({ quality: 86, mozjpeg: true }).toBuffer();
 }

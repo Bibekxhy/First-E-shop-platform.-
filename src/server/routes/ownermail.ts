@@ -214,60 +214,85 @@ export function registerOwnerBackupAndMailRoutes(app: any, deps: OwnerBackupAndM
     if (!b || b.kind !== 'shop-backup' || !Array.isArray(b.customers) || !Array.isArray(b.orders)) {
       return res.status(400).json({ ok: false, error: 'This file is not a customers / orders backup.' });
     }
+    const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+    const stripUnsafeKeys = (val: any, depth = 0): any => {
+      if (depth > 12 || val === null || typeof val !== 'object') return val;
+      if (Array.isArray(val)) return val.map((item) => stripUnsafeKeys(item, depth + 1));
+      const clean: Record<string, any> = {};
+      for (const [k, v] of Object.entries(val)) {
+        if (UNSAFE_KEYS.has(k)) continue;
+        clean[k] = stripUnsafeKeys(v, depth + 1);
+      }
+      return clean;
+    };
+    const safeCustomers = b.customers.slice(0, 20_000);
+    const safeOrders = b.orders.slice(0, 50_000);
+    const safeSalesLedger = Array.isArray(b.salesLedger) ? b.salesLedger.slice(0, 50_000) : [];
+    const safeFeedback = Array.isArray(b.feedback) ? b.feedback.slice(0, 10_000).map((f: any) => stripUnsafeKeys(f)) : [];
+    const safeBlacklistedPhones = Array.isArray(b.blacklistedPhones) ? b.blacklistedPhones.slice(0, 5_000) : [];
+    const safeBlacklistedEmails = Array.isArray(b.blacklistedEmails) ? b.blacklistedEmails.slice(0, 5_000) : [];
+    const safePromos = Array.isArray(b.promos) ? b.promos.slice(0, 1_000) : [];
+
     const phoneKey = (p: any) => String(p || '').replace(/\D/g, '').slice(-10);
     const haveNum = new Set(shared.customers.map((c: any) => c?.customerNumber));
     const havePhone = new Set(shared.customers.map((c: any) => phoneKey(c?.phone)).filter(Boolean));
     const haveUser = new Set(shared.customers.map((c: any) => String(c?.username || '').toLowerCase()).filter(Boolean));
     const prevCustomers = shared.customers, prevOrders = shared.orders;
     const addC: any[] = [];
-    for (const c of b.customers) {
-      if (!c || typeof c !== 'object' || !c.customerNumber || haveNum.has(c.customerNumber)) continue;
-      const ph = phoneKey(c.phone);
-      const un = String(c.username || '').toLowerCase();
+    for (const rawC of safeCustomers) {
+      if (!rawC || typeof rawC !== 'object' || Array.isArray(rawC) || !rawC.customerNumber || haveNum.has(rawC.customerNumber)) continue;
+      const ph = phoneKey(rawC.phone);
+      const un = String(rawC.username || '').toLowerCase();
       if ((ph && havePhone.has(ph)) || (un && haveUser.has(un))) continue;
+      const c = stripUnsafeKeys(rawC);
       addC.push(c); haveNum.add(c.customerNumber); if (ph) havePhone.add(ph); if (un) haveUser.add(un);
     }
     const haveOrd = new Set(shared.orders.map((o: any) => o?.id));
     const addO: any[] = [];
-    for (const o of b.orders) {
-      if (!o || typeof o !== 'object' || !o.id || haveOrd.has(o.id)) continue;
+    for (const rawO of safeOrders) {
+      if (!rawO || typeof rawO !== 'object' || Array.isArray(rawO) || !rawO.id || haveOrd.has(rawO.id)) continue;
+      const o = stripUnsafeKeys(rawO);
       addO.push(o); haveOrd.add(o.id);
     }
     // sales history: add the lines this shop does not have yet (by id), never change or remove existing ones
     const prevLedger = shared.salesLedger;
     const haveSale = new Set((shared.salesLedger || []).map((x: any) => x?.id));
     const addS: any[] = [];
-    for (const x of Array.isArray(b.salesLedger) ? b.salesLedger : []) {
-      if (!x || typeof x !== 'object' || !x.id || !(Number(x.amount) >= 0) || !x.at || haveSale.has(x.id)) continue;
+    for (const rawX of safeSalesLedger) {
+      if (!rawX || typeof rawX !== 'object' || Array.isArray(rawX) || !rawX.id || !(Number(rawX.amount) >= 0) || !rawX.at || haveSale.has(rawX.id)) continue;
+      const x = stripUnsafeKeys(rawX);
       addS.push(x); haveSale.add(x.id);
     }
     const prevFeedback = shared.feedback;
     shared.feedback = [...(shared.feedback || [])];
-    const feedbackAdded = mergeFeedback(shared.feedback, b.feedback);
+    const feedbackAdded = mergeFeedback(shared.feedback, safeFeedback);
     const prevBlacklisted = shared.blacklistedPhones;
     const haveBlPhone = new Set((shared.blacklistedPhones || []).map((e: any) => phoneKey(e?.phone)).filter(Boolean));
     const addBl: any[] = [];
-    for (const e of Array.isArray(b.blacklistedPhones) ? b.blacklistedPhones : []) {
-      const k = phoneKey(e?.phone);
+    for (const rawE of safeBlacklistedPhones) {
+      if (!rawE || typeof rawE !== 'object' || Array.isArray(rawE)) continue;
+      const k = phoneKey(rawE?.phone);
       if (!k || haveBlPhone.has(k)) continue;
-      addBl.push(e); haveBlPhone.add(k);
+      addBl.push(stripUnsafeKeys(rawE)); haveBlPhone.add(k);
     }
     const emailKey = (em: any) => String(em || '').trim().toLowerCase();
     const prevBlacklistedEmails = shared.blacklistedEmails;
     const haveBlEmail = new Set((shared.blacklistedEmails || []).map((e: any) => emailKey(e?.email)).filter(Boolean));
     const addBlEmail: any[] = [];
-    for (const e of Array.isArray(b.blacklistedEmails) ? b.blacklistedEmails : []) {
-      const k = emailKey(e?.email);
+    for (const rawE of safeBlacklistedEmails) {
+      if (!rawE || typeof rawE !== 'object' || Array.isArray(rawE)) continue;
+      const k = emailKey(rawE?.email);
       if (!k || !k.includes('@') || haveBlEmail.has(k)) continue;
-      addBlEmail.push({ ...e, email: k }); haveBlEmail.add(k);
+      addBlEmail.push({ ...stripUnsafeKeys(rawE), email: k }); haveBlEmail.add(k);
     }
     const prevPromos = shared.promos;
     const havePromo = new Set((shared.promos || []).map((p: any) => String(p?.code || '').trim().toUpperCase()).filter(Boolean));
     const addP: any[] = [];
-    for (const p of Array.isArray(b.promos) ? b.promos : []) {
-      const codeKey = String(p?.code || '').trim().toUpperCase();
+    for (const rawP of safePromos) {
+      if (!rawP || typeof rawP !== 'object' || Array.isArray(rawP)) continue;
+      const codeKey = String(rawP?.code || '').trim().toUpperCase();
       if (!codeKey || havePromo.has(codeKey)) continue;
-      addP.push(p); havePromo.add(codeKey);
+      addP.push(stripUnsafeKeys(rawP)); havePromo.add(codeKey);
     }
     shared.blacklistedPhones = [...(shared.blacklistedPhones || []), ...addBl];
     shared.blacklistedEmails = [...(shared.blacklistedEmails || []), ...addBlEmail];

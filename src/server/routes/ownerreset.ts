@@ -10,6 +10,12 @@ import crypto from 'crypto';
 /** Everything the routes need from server.ts (loosely typed on purpose in this first pass). */
 export type OwnerResetRoutesDeps = Record<string, any>;
 
+const safeHashEqual = (a: string, b: string): boolean => {
+  const ba = Buffer.from(String(a || ''), 'utf8');
+  const bb = Buffer.from(String(b || ''), 'utf8');
+  return ba.length > 0 && ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+};
+
 export function registerOwnerResetRoutes(app: any, deps: OwnerResetRoutesDeps): void {
   const { shared, getSessionFromRequest, codeSendAllowed, emailCooldowns, emailVerificationCodes, emailQueue, codeCheckBlocked, noteWrongCode, pendingResetTokens, resetTokenKey, saveCredentials, persistShared, sessions, persistSessions, clearSessionCookie, loginGuard, guardIds } = deps;
   // Send real 6-digit verification code
@@ -58,7 +64,7 @@ export function registerOwnerResetRoutes(app: any, deps: OwnerResetRoutesDeps): 
       if (purpose === 'forgot_password') {
         const ownerEmail = (shared.settings?.recoveryEmail || shared.settings?.email || '').trim().toLowerCase();
         // Constant-time check and account enumeration prevention
-        if (!ownerEmail || email !== ownerEmail) {
+        if (!ownerEmail || !safeHashEqual(email, ownerEmail)) {
           return res.status(400).json({
             ok: false,
             error: 'Email does not match the registered Reset Email for this store.'
@@ -180,7 +186,7 @@ export function registerOwnerResetRoutes(app: any, deps: OwnerResetRoutesDeps): 
       }
 
       const inputHash = crypto.createHash('sha256').update(code).digest('hex');
-      if (pending.codeHash !== inputHash) {
+      if (!safeHashEqual(pending.codeHash, inputHash)) {
         pending.attempts++;
         noteWrongCode(req, purpose);
         return res.status(400).json({ ok: false, error: 'Incorrect verification code. Please check your email.' });

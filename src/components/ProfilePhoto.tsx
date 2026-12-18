@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Upload, Trash2, Loader2, ZoomIn, ZoomOut, RotateCcw, Check, X } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
+import { getClientSessionToken } from '../utils/authSessionToken';
+import { isRateLimited, noteRateLimit } from '../utils/rateLimitBackoff';
 
 // The customer's own profile photo (optional). Cropped to 1:1 inside the circular frame, staged locally until saved.
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -47,12 +49,8 @@ if (typeof window !== 'undefined') {
 
 const authHeaders = (): Record<string, string> => {
   const h: Record<string, string> = {};
-  try {
-    const t = sessionStorage.getItem('np_session_token');
-    if (t) h.Authorization = `Bearer ${t}`;
-  } catch {
-    /* no storage */
-  }
+  const t = getClientSessionToken();
+  if (t) h.Authorization = `Bearer ${t}`;
   return h;
 };
 
@@ -62,12 +60,17 @@ async function refresh(customer: string) {
     emit();
     return;
   }
+  if (isRateLimited()) return;
   try {
     const r = await fetch('/api/customers/me/photo-info', {
       headers: authHeaders(),
       credentials: 'include',
       cache: 'no-store'
     });
+    if (r.status === 429) {
+      noteRateLimit(r);
+      return;
+    }
     if (!r.ok) return;
     const d = await r.json();
     state = { customer, v: Number(d.v) || 0, enabled: d.enabled !== false };
@@ -81,10 +84,15 @@ async function loadBlob(customer: string, v: number): Promise<string> {
   const key = `${customer}:${v}`;
   const have = blobs.get(key);
   if (have) return have;
+  if (isRateLimited()) throw new Error('rate limited');
   const r = await fetch(`/api/customers/me/photo?v=${v}`, {
     headers: authHeaders(),
     credentials: 'include'
   });
+  if (r.status === 429) {
+    noteRateLimit(r);
+    throw new Error('rate limited');
+  }
   if (!r.ok) throw new Error('no photo');
   const url = URL.createObjectURL(await r.blob());
   for (const [k, oldUrl] of blobs.entries()) {
@@ -729,6 +737,7 @@ export const ProfilePhotoCard: React.FC = () => {
 const staffPhotoOf = (customerNumber: string): Promise<string | null> => {
   let p = staffPhotos.get(customerNumber);
   if (!p) {
+    if (isRateLimited()) return Promise.resolve(null);
     const v = staffPhotoVer.get(customerNumber);
     const qs = v ? `?v=${v}` : '';
     p = fetch(`/api/customers/${encodeURIComponent(customerNumber)}/photo${qs}`, {
@@ -736,8 +745,18 @@ const staffPhotoOf = (customerNumber: string): Promise<string | null> => {
       credentials: 'include',
       cache: 'no-store'
     })
-      .then(async (r) => (r.ok ? URL.createObjectURL(await r.blob()) : null))
-      .catch(() => null);
+      .then(async (r) => {
+        if (r.status === 429) {
+          noteRateLimit(r);
+          staffPhotos.delete(customerNumber);
+          return null;
+        }
+        return r.ok ? URL.createObjectURL(await r.blob()) : null;
+      })
+      .catch(() => {
+        staffPhotos.delete(customerNumber);
+        return null;
+      });
     staffPhotos.set(customerNumber, p);
   }
   return p;

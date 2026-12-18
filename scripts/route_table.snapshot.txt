@@ -139,7 +139,6 @@ app.post('/api/reset', requireRole('owner')
 app.post('/api/restore/begin', requireRole('owner')
 app.post('/api/restore/chunk', requireRole('owner')
 app.post('/api/restore/commit', requireRole('owner')
-app.post('/api/visual-search', requireSignedIn, checkAIRateLimit
 app.post('/api/ai-classify-product', requireRole('owner', 'service'), checkAIRateLimit
 app.post('/api/ai-infer-size-chart', requireRole('owner', 'service'), checkAIRateLimit
 app.post('/api/owner/nepal-trends', requireRole('owner'), checkAIRateLimit
@@ -193,16 +192,18 @@ app.get('/'
 app.get('/category/:slug'
 app.get('/product/:slug'
 app.get('/sw.js'
-app.use(staticGzip(distDir));
-app.use('/assets', express.static(distAssetsDir, { maxAge: '1y', immutable: true }));
-app.use('/assets', express.static(path.join(publicDir, 'assets'), { maxAge: '1d', immutable: false }));
-app.use('/guide', express.static(path.join(publicDir, 'guide'), { maxAge: '1h', immutable: false }));
 app.get('/favicon.ico'
+app.get('/brand-favicon.ico'
 app.get('/manifest.webmanifest'
+app.use(staticGzip(distDir));
+app.use('/assets', express.static(path.join(publicDir, 'assets'), { maxAge: '1d', immutable: false }));
+app.use('/assets', express.static(distAssetsDir, { maxAge: '1y', immutable: true }));
+app.use('/guide', express.static(path.join(publicDir, 'guide'), { maxAge: '1d', immutable: false }));
 app.get('/theme-init.js'
+app.use(express.static(distDir, { maxAge: '1h', index: false }));
 app.use(vite.middlewares);
 app.use(staticGzip(distDir));
 app.use(express.static(distDir, { maxAge: '1h' }));
 app.use('/assets'
-app.get('*'
+app.get('/{*splat}'
 app.use(opsErrorHandler);

@@ -25,5 +25,5 @@ export const openRoute = (a: Addr): void => {
       navigator.geolocation.getCurrentPosition(() => { /* already allowed or just allowed */ }, () => { /* refused: the map app asks by itself */ }, { timeout: 8000, maximumAge: 60_000 });
     }
   } catch { /* location not available here */ }
-  window.open(mapsDirectionsUrl(a), '_blank', 'noopener');
+  window.open(mapsDirectionsUrl(a), '_blank', 'noopener,noreferrer');
 };

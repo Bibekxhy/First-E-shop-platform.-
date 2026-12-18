@@ -3,7 +3,7 @@ import { SaleBanner } from './SaleBanner';
 import { SaleAmbience } from './SaleAmbience';
 import { StickySaleBar } from './StickySaleBar';
 import { resolvePageDecor } from '../data/pageDecorThemes';
-import { effectiveLowStockCount } from '../utils/pricing';
+import { effectiveLowStockCount, prioritizePromotionalItems } from '../utils/pricing';
 import React, { Suspense, useEffect, useLayoutEffect, useState, useRef, useMemo, useCallback, startTransition } from 'react';
 import { createPortal } from 'react-dom';
 import { lazyNamed } from '../utils/lazyRetry';
@@ -21,6 +21,7 @@ import {
 import { computeNewArrivalRanks } from '../utils/newArrivals';
 import { SwipeHint } from './SwipeHint';
 import { useStore } from '../context/StoreContext';
+import { consumePendingFeedbackOpen } from '../utils/authSessionToken';
 import {
   Search,
   ShoppingBag,
@@ -62,8 +63,10 @@ import { HeartBurst } from './HeartBurst';
 import { ProductCardImageGallery } from './ProductCardImageGallery';
 import { ComboCardMedia } from './ComboCardShowcase';
 import { LazyProductImage } from './LazyProductImage';
+import { toOptimizedImgUrl } from '../utils/thumbUrl';
 import { CatalogSkeleton } from './CatalogSkeleton';
 import { CatalogFilterSidebar, type AvailabilityFilter } from './CatalogFilterSidebar';
+import { recordModalOrigin } from '../utils/craftMotion';
 
 const SizeChartModal = lazyNamed(() => import('./SizeChartModal'), 'SizeChartModal');
 const FeedbackModal = lazyNamed(() => import('./ProductFeedback'), 'FeedbackModal');
@@ -220,16 +223,35 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
     window.addEventListener('np-order-product', on);
     return () => window.removeEventListener('np-order-product', on);
   }, [groups]);
-  // "Rate now" in the customer's inbox opens the reviews box for that product
+  // "Rate now" in the customer's inbox or orders modal opens the reviews box for that product
   useEffect(() => {
+    const openFor = (id: string, write: boolean) => {
+      if (!id) return false;
+      for (const g of groups) {
+        const hit = (g.items || []).find((it) => it.id === id);
+        if (hit) {
+          setFeedbackWrite(write);
+          setFeedbackProduct(hit);
+          return true;
+        }
+      }
+      return false;
+    };
+    const pending = consumePendingFeedbackOpen();
+    if (pending) {
+      openFor(pending.productId, Boolean(pending.write));
+    }
     const on = (e: Event) => {
       const id = String((e as CustomEvent).detail?.productId || '');
-      for (const g of groups) { const hit = (g.items || []).find((it) => it.id === id); if (hit) { setFeedbackWrite(Boolean((e as CustomEvent).detail?.write)); setFeedbackProduct(hit); return; } }
+      const write = Boolean((e as CustomEvent).detail?.write);
+      if (openFor(id, write)) {
+        consumePendingFeedbackOpen();
+      }
     };
     window.addEventListener('np-open-feedback', on);
     return () => window.removeEventListener('np-open-feedback', on);
   }, [groups]);
-  const feedbackSessionKey = currentCustomer?.customerNumber || (isOwnerLoggedIn ? 'owner' : isServiceLoggedIn ? 'service' : 'public');
+  const feedbackSessionKey = `${currentCustomer?.customerNumber || (isOwnerLoggedIn ? 'owner' : isServiceLoggedIn ? 'service' : 'public')}:${isCustomerAuthenticated ? '1' : '0'}:${isOwnerLoggedIn ? '1' : '0'}:${isServiceLoggedIn ? '1' : '0'}`;
   const ratingSummary = useFeedbackSummary(true, feedbackSessionKey);
   const myRatings = useMyProductRatings();
   const deliveredProductIds = useMemo(() => {
@@ -1071,11 +1093,35 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
 
       return true;
     });
-    if (selectedCategory === 'new_arrivals') {
-      return [...filtered].sort((x, y) => (newArrivalRank.get(x.item.id) ?? 0) - (newArrivalRank.get(y.item.id) ?? 0));
-    }
-    return filtered;
+    const ordered =
+      selectedCategory === 'new_arrivals'
+        ? [...filtered].sort((x, y) => (newArrivalRank.get(x.item.id) ?? 0) - (newArrivalRank.get(y.item.id) ?? 0))
+        : filtered;
+    return prioritizePromotionalItems(
+      ordered,
+      ({ item }) => getPriceInfo(item).onSale,
+      ({ item }) => Boolean(item.isOutOfStock)
+    );
   }, [baseDisplayItems, availability, onSaleOnly, minPriceNum, maxPriceNum, selectedSizes, selectedCategory, newArrivalRank, getPriceInfo]);
+
+  // Seamless progressive pagination: automatically reveal the next 24 products as the shopper approaches the bottom
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
+  const hasMoreProducts = allDisplayItems.length > displayLimit;
+  useEffect(() => {
+    if (!hasMoreProducts) return;
+    const el = loadMoreSentinelRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setDisplayLimit((prev) => Math.min(allDisplayItems.length, prev + 24));
+        }
+      },
+      { rootMargin: '550px 0px', threshold: 0.01 }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasMoreProducts, allDisplayItems.length, displayLimit, setDisplayLimit]);
 
   const toggleSizeFilter = (size: string) => {
     setSelectedSizes((prev) =>
@@ -1097,8 +1143,11 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
     (availability !== 'all' ? 1 : 0) +
     (onSaleOnly ? 1 : 0);
 
+  const [sizeChipPopTick, setSizeChipPopTick] = useState<Record<string, number>>({});
+
   const handleSelectSize = (itemId: string, size: string) => {
     setSelectedItemSizes((prev) => ({ ...prev, [itemId]: size }));
+    setSizeChipPopTick((prev) => ({ ...prev, [itemId]: (prev[itemId] || 0) + 1 }));
   };
 
   const handleOpenGallery = (item: ProductItem, initialIndex: number = 0, customImages?: string[], isGroup?: boolean, initialComboPartIndex?: number) => {
@@ -1658,7 +1707,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
                   }`}
                 >
                   {subNode.imageUrl && (
-                    <img src={subNode.imageUrl} alt="" draggable={false} className="w-5 h-5 rounded-md object-cover shrink-0" loading="lazy" />
+                    <img src={toOptimizedImgUrl(subNode.imageUrl, 320)} alt="" draggable={false} className="w-5 h-5 rounded-md object-cover shrink-0" loading="lazy" />
                   )}
                   <span>{sub}</span>
                   {subCount > 0 && (
@@ -1826,6 +1875,10 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
                     : isCompact
                     ? 'aspect-square'
                     : 'aspect-[4/3] sm:aspect-square';
+                  const cardThumbWidth = isSingle ? 800 : isCompact ? 320 : 480;
+                  const eagerThreshold = Math.max(4, columns * 2);
+                  const shouldLazyCard = idx >= eagerThreshold;
+                  const cardFetchPriority = idx < columns ? 'high' : 'auto';
 
                   if (itemIsCombo) {
                     return (
@@ -1840,8 +1893,9 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
                             cardActiveIndexRef.current[item.id] = mainAngleIdx;
                           }
                         }}
-                        lazyLoad
-                        fetchPriority={idx < columns ? 'high' : 'auto'}
+                        lazyLoad={shouldLazyCard}
+                        fetchPriority={cardFetchPriority}
+                        thumbWidth={cardThumbWidth}
                       />
                     );
                   }
@@ -1852,8 +1906,9 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
                       imagesOverride={itemImages}
                       disableSwipe={isCompact}
                       autoFlip={!isAnimationClassDisabled(settings, 'np-product-autoflip', 'productAutoFlip')}
-                      lazyLoad
-                      fetchPriority={idx < columns ? 'high' : 'auto'}
+                      lazyLoad={shouldLazyCard}
+                      fetchPriority={cardFetchPriority}
+                      thumbWidth={cardThumbWidth}
                       aspectRatioClassName={aspectClass}
                       onOpenGallery={(idx) => handleOpenGallery(item, idx, itemImages, isMulti)}
                       onImageChange={(imgIdx, imgUrl) => {
@@ -2098,18 +2153,26 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
                       >
                         {availableSizes.map((sz) => {
                           const isChipSelected = currentSelectedSize === sz;
+                          const popTick = sizeChipPopTick[item.id] || 0;
                           return (
                             <button
                               key={sz}
                               type="button"
                               aria-pressed={isChipSelected}
                               onClick={() => handleSelectSize(item.id, sz)}
-                              className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1d6eed] ${
+                              className={`relative px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1d6eed] ${
                                 isChipSelected
-                                  ? 'bg-[#1d6eed] text-white shadow-2xs'
+                                  ? 'bg-[#1d6eed] text-white shadow-2xs np-size-chip-pop'
                                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                               }`}
                             >
+                              {isChipSelected && popTick > 0 && (
+                                <span
+                                  key={`cat-sz-ring-${item.id}-${sz}-${popTick}`}
+                                  aria-hidden="true"
+                                  className="np-size-ink-ring text-[#1d6eed]"
+                                />
+                              )}
                               {sz}
                             </button>
                           );
@@ -2176,7 +2239,10 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
                   ) : (
                     <button
                       type="button"
-                      onClick={() => handleAddToCart(item)}
+                      onClick={(e) => {
+                        recordModalOrigin(e);
+                        handleAddToCart(item);
+                      }}
                       style={
                         settings.cardOrderButtonColor &&
                         settings.cardOrderButtonColor.toLowerCase() !== '#ef4444' &&
@@ -2262,7 +2328,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
       </div>
 
       {allDisplayItems.length > displayLimit && (
-        <div className="text-center pt-3 pb-1">
+        <div ref={loadMoreSentinelRef} className="text-center pt-3 pb-1">
           <button
             type="button"
             onClick={() => setDisplayLimit((prev) => prev + 24)}

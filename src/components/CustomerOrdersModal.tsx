@@ -4,9 +4,13 @@ import { groupOrdersIntoBatches, summarizeBatchPayment } from '../utils/orderBat
 import { orderStatusInfo } from '../utils/orderStatus';
 import { useCenteredCategoryNav } from '../hooks/useCenteredCategoryNav';
 import { useStore } from '../context/StoreContext';
+import { queuePendingFeedbackOpen } from '../utils/authSessionToken';
 import type { ProductItem } from '../types/store';
 import TrackDelivery from './TrackDelivery';
 import ShareMyLocation from './ShareMyLocation';
+import DeliveryPinCard from './DeliveryPinCard';
+import PinPickerModal from './PinPickerModal';
+import { askForLocationButton } from '../utils/locationNeeded';
 import { OrderPayBox } from '../payments/OrderPayBox'; // [payments]
 import { DeliveryProgressBar } from './DeliveryProgressBar';
 import { useSheetSwipeGesture } from '../hooks/useSheetSwipeGesture';
@@ -27,9 +31,6 @@ import {
   HeartCrack,
   Star,
   MessageSquare,
-  ChevronDown,
-  Copy,
-  Check,
   RotateCcw,
   Pencil,
   ZoomIn
@@ -40,6 +41,14 @@ import {
   requestNotificationPermission,
   isNotificationSupported
 } from '../utils/orderNotifications';
+import { acquireSheetDepth } from '../utils/craftMotion';
+import {
+  AccordionChevron,
+  CopyTickButton,
+  MagneticSegmentedControl,
+  RollingNumber,
+  SmoothAccordion
+} from './CraftMotionPrimitives';
 
 type BagTab = 'pending' | 'completed' | 'cancelled' | 'all';
 
@@ -86,21 +95,71 @@ export const CustomerOrdersModal: React.FC = () => {
     openCustomerChat,
     canCustomerDirectChat,
     directChatThread,
-    chatUnreadCount
+    chatUnreadCount,
+    updateCustomerProfile
   } = useStore();
 
   const [viewFilter, setViewFilter] = useState<BagTab>('all');
+  const [tabDrift, setTabDrift] = useState<'left' | 'right'>('right');
+  const [tabDriftTick, setTabDriftTick] = useState(0);
+  const [orderPinPickerOpen, setOrderPinPickerOpen] = useState(false);
+  const [orderPinBusy, setOrderPinBusy] = useState(false);
+  const [orderPinError, setOrderPinError] = useState('');
+
+  const handleOrderGpsPin = () => {
+    setOrderPinError('');
+    if (!navigator.geolocation) {
+      setOrderPinError('This browser cannot read GPS location.');
+      return;
+    }
+    setOrderPinBusy(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const res = await updateCustomerProfile({
+          pin: {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accuracy: pos.coords.accuracy,
+            at: new Date().toISOString()
+          }
+        });
+        setOrderPinBusy(false);
+        if (!res.ok) setOrderPinError(res.error || 'Could not update your delivery pin.');
+      },
+      (err) => {
+        setOrderPinBusy(false);
+        if (err.code === 1) askForLocationButton();
+        setOrderPinError(
+          err.code === 1
+            ? 'Location is blocked in browser settings. Use Pick on Map instead.'
+            : 'Could not read GPS signal. Try Pick on Map or step near a window.'
+        );
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  };
   const { containerRef: tabsNavRef } = useCenteredCategoryNav<HTMLDivElement>({
     activeKey: isCustomerOrdersOpen ? viewFilter : null
   });
   const [expandedBatchKeys, setExpandedBatchKeys] = useState<Record<string, boolean>>({});
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [confirmCancelAll, setConfirmCancelAll] = useState(false);
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
   const [confirmCancelItem, setConfirmCancelItem] = useState<{ orderId: string; itemIndex: number } | null>(null);
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
     getNotificationPermission()
   );
+
+  useEffect(() => {
+    if (!isCustomerOrdersOpen) return;
+    return acquireSheetDepth();
+  }, [isCustomerOrdersOpen]);
+
+  const handleTabSelect = (next: BagTab) => {
+    const order: BagTab[] = ['pending', 'completed', 'cancelled', 'all'];
+    setTabDrift(order.indexOf(next) >= order.indexOf(viewFilter) ? 'right' : 'left');
+    setTabDriftTick((t) => t + 1);
+    setViewFilter(next);
+  };
 
   const pendingOrders = useMemo(
     () => customerOrders.filter((o) => o.status === 'pending'),
@@ -226,22 +285,6 @@ export const CustomerOrdersModal: React.FC = () => {
   const handleToggleNotification = async () => {
     const res = await requestNotificationPermission();
     setNotifPermission(res);
-  };
-
-  const handleCopy = (key: string, text: string) => {
-    const clean = String(text || '').trim();
-    if (!clean) return;
-    try {
-      if (navigator.clipboard?.writeText) {
-        void navigator.clipboard.writeText(clean);
-      }
-    } catch {
-      /* ignore clipboard permission issues */
-    }
-    setCopiedKey(key);
-    window.setTimeout(() => {
-      setCopiedKey((prev) => (prev === key ? null : prev));
-    }, 1600);
   };
 
   const handleReorderItem = (productId: string | undefined, selectedSize?: string, imageUrl?: string) => {
@@ -423,7 +466,7 @@ export const CustomerOrdersModal: React.FC = () => {
                   <div className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 min-w-0">
                     <Package size={15} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
                     <span className="font-semibold">
-                      {activeSummary.itemCount} {activeSummary.itemCount === 1 ? 'active item' : 'active items'}
+                      <RollingNumber value={activeSummary.itemCount} /> {activeSummary.itemCount === 1 ? 'active item' : 'active items'}
                     </span>
                     <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
                     <span className="text-slate-500 dark:text-slate-400">
@@ -435,61 +478,40 @@ export const CustomerOrdersModal: React.FC = () => {
                       <>
                         <span className="text-slate-500 dark:text-slate-400">To pay</span>
                         <span className="font-mono font-extrabold text-slate-900 dark:text-white">
-                          Rs. {activeSummary.totalDue}
+                          <RollingNumber value={activeSummary.totalDue} prefix="Rs. " />
                         </span>
                       </>
                     ) : activeSummary.totalPaid > 0 ? (
                       <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400">
                         <CheckCircle2 size={13} />
-                        Paid Rs. {activeSummary.totalPaid}
+                        <RollingNumber value={activeSummary.totalPaid} prefix="Paid Rs. " />
                       </span>
                     ) : null}
                   </div>
                 </div>
               )}
 
-              {/* Segmented Filter Tabs with Live Counts */}
+              {/* Magnetic Sliding Segmented Filter Tabs (#1 + #2 Rolling Counts) */}
               <div
                 ref={tabsNavRef}
-                role="tablist"
-                aria-label="Filter orders by status"
-                className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs font-semibold overflow-x-auto max-w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                className="overflow-x-auto max-w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               >
-                {(
-                  [
-                    { id: 'pending', label: 'Active', count: tabCounts.pending },
-                    { id: 'completed', label: 'Delivered', count: tabCounts.completed },
-                    { id: 'cancelled', label: 'Cancelled', count: tabCounts.cancelled },
-                    { id: 'all', label: 'Show All', count: tabCounts.all }
-                  ] as const
-                ).map((tab) => {
-                  const active = viewFilter === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      data-cat-active={active ? 'true' : undefined}
-                      onClick={() => setViewFilter(tab.id)}
-                      data-testid={`orders-tab-${tab.id}`}
-                      className={`px-3 py-1.5 min-h-[34px] rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
-                        active
-                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                      }`}
-                    >
-                      <span>{tab.label}</span>
-                      <span
-                        className={`font-mono text-[11px] tabular-nums ${
-                          active ? 'text-slate-500 dark:text-slate-400' : 'text-slate-400 dark:text-slate-500'
-                        }`}
-                      >
-                        {tab.count}
-                      </span>
-                    </button>
-                  );
-                })}
+                <MagneticSegmentedControl
+                  ariaLabel="Filter orders by status"
+                  value={viewFilter}
+                  onChange={handleTabSelect}
+                  options={[
+                    { value: 'pending', label: 'Active', badge: <RollingNumber value={tabCounts.pending} />, testId: 'orders-tab-pending' },
+                    { value: 'completed', label: 'Delivered', badge: <RollingNumber value={tabCounts.completed} />, testId: 'orders-tab-completed' },
+                    { value: 'cancelled', label: 'Cancelled', badge: <RollingNumber value={tabCounts.cancelled} />, testId: 'orders-tab-cancelled' },
+                    { value: 'all', label: 'Show All', badge: <RollingNumber value={tabCounts.all} />, testId: 'orders-tab-all' }
+                  ]}
+                  className="bg-slate-100 dark:bg-slate-800 text-xs font-semibold"
+                  pillClassName="bg-white dark:bg-slate-900 shadow-xs"
+                  activeTextClassName="text-slate-900 dark:text-white font-bold"
+                  inactiveTextClassName="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                  buttonClassName="px-3 py-1.5 min-h-[34px] text-xs"
+                />
               </div>
             </div>
 
@@ -560,6 +582,12 @@ export const CustomerOrdersModal: React.FC = () => {
               </div>
 
               {/* Order List or Empty Filter State */}
+              <div
+                key={`co-tab-${tabDriftTick}`}
+                className={`space-y-3.5 ${
+                  tabDriftTick > 0 ? (tabDrift === 'right' ? 'np-tab-drift-right' : 'np-tab-drift-left') : ''
+                }`}
+              >
               {batchedCustomerOrders.length === 0 ? (
                 <div className="text-center py-10 px-4 bg-slate-50/70 dark:bg-slate-800/35 rounded-xl border border-slate-200/80 dark:border-slate-800 space-y-2.5">
                   <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
@@ -579,7 +607,7 @@ export const CustomerOrdersModal: React.FC = () => {
                   <div className="flex items-center justify-center gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => setViewFilter('all')}
+                      onClick={() => handleTabSelect('all')}
                       className="px-4 py-2 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-lg text-xs font-bold cursor-pointer"
                     >
                       Show All Orders
@@ -609,7 +637,6 @@ export const CustomerOrdersModal: React.FC = () => {
                   const orderCopyText = isMultiBatch
                     ? batch.orderNumbers.map((n) => `#${n}`).join(', ')
                     : `#${order.orderNumber}`;
-                  const copyId = `ord-${batch.key}`;
 
                   // Gross items total before promo discount for clean receipt rows
                   const grossProductsTotal = batch.productsTotal + batch.promoDiscount;
@@ -694,29 +721,21 @@ export const CustomerOrdersModal: React.FC = () => {
                         </div>
                       )}
 
-                      {/* Card Header: Order #, Copy, Date, Calm Status, and Expand Toggle for Past Orders */}
+                      {/* Card Header: Order #, Copy Tick Morph, Date, Status Pill Morph, and Smooth Accordion Toggle */}
                       <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-700/70">
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="font-mono font-bold text-sm text-slate-900 dark:text-white tabular-nums">
                               {orderHeading}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => handleCopy(copyId, orderCopyText)}
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/60 transition-colors cursor-pointer"
+                            <CopyTickButton
+                              text={orderCopyText}
+                              iconSize={11}
+                              copiedLabel=""
                               title="Copy order number"
-                              aria-label={`Copy ${orderHeading}`}
-                            >
-                              {copiedKey === copyId ? (
-                                <>
-                                  <Check size={11} className="text-emerald-600 dark:text-emerald-400" />
-                                  <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Copied</span>
-                                </>
-                              ) : (
-                                <Copy size={11} />
-                              )}
-                            </button>
+                              ariaLabel={`Copy ${orderHeading}`}
+                              className="px-1.5 py-0.5 rounded text-[11px] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/60"
+                            />
                           </div>
                           <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex-wrap tabular-nums">
                             {formattedDate && <span>{formattedDate}</span>}
@@ -734,8 +753,10 @@ export const CustomerOrdersModal: React.FC = () => {
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
-                          <span className={`inline-flex items-center gap-1 text-xs font-bold whitespace-nowrap ${statusMeta.cls}`}>
-                            {statusMeta.icon}
+                          <span className={`np-status-pill-morph inline-flex items-center gap-1 text-xs font-bold whitespace-nowrap ${statusMeta.cls}`}>
+                            <span key={`co-st-${batch.status}-${batch.isPacking}`} className="np-status-icon-pop inline-flex items-center">
+                              {statusMeta.icon}
+                            </span>
                             <span>{statusMeta.label}</span>
                           </span>
 
@@ -747,17 +768,14 @@ export const CustomerOrdersModal: React.FC = () => {
                               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-700/70 hover:bg-slate-200/80 dark:hover:bg-slate-700 transition-colors cursor-pointer"
                             >
                               <span>{isExpanded ? 'Hide' : 'Details'}</span>
-                              <ChevronDown
-                                size={13}
-                                className={`transition-transform duration-150 ${isExpanded ? 'rotate-180' : ''}`}
-                              />
+                              <AccordionChevron open={isExpanded} size={13} />
                             </button>
                           )}
                         </div>
                       </div>
 
                       {/* Collapsed Compact Preview for Older Delivered / Cancelled Orders */}
-                      {!isExpanded ? (
+                      {!isExpanded && (
                         <div className="flex items-center justify-between gap-3">
                           <button
                             type="button"
@@ -816,8 +834,10 @@ export const CustomerOrdersModal: React.FC = () => {
                             )}
                           </div>
                         </div>
-                      ) : (
-                        <>
+                      )}
+
+                      <SmoothAccordion open={isExpanded}>
+                        <div className="space-y-3.5">
                           {/* Delivery Progress Bar */}
                           <DeliveryProgressBar
                             status={batch.status}
@@ -855,10 +875,28 @@ export const CustomerOrdersModal: React.FC = () => {
                           )}
 
                           {batch.status === 'out_for_delivery' && (
-                            <TrackDelivery orderId={order.id} orderIds={batch.orders.map((o) => o.id)} />
+                            <TrackDelivery
+                              orderId={order.id}
+                              orderIds={batch.orders.map((o) => o.id)}
+                              driverPhone={batch.assignedRider}
+                            />
                           )}
                           {(batch.status === 'accepted' || batch.status === 'out_for_delivery') && (
                             <ShareMyLocation orderId={order.id} orderIds={batch.orders.map((o) => o.id)} />
+                          )}
+                          {isActiveStatus(batch.status) && (
+                            <DeliveryPinCard
+                              compact
+                              pin={currentCustomer?.pin || order.pin || null}
+                              place={currentCustomer?.place || order.place}
+                              pinBusy={orderPinBusy}
+                              pinError={orderPinError}
+                              onPickOnMap={() => {
+                                setOrderPinError('');
+                                setOrderPinPickerOpen(true);
+                              }}
+                              onUseGps={handleOrderGpsPin}
+                            />
                           )}
 
                           {/* Order Item List */}
@@ -881,7 +919,6 @@ export const CustomerOrdersModal: React.FC = () => {
                               const liveProduct = pid ? catalogProductMap.get(pid) : undefined;
                               const canReorder = !isActive && !itemOos && Boolean(liveProduct && !liveProduct.isOutOfStock);
                               const itemToken = it.token || ref.orderToken;
-                              const tokenCopyId = `tok-${ref.orderId}-${ref.itemIndex}`;
                               const lineTotal = (Number(it.price) || 0) * Math.max(1, Number(it.quantity) || 1);
 
                               return (
@@ -966,22 +1003,15 @@ export const CustomerOrdersModal: React.FC = () => {
                                       </div>
 
                                       {itemToken && !itemOos && (
-                                        <button
-                                          type="button"
-                                          onClick={() => handleCopy(tokenCopyId, itemToken)}
-                                          className="mt-1 inline-flex items-center gap-1 text-[11px] font-mono text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+                                        <CopyTickButton
+                                          text={itemToken}
+                                          label={`Token ${itemToken}`}
+                                          copiedLabel={`Token ${itemToken}`}
+                                          iconSize={10}
                                           title="Tap to copy delivery token"
-                                        >
-                                          <Key size={10} className="shrink-0" />
-                                          <span>Token {itemToken}</span>
-                                          {copiedKey === tokenCopyId ? (
-                                            <span className="font-sans font-semibold text-emerald-600 dark:text-emerald-400 ml-0.5">
-                                              · Copied
-                                            </span>
-                                          ) : (
-                                            <Copy size={10} className="opacity-65 ml-0.5" />
-                                          )}
-                                        </button>
+                                          ariaLabel={`Copy delivery token ${itemToken}`}
+                                          className="mt-1 text-[11px] font-mono text-amber-700 dark:text-amber-300 hover:underline"
+                                        />
                                       )}
                                     </div>
                                   </div>
@@ -1002,6 +1032,7 @@ export const CustomerOrdersModal: React.FC = () => {
                                           type="button"
                                           data-testid="order-item-rate"
                                           onClick={() => {
+                                            queuePendingFeedbackOpen(pid, true);
                                             setIsCustomerOrdersOpen(false);
                                             setCurrentScreen('store');
                                             window.dispatchEvent(
@@ -1204,12 +1235,13 @@ export const CustomerOrdersModal: React.FC = () => {
                               )}
                             </div>
                           </div>
-                        </>
-                      )}
+                        </div>
+                      </SmoothAccordion>
                     </article>
                   );
                 })
               )}
+              </div>
 
               {/* Calm Bottom Bulk Cancel Zone (away from top tabs to prevent accidental taps) */}
               {pendingOrders.length > 0 && (
@@ -1256,6 +1288,19 @@ export const CustomerOrdersModal: React.FC = () => {
           </div>
         )}
       </div>
+      <PinPickerModal
+        open={orderPinPickerOpen}
+        initialPin={currentCustomer?.pin || null}
+        initialPlace={currentCustomer?.place}
+        district={currentCustomer?.district}
+        onSave={(pin, landmarkNote) =>
+          updateCustomerProfile({
+            pin,
+            ...(landmarkNote !== undefined ? { place: landmarkNote } : {})
+          })
+        }
+        onClose={() => setOrderPinPickerOpen(false)}
+      />
     </div>
   );
 };

@@ -1436,11 +1436,18 @@ export async function syncCatalogToSupabase(
   return { ok: true, delta: useDelta };
 }
 
-export async function setProductStockInSupabase(productId: string, outOfStock: boolean, oosCount?: number, gv?: number): Promise<void> {
+export async function setProductStockInSupabase(
+  productId: string,
+  outOfStock: boolean,
+  oosCount?: number,
+  gv?: number,
+  stockQty?: number | null
+): Promise<void> {
   if (!isSupabaseConfigured()) return;
   const sb = requireSupabaseAdmin();
   const patch: any = { is_out_of_stock: Boolean(outOfStock), updated_at: new Date().toISOString() };
   if (oosCount !== undefined) patch.oos_count = Math.max(0, cleanInt(oosCount, 0));
+  if (stockQty !== undefined) patch.stock_qty = stockQty === null ? null : Math.max(0, cleanInt(stockQty, 0));
   const { error } = await sb.from('products').update(patch).eq('id', productId);
   if (error) throw new Error(`products stock update failed: ${sanitizeErr(error)}`);
   lastSyncedProductFp.delete(String(productId));

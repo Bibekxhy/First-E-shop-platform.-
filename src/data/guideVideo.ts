@@ -44,90 +44,74 @@ export interface GuideVideoMeta {
  * the storefront workflow changes—no Customer Hub or Owner Hub logic changes required.
  */
 export const CUSTOMER_GUIDE_VIDEO: GuideVideoMeta = {
-  id: 'customer-hub-walkthrough-v1',
+  id: 'customer-hub-walkthrough-v5',
   variant: 'customer',
   title: `How to Shop on ${SHOP.appName}`,
-  titleNe: 'ट्रेन्ड वेयर नेपालमा सपिङ गर्ने तरिका',
-  subtitle: 'Complete step-by-step walkthrough of the live store in natural Nepali',
-  videoUrl: '/guide/customer-guide.mp4',
-  posterUrl: '/guide/customer-guide-poster.jpg',
+  titleNe: 'सपिङ गर्ने पूर्ण तरिका (गाइड भिडियो)',
+  subtitle: 'Complete 1080p 60fps live Computer + Mobile customer guide in natural Nepali covering homepage, sign-in, search, full view zoom, checkout, tracking & AI assistant',
+  videoUrl: '/guide/customer-guide.mp4?v=6',
+  posterUrl: '/guide/customer-guide-poster.jpg?v=5',
   downloadFilename: 'trend-ware-nepal-customer-guide.mp4',
-  durationSeconds: 261,
-  updatedLabel: 'Live Store Guide',
+  durationSeconds: 266,
+  updatedLabel: '1080p 60fps Live Guide',
   narrationLanguage: 'नेपाली अडियो',
-  captions: [
-    {
-      code: 'ne',
-      label: 'नेपाली',
-      shortLabel: 'नेपाली',
-      srclang: 'ne',
-      src: '/guide/captions-ne.vtt',
-      default: true
-    },
-    {
-      code: 'en',
-      label: 'English',
-      shortLabel: 'EN',
-      srclang: 'en',
-      src: '/guide/captions-en.vtt'
-    }
-  ],
+  captions: [],
   chapters: [
     {
-      "id": "welcome-signin",
-      "index": "01",
-      "title": "Welcome & Sign In",
-      "titleNe": "स्वागत र साइन इन",
-      "startSec": 0,
-      "summary": "Open Customer Shop, sign in with phone & PIN, or register once with your Nepal address."
+      id: 'welcome-homepage',
+      index: '01',
+      title: 'Welcome & Live Homepage',
+      titleNe: 'स्वागत र लाइभ होमपेज',
+      startSec: 0,
+      summary: 'Explore the live homepage with festive store effects, swipe featured items horizontally, and browse the full catalog.'
     },
     {
-      "id": "browse-search",
-      "index": "02",
-      "title": "Homepage, Search & Categories",
-      "titleNe": "होमपेज, खोज र क्याटेगोरी",
-      "startSec": 37.5,
-      "summary": "Explore the header, Voice & Photo Search, 7 categories, subcategories, and Filters."
+      id: 'info-signin-register',
+      index: '02',
+      title: 'Store Info, Sign In & Register',
+      titleNe: 'पसलको जानकारी, साइन इन र नयाँ खाता',
+      startSec: 30.3,
+      summary: 'View Kathmandu store details, 77-district Cash on Delivery & exchange policy, sign in with your PIN, or create a new account.'
     },
     {
-      "id": "product-details",
-      "index": "03",
-      "title": "Products, Photos & Sizes",
-      "titleNe": "प्रोडक्ट विवरण र साइज",
-      "startSec": 79.6,
-      "summary": "Swipe product galleries, zoom images, check combos, Size Guide, and save Favourites."
+      id: 'storefront-search-filters',
+      index: '03',
+      title: 'Toolbar, Search, Categories & Filters',
+      titleNe: 'टुलबार, सर्च, क्याटेगोरी र फिल्टर',
+      startSec: 69.7,
+      summary: 'Use header shortcuts, switch 1–4 column grids, Pull-to-Refresh, search by text or voice, and filter by category, sale, price or size.'
     },
     {
-      "id": "place-order",
-      "index": "04",
-      "title": "Placing an Order",
-      "titleNe": "अर्डर गर्ने तरिका",
-      "startSec": 113.8,
-      "summary": "Tap Order, pick size & quantity, add optional promo or GPS pin, and confirm COD order."
+      id: 'fullview-zoom-related',
+      index: '04',
+      title: 'Full View, Zoom, Size Guide & Related',
+      titleNe: 'फुल भ्यु, जुम, साइज गाइड र रिलेटेड',
+      startSec: 109,
+      summary: 'Press-and-hold any product for Full View, zoom fabric up close, check Size & Fit Guide and reviews, save to Favourites, and tap Related products.'
     },
     {
-      "id": "manager-flow",
-      "index": "05",
-      "title": "Manager Processing & Status",
-      "titleNe": "म्यानेजर प्रोसेसिङ र स्ट्याटस",
-      "startSec": 154,
-      "summary": "See how the Manager accepts Pending orders and updates Packing, Dispatch & Completed."
+      id: 'checkout-confirm-order',
+      index: '05',
+      title: 'Checkout, Promo Code & Confirm Order',
+      titleNe: 'अर्डर, प्रोमो कोड र कन्फर्म अर्डर',
+      startSec: 159,
+      summary: 'Pick your size and stock-verified quantity, apply promo code WELCOME10, verify address & optional GPS pin, and confirm Cash on Delivery.'
     },
     {
-      "id": "my-orders",
-      "index": "06",
-      "title": "My Orders, Tracking & Reviews",
-      "titleNe": "मेरा अर्डर र ट्र्याकिङ",
-      "startSec": 174.6,
-      "summary": "Track live delivery progress, cancel pending orders, share location, and rate items."
+      id: 'tracking-chat-ai',
+      index: '06',
+      title: 'Orders Bag, Message Box & Ask AI',
+      titleNe: 'अर्डर्स ब्याग, म्यासेज बक्स र आस्क एआई',
+      startSec: 202.9,
+      summary: 'Track live parcel progress in Orders Bag, cancel pending orders or leave star reviews, message Manager/Owner, and use or swipe-hide Ask AI.'
     },
     {
-      "id": "hub-tools",
-      "index": "07",
-      "title": "AI Assistant & Customer Menu",
-      "titleNe": "एआई सहायक र ग्राहक मेनु",
-      "startSec": 210.1,
-      "summary": "Use the AI Shopping Assistant, Profile & Address, Policies, Dark Mode, and Install App."
+      id: 'profile-menu-outro',
+      index: '07',
+      title: 'Profile, Slide Menu & Dark Mode',
+      titleNe: 'प्रोफाइल, स्लाइड मेनु र डार्क मोड',
+      startSec: 242.9,
+      summary: 'Update your profile photo, saved address & PIN security, and access Favourites, Store Policies, Report a Problem & Dark/Light mode.'
     }
   ]
 };

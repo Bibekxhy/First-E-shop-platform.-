@@ -64,6 +64,7 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
   const {
     groups,
     getPriceInfo,
+    currentScreen,
     activePortal,
     isOwnerLoggedIn,
     setOrderTargetItem,
@@ -118,8 +119,8 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
     return () => window.clearTimeout(t);
   }, [heartBurstKey]);
 
-  const isOwner = activePortal === 'owner' || isOwnerLoggedIn;
-  const isCustomer = activePortal === 'customer' && !isOwnerLoggedIn;
+  const isOwner = currentScreen === 'store' && activePortal === 'owner' && isOwnerLoggedIn;
+  const isCustomer = !isOwner;
   const parts = liveProduct.comboParts || [];
   const mainAngles = anglesOf(liveProduct, 0);
   const mainBackUrl = backOf(liveProduct, 0);

@@ -3,6 +3,7 @@ import { totalSales, vanishedSales, inSalesRange, type SaleLine } from '../src/u
 import { salesInsights } from '../src/utils/insights.ts';
 import { addSale, dropReturnedSales } from '../src/server/salesLedger.ts';
 import { pickCategory, pickAll } from '../src/utils/categorySaleForm.ts';
+import { computePrice, prioritizePromotionalItems } from '../src/utils/pricing.ts';
 
 let f = 0;
 const ok = (c: boolean, m: string) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) f++; };
@@ -57,5 +58,37 @@ ok(st.all === true && st.ids.length === 0, 'picking every category by hand turns
 st = pickCategory(st, 'shoes', cats); ok(!st.all && st.ids.join() === 'tshirt,jeans', 'then un-picking one leaves the others');
 ok(pickCategory({ all: false, ids: ['gone'] }, 'jeans', cats).ids.join() === 'jeans', 'a removed category is forgotten from the list');
 ok(pickCategory({ all: false, ids: [] }, 'jeans', []).ids.join() === 'jeans', 'works when the category list is empty');
+
+// ── Promotional items appear first in category product lists ──
+const sampleItems = [
+  { id: 'reg1', price: 900, onSale: false, isOutOfStock: false },
+  { id: 'promoOos', price: 1200, onSale: true, isOutOfStock: true },
+  { id: 'promo1', price: 1500, onSale: true, isOutOfStock: false },
+  { id: 'reg2', price: 700, onSale: false, isOutOfStock: false },
+  { id: 'promo2', price: 1100, onSale: true, isOutOfStock: false },
+];
+const sortedIds = prioritizePromotionalItems(
+  sampleItems,
+  (x) => x.onSale,
+  (x) => x.isOutOfStock
+).map((x) => x.id);
+ok(
+  sortedIds.join(',') === 'promo1,promo2,promoOos,reg1,reg2',
+  'available promotional items lead, followed by out-of-stock promo items, then non-sale items in original order'
+);
+
+const saleSettings = {
+  categorySale: { active: true, allCategories: false, categoryIds: ['men'], discountPercent: 20, excludedProductIds: ['m1'] }
+};
+const catItems = [
+  { id: 'm1', price: 1000, category: 'men' },
+  { id: 'm2', price: 1000, category: 'men' },
+  { id: 'm3', price: 1200, category: 'men' }
+];
+const catSorted = prioritizePromotionalItems(
+  catItems,
+  (it) => computePrice(it.price, it.category, saleSettings, Date.now(), { productId: it.id }).onSale
+).map((x) => x.id);
+ok(catSorted.join(',') === 'm2,m3,m1', 'excluded regular item drops below active category sale items');
 
 console.log(f ? 'FAILED' : 'all passed'); process.exit(f ? 1 : 0);

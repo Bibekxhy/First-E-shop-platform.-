@@ -50,6 +50,31 @@ import { useDialogA11y } from '../hooks/useDialogA11y';
 import { DeliveryProgressBar } from './DeliveryProgressBar';
 import { StaffAvatar } from './ProfilePhoto';
 import { OrdersGridSkeleton } from './SkeletonLoaders';
+import ManagerLiveTrackPanel from './ManagerLiveTrackPanel';
+
+const OrderThumb: React.FC<{ src?: string; alt: string; iconSize?: number }> = ({ src, alt, iconSize = 18 }) => {
+  const [failed, setFailed] = useState(false);
+  const cleanSrc = (src || '').trim();
+  if (!cleanSrc || failed) {
+    return (
+      <div className="w-full h-full flex items-center justify-center bg-slate-100 dark:bg-slate-800/90 text-slate-400 dark:text-slate-500">
+        <Package size={iconSize} strokeWidth={1.8} aria-hidden="true" />
+      </div>
+    );
+  }
+  return (
+    <img
+      src={cleanSrc}
+      alt={alt}
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      draggable={false}
+      onError={() => setFailed(true)}
+      className="w-full h-full object-cover"
+    />
+  );
+};
 
 export const CustomerServicePortal: React.FC = () => {
   const {
@@ -391,21 +416,8 @@ export const CustomerServicePortal: React.FC = () => {
     });
   }, [cols, gridContainerRef, syncPreviewOrigin]);
 
-  const [gridW, setGridW] = useState(0);
-  useEffect(() => {
-    const el = gridContainerRef.current;
-    if (!el) return;
-    const measure = () => setGridW(el.clientWidth);
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [gridContainerRef, cols, orders.length]);
-
-  const gapPx = cols >= 3 ? (gridW > 0 && gridW < 640 ? 6 : 10) : 12;
-  const cellW = gridW > 0 ? (gridW - gapPx * (cols - 1)) / cols : 999;
-  const isCompactCard = cols >= 3 || (cols === 2 && cellW < 230);
-  const isUltraCompact = cols >= 3 && cellW < 145;
+  // Grid density is driven directly by the selected column count (1, 2, 3, or 4)
+  // so every viewport gets a tailored layout without horizontal clipping.
 
   // Swipe left/right to move between the order filters
   const STATUS_ORDER = ['all', 'pending', 'completed', 'cancelled', 'stock'] as const;
@@ -1262,7 +1274,13 @@ export const CustomerServicePortal: React.FC = () => {
           data-testid="mgr-orders-grid"
           hidden={statusFilter === 'stock' && stockSelecting}
           className={`${multi ? 'grid items-stretch' : 'space-y-3 min-w-0 max-w-full'} ${
-            cols >= 3 ? 'gap-1.5 sm:gap-2.5 lg:gap-3' : 'gap-3'
+            cols === 4
+              ? 'gap-1.5 sm:gap-2.5'
+              : cols === 3
+              ? 'gap-2 sm:gap-2.5 lg:gap-3'
+              : cols === 2
+              ? 'gap-2.5 sm:gap-3'
+              : ''
           } ${
             isPinching ? 'will-change-transform' : animationsDisabled ? '' : 'transition-transform duration-150 ease-out'
           }`}
@@ -1293,69 +1311,333 @@ export const CustomerServicePortal: React.FC = () => {
               const total = batch.toPay;
               const dateStr = formatOrderDate(batch.latestCreatedAt || order.createdAt);
               const activeLines = batch.items.filter((r) => !r.item.outOfStock);
+              const displayLines = activeLines.length > 0 ? activeLines : batch.items;
               const activeItemQty = activeLines.reduce((n, r) => n + (r.item.quantity || 1), 0);
+              const leadItem = displayLines[0]?.item;
+              const leadImg = leadItem?.imageUrl?.trim() || '';
+              const leadProductName = leadItem?.name?.trim() || 'Order item';
+              const extraLinesCount = Math.max(0, displayLines.length - 1);
               const qLower = searchQuery.toLowerCase().trim();
               const qClean = qLower.replace(/[\s\-_+]/g, '');
-              const tokHit =
-                Boolean(qLower) &&
-                batch.tokens.some((tok) => {
-                  const tl = tok.toLowerCase();
-                  return tl.includes(qLower) || tl.replace(/[\s\-_+]/g, '').includes(qClean);
-                });
+              const matchedTokens = qLower
+                ? batch.tokens.filter((tok) => {
+                    const tl = tok.toLowerCase();
+                    return tl.includes(qLower) || tl.replace(/[\s\-_+]/g, '').includes(qClean);
+                  })
+                : [];
+              const tokHit = matchedTokens.length > 0;
               const nextStep = getNextStepMeta(batch);
               const isActionable = Boolean(nextStep);
 
-              if (isUltraCompact) {
-                const statusMeta =
-                  batch.status === 'accepted' && batch.isPacking
-                    ? { short: 'Packing', cls: 'text-indigo-700 dark:text-indigo-300' }
-                    : batch.status === 'completed'
-                    ? { short: orderStatusInfo('completed').short, cls: 'text-emerald-700 dark:text-emerald-300' }
-                    : batch.status === 'out_for_delivery'
-                    ? { short: orderStatusInfo('out_for_delivery').short, cls: 'text-sky-700 dark:text-sky-300' }
-                    : batch.status === 'cancelled' || batch.status === 'rejected'
-                    ? { short: orderStatusInfo(batch.status).short, cls: 'text-rose-700 dark:text-rose-300' }
-                    : batch.status === 'accepted'
-                    ? { short: orderStatusInfo('accepted').short, cls: 'text-teal-700 dark:text-teal-300' }
-                    : { short: orderStatusInfo(batch.status || 'pending').short, cls: 'text-amber-700 dark:text-amber-300' };
+              const statusMeta =
+                batch.status === 'accepted' && batch.isPacking
+                  ? { short: 'Packing', textCls: 'text-indigo-700 dark:text-indigo-300', barCls: 'bg-indigo-500' }
+                  : batch.status === 'completed'
+                  ? { short: orderStatusInfo('completed').short, textCls: 'text-emerald-700 dark:text-emerald-300', barCls: 'bg-emerald-500' }
+                  : batch.status === 'out_for_delivery'
+                  ? { short: orderStatusInfo('out_for_delivery').short, textCls: 'text-sky-700 dark:text-sky-300', barCls: 'bg-sky-500' }
+                  : batch.status === 'cancelled' || batch.status === 'rejected'
+                  ? { short: orderStatusInfo(batch.status).short, textCls: 'text-rose-700 dark:text-rose-300', barCls: 'bg-rose-500' }
+                  : batch.status === 'returned'
+                  ? { short: orderStatusInfo('returned').short, textCls: 'text-slate-600 dark:text-slate-400', barCls: 'bg-slate-400' }
+                  : batch.status === 'accepted'
+                  ? { short: orderStatusInfo('accepted').short, textCls: 'text-teal-700 dark:text-teal-300', barCls: 'bg-teal-500' }
+                  : { short: orderStatusInfo(batch.status || 'pending').short, textCls: 'text-amber-700 dark:text-amber-300', barCls: 'bg-amber-400 dark:bg-amber-500' };
 
+              const openDetailsOnKey = (e: React.KeyboardEvent<HTMLElement>) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setSelectedBatch(batch);
+                }
+              };
+
+              /* ==================== TIER 4: 4-COLUMN VISUAL TILE ==================== */
+              if (cols === 4) {
                 return (
                   <article
                     key={`srv-ord-card-${batch.key}-${idx}`}
                     data-testid={`mgr-batch-card-${idx}`}
                     data-mgr-batch-id={batch.key}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => setSelectedBatch(batch)}
-                    className={`bg-white dark:bg-slate-900 rounded-xl border transition-colors flex flex-col justify-between min-w-0 overflow-hidden p-2.5 gap-2 cursor-pointer ${
+                    onKeyDown={openDetailsOnKey}
+                    aria-label={`Order #${orderNum}, ${leadProductName} for ${order.customerName}, ${statusMeta.short}, Rs. ${total.toLocaleString()}`}
+                    className={`bg-white dark:bg-slate-900 rounded-xl border transition-colors flex flex-col min-w-0 overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
                       tokHit
                         ? 'border-amber-500 ring-2 ring-amber-400/70'
                         : 'border-slate-200/90 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                     }`}
                   >
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex items-center justify-between gap-1 min-w-0">
-                        <StaffAvatar customerNumber={order.customerNumber} name={order.customerName} size={cols >= 4 ? 24 : 28} />
-                        <span className="font-mono text-[11px] font-bold text-sky-700 dark:text-sky-300 tabular-nums truncate">
+                    <div className={`h-1 w-full shrink-0 ${statusMeta.barCls}`} aria-hidden="true" />
+                    <div className="relative w-full aspect-square bg-slate-100 dark:bg-slate-800 overflow-hidden shrink-0">
+                      <OrderThumb src={leadImg} alt={leadProductName} iconSize={18} />
+                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent px-1.5 pt-4 pb-1 flex items-end justify-between gap-1 min-w-0">
+                        <span className="font-mono text-[10px] sm:text-xs font-bold text-white tabular-nums truncate">
                           #{orderNum}
-                          {isMultiBatch ? `+${batch.orders.length - 1}` : ''}
                         </span>
-                      </div>
-
-                      <h3 className="text-xs font-bold text-slate-900 dark:text-white leading-tight truncate">
-                        {order.customerName}
-                      </h3>
-
-                      <div className="flex items-center justify-between gap-1 text-[11px] tabular-nums">
-                        <span className={`font-semibold truncate ${statusMeta.cls}`}>{statusMeta.short}</span>
-                        <span className="text-slate-400 shrink-0">{activeItemQty}i</span>
+                        {(extraLinesCount > 0 || activeItemQty > 1) && (
+                          <span className="font-mono text-[10px] sm:text-[11px] font-bold text-white/95 tabular-nums shrink-0">
+                            {extraLinesCount > 0 ? `+${extraLinesCount}` : `×${activeItemQty}`}
+                          </span>
+                        )}
                       </div>
                     </div>
 
-                    <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-xs font-extrabold font-mono tabular-nums text-slate-900 dark:text-white truncate">
+                    <div className="p-1.5 sm:p-2.5 flex-1 flex flex-col justify-between gap-1 min-w-0">
+                      <div className="space-y-0.5 min-w-0">
+                        <h3
+                          className="text-[11px] sm:text-xs font-bold text-slate-900 dark:text-white leading-tight truncate"
+                          title={leadProductName}
+                        >
+                          {leadProductName}
+                        </h3>
+                        <p
+                          className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 leading-tight truncate"
+                          title={order.customerName}
+                        >
+                          {order.customerName}
+                        </p>
+                        {tokHit && (
+                          <p className="text-[10px] font-mono font-bold text-amber-700 dark:text-amber-300 truncate">
+                            {matchedTokens[0]}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="pt-1 border-t border-slate-100 dark:border-slate-800/80 space-y-0.5 min-w-0">
+                        <span className={`block text-[10px] sm:text-[11px] font-semibold leading-tight truncate ${statusMeta.textCls}`}>
+                          {statusMeta.short}
+                        </span>
+                        <span className="block text-[10px] sm:text-xs font-mono font-extrabold tabular-nums text-slate-900 dark:text-white leading-tight truncate">
                           Rs.{total.toLocaleString()}
                         </span>
                       </div>
+                    </div>
+                  </article>
+                );
+              }
+
+              /* ==================== TIER 3: 3-COLUMN QUICK-SCAN CARD ==================== */
+              if (cols === 3) {
+                return (
+                  <article
+                    key={`srv-ord-card-${batch.key}-${idx}`}
+                    data-testid={`mgr-batch-card-${idx}`}
+                    data-mgr-batch-id={batch.key}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setSelectedBatch(batch)}
+                    onKeyDown={openDetailsOnKey}
+                    aria-label={`Order #${orderNum}, ${leadProductName} for ${order.customerName}, ${statusMeta.short}, Rs. ${total.toLocaleString()}`}
+                    className={`bg-white dark:bg-slate-900 rounded-xl border transition-colors flex flex-col min-w-0 overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
+                      tokHit
+                        ? 'border-amber-500 ring-2 ring-amber-400/70'
+                        : 'border-slate-200/90 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <div className={`h-1 w-full shrink-0 ${statusMeta.barCls}`} aria-hidden="true" />
+                    <div className="relative w-full aspect-[4/3] bg-slate-100 dark:bg-slate-800 overflow-hidden shrink-0">
+                      <OrderThumb src={leadImg} alt={leadProductName} iconSize={20} />
+                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent px-2 pt-5 pb-1.5 flex items-end justify-between gap-1 min-w-0">
+                        <span className="font-mono text-[10px] sm:text-xs font-bold text-white tabular-nums truncate">
+                          #{orderNum}
+                          {isMultiBatch ? `+${batch.orders.length - 1}` : ''}
+                        </span>
+                        {(extraLinesCount > 0 || activeItemQty > 1) && (
+                          <span className="font-mono text-[10px] sm:text-[11px] font-bold text-white/95 tabular-nums shrink-0">
+                            {extraLinesCount > 0 ? `+${extraLinesCount}` : `×${activeItemQty}`}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="p-2 sm:p-3 flex-1 flex flex-col justify-between gap-2 min-w-0">
+                      <div className="space-y-0.5 min-w-0">
+                        <h3
+                          className="text-[11px] sm:text-xs font-bold text-slate-900 dark:text-white leading-snug line-clamp-1 sm:line-clamp-2 break-words"
+                          title={leadProductName}
+                        >
+                          {leadProductName}
+                        </h3>
+                        <p
+                          className="text-[11px] sm:text-xs font-medium text-slate-600 dark:text-slate-300 leading-tight truncate"
+                          title={order.customerName}
+                        >
+                          {order.customerName}
+                        </p>
+                        <div className="flex items-center gap-1 text-[10px] sm:text-[11px] leading-tight min-w-0 tabular-nums pt-0.5">
+                          <span className={`font-semibold truncate ${statusMeta.textCls}`}>{statusMeta.short}</span>
+                          <span className="text-slate-300 dark:text-slate-600 shrink-0" aria-hidden="true">·</span>
+                          <span className="text-slate-500 dark:text-slate-400 shrink-0">
+                            {activeItemQty} {activeItemQty === 1 ? 'pc' : 'pcs'}
+                          </span>
+                        </div>
+                        {tokHit && (
+                          <p className="text-[10px] sm:text-[11px] font-mono font-bold text-amber-700 dark:text-amber-300 truncate pt-0.5">
+                            {matchedTokens[0]}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 space-y-1.5 min-w-0">
+                        <span className="block text-xs sm:text-sm font-extrabold font-mono tabular-nums text-slate-900 dark:text-white truncate">
+                          Rs.{total.toLocaleString()}
+                        </span>
+                        {nextStep ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              askConfirmBatch(batch);
+                            }}
+                            onKeyDown={(e) => e.stopPropagation()}
+                            title={nextStep.title}
+                            className={`w-full min-h-8 px-1.5 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-bold text-white cursor-pointer truncate whitespace-nowrap transition-all active:scale-[0.98] ${nextStep.btnCls}`}
+                          >
+                            {nextStep.shortLabel}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedBatch(batch);
+                            }}
+                            onKeyDown={(e) => e.stopPropagation()}
+                            className="w-full min-h-8 px-1.5 sm:px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] sm:text-xs font-semibold cursor-pointer truncate whitespace-nowrap transition-colors"
+                          >
+                            Details
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              }
+
+              /* ==================== TIER 2: 2-COLUMN BALANCED WORKING CARD ==================== */
+              if (cols === 2) {
+                return (
+                  <article
+                    key={`srv-ord-card-${batch.key}-${idx}`}
+                    data-testid={`mgr-batch-card-${idx}`}
+                    data-mgr-batch-id={batch.key}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setSelectedBatch(batch)}
+                    onKeyDown={openDetailsOnKey}
+                    aria-label={`Order #${orderNum}, ${leadProductName} for ${order.customerName}, ${statusMeta.short}, Rs. ${total.toLocaleString()}`}
+                    className={`bg-white dark:bg-slate-900 rounded-2xl border transition-colors flex flex-col justify-between min-w-0 max-w-full overflow-hidden p-2.5 sm:p-4 gap-2.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
+                      tokHit
+                        ? 'border-amber-500 ring-2 ring-amber-400/70'
+                        : 'border-slate-200/90 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="space-y-2.5 min-w-0">
+                      {/* Row 1: Order number + status (never squeezes customer name) */}
+                      <div className="flex items-center justify-between gap-1.5 min-w-0">
+                        <span className="font-mono text-xs font-bold text-sky-700 dark:text-sky-300 tabular-nums truncate">
+                          #{orderNum}
+                          {isMultiBatch ? ` +${batch.orders.length - 1}` : ''}
+                        </span>
+                        <span className={`text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 ${statusMeta.textCls}`}>
+                          {statusMeta.short}
+                        </span>
+                      </div>
+
+                      {/* Row 2: Customer identity with full card width */}
+                      <div className="flex items-center gap-2 min-w-0">
+                        <StaffAvatar
+                          customerNumber={order.customerNumber}
+                          name={order.customerName}
+                          size={30}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <h3
+                            className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white leading-snug truncate"
+                            title={order.customerName}
+                          >
+                            {order.customerName}
+                          </h3>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                            {order.district || dateStr}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Row 3: Product thumbnail + product name + quantity */}
+                      <div className="flex items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 min-w-0">
+                        <div className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0">
+                          <OrderThumb src={leadImg} alt={leadProductName} iconSize={16} />
+                          {extraLinesCount > 0 && (
+                            <span className="absolute inset-x-0 bottom-0 bg-black/70 text-white text-[10px] font-mono font-bold text-center leading-tight py-0.5 tabular-nums">
+                              +{extraLinesCount}
+                            </span>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className="text-xs sm:text-[13px] font-semibold text-slate-800 dark:text-slate-100 leading-snug line-clamp-2 break-words"
+                            title={leadProductName}
+                          >
+                            {leadProductName}
+                            {extraLinesCount > 0 ? ` +${extraLinesCount} more` : ''}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums truncate mt-0.5">
+                            {isMultiBatch ? `${batch.orders.length} orders · ` : ''}
+                            {activeItemQty} item{activeItemQty === 1 ? '' : 's'}
+                            {batch.oosItemsCount > 0 ? ` · ${batch.oosItemsCount} OOS` : ''}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Row 4: Quick phone + payment + matched token */}
+                      <div className="space-y-1.5 min-w-0">
+                        <a
+                          href={telHref(order.phone)}
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
+                          title="Call this customer"
+                          data-testid="call-link"
+                          className="inline-flex items-center gap-1.5 max-w-full font-mono text-[11px] sm:text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline"
+                        >
+                          <Phone size={12} className="shrink-0" />
+                          <span className="truncate">{order.phone}</span>
+                        </a>
+
+                        <div className="flex flex-wrap items-center gap-1.5 empty:hidden">
+                          <StaffPayBadge order={order} orders={batch.orders} compact /> {/* [payments] */}
+                        </div>
+
+                        {tokHit && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {matchedTokens.map((tok, tIdx) => (
+                              <span
+                                key={`${batch.key}-tok2-${tIdx}`}
+                                className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-amber-200 dark:bg-amber-500 text-amber-950 max-w-full truncate"
+                              >
+                                <Key size={10} className="shrink-0" />
+                                <span className="truncate">{tok}</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Row 5: Price + Full-width Primary Action (never clipped) */}
+                    <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2 min-w-0">
+                      <div className="flex items-baseline justify-between gap-1.5 min-w-0">
+                        <span className="text-sm sm:text-base font-extrabold font-mono tabular-nums text-slate-900 dark:text-white truncate">
+                          Rs. {total.toLocaleString()}
+                        </span>
+                        <span className="text-[11px] font-semibold text-slate-400 dark:text-slate-500 inline-flex items-center shrink-0">
+                          Details
+                          <ChevronRight size={12} />
+                        </span>
+                      </div>
+
                       {nextStep ? (
                         <button
                           type="button"
@@ -1363,9 +1645,22 @@ export const CustomerServicePortal: React.FC = () => {
                             e.stopPropagation();
                             askConfirmBatch(batch);
                           }}
-                          className={`w-full min-h-8 px-2 rounded-lg text-[11px] font-bold text-white cursor-pointer truncate whitespace-nowrap ${nextStep.btnCls}`}
+                          onKeyDown={(e) => e.stopPropagation()}
+                          title={nextStep.title}
+                          className={`w-full min-h-9 px-2.5 sm:px-3 rounded-xl text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-[0.98] whitespace-nowrap truncate ${nextStep.btnCls}`}
                         >
-                          {nextStep.shortLabel}
+                          {nextStep.kind === 'dispatch' ? (
+                            <Truck size={13} strokeWidth={2.5} className="shrink-0" />
+                          ) : nextStep.kind === 'pack' ? (
+                            <Package size={13} strokeWidth={2.5} className="shrink-0" />
+                          ) : (
+                            <Check size={13} strokeWidth={2.75} className="shrink-0" />
+                          )}
+                          <span className="sm:hidden truncate">
+                            {nextStep.shortLabel}
+                            {isMultiBatch ? ` (${batch.orders.length})` : ''}
+                          </span>
+                          <span className="hidden sm:inline truncate">{nextStep.label}</span>
                         </button>
                       ) : (
                         <button
@@ -1374,9 +1669,11 @@ export const CustomerServicePortal: React.FC = () => {
                             e.stopPropagation();
                             setSelectedBatch(batch);
                           }}
-                          className="w-full min-h-8 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-semibold cursor-pointer truncate whitespace-nowrap"
+                          onKeyDown={(e) => e.stopPropagation()}
+                          className="w-full min-h-9 px-2.5 sm:px-3 rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                         >
-                          Details
+                          <FileText size={13} className="shrink-0" />
+                          <span>Details</span>
                         </button>
                       )}
                     </div>
@@ -1384,14 +1681,13 @@ export const CustomerServicePortal: React.FC = () => {
                 );
               }
 
+              /* ==================== TIER 1: 1-COLUMN FULL DISPATCH CARD ==================== */
               return (
                 <article
                   key={`srv-ord-card-${batch.key}-${idx}`}
                   data-testid={`mgr-batch-card-${idx}`}
                   data-mgr-batch-id={batch.key}
-                  className={`bg-white dark:bg-slate-900 rounded-2xl border transition-colors flex flex-col justify-between min-w-0 max-w-full overflow-hidden ${
-                    isCompactCard ? 'p-3 sm:p-3.5 gap-2.5' : 'p-4 sm:p-5 gap-3.5'
-                  } ${
+                  className={`bg-white dark:bg-slate-900 rounded-2xl border transition-colors flex flex-col justify-between min-w-0 max-w-full overflow-hidden p-4 sm:p-5 gap-3.5 ${
                     tokHit
                       ? 'border-amber-500 ring-2 ring-amber-400/70'
                       : 'border-slate-200/90 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
@@ -1403,11 +1699,11 @@ export const CustomerServicePortal: React.FC = () => {
                       <StaffAvatar
                         customerNumber={order.customerNumber}
                         name={order.customerName}
-                        size={isCompactCard ? 36 : 44}
+                        size={44}
                         previewable
                       />
                       <div className="min-w-0 flex-1">
-                        <h3 className={`${isCompactCard ? 'text-sm' : 'text-base'} font-bold text-slate-900 dark:text-white leading-snug truncate`}>
+                        <h3 className="text-base font-bold text-slate-900 dark:text-white leading-snug truncate">
                           {order.customerName}
                         </h3>
                         <div className="flex items-center gap-1.5 flex-wrap text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
@@ -1415,7 +1711,7 @@ export const CustomerServicePortal: React.FC = () => {
                             #{orderNum}
                             {isMultiBatch ? ` +${batch.orders.length - 1}` : ''}
                           </span>
-                          {!isCompactCard && order.customerNumber && (
+                          {order.customerNumber && (
                             <>
                               <span aria-hidden="true">·</span>
                               <span className="font-mono">{order.customerNumber}</span>
@@ -1429,12 +1725,12 @@ export const CustomerServicePortal: React.FC = () => {
 
                     <div className="flex flex-col items-end gap-1.5 shrink-0">
                       {renderStatusPill(batch)}
-                      <StaffPayBadge order={order} orders={batch.orders} compact={isCompactCard} /> {/* [payments] */}
+                      <StaffPayBadge order={order} orders={batch.orders} /> {/* [payments] */}
                     </div>
                   </div>
 
                   {/* Contact, Address & Order Summary */}
-                  <div className={`grid gap-2.5 text-xs sm:text-[13px] ${multi ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2'}`}>
+                  <div className="grid gap-2.5 text-xs sm:text-[13px] grid-cols-1 md:grid-cols-2">
                     <div className="space-y-1.5 min-w-0">
                       <a
                         href={telHref(order.phone)}
@@ -1469,28 +1765,33 @@ export const CustomerServicePortal: React.FC = () => {
 
                     <div className="space-y-1.5 min-w-0">
                       {batch.items.length > 0 && (
-                        <div className="flex items-start gap-1.5 min-w-0 text-slate-600 dark:text-slate-300">
-                          <Package size={13} className="shrink-0 mt-0.5 text-slate-400" />
+                        <div className="flex items-center gap-2.5 min-w-0 text-slate-600 dark:text-slate-300">
+                          <div className="relative w-10 h-10 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0">
+                            <OrderThumb src={leadImg} alt={leadProductName} iconSize={16} />
+                            {extraLinesCount > 0 && (
+                              <span className="absolute inset-x-0 bottom-0 bg-black/70 text-white text-[10px] font-mono font-bold text-center leading-tight py-0.5 tabular-nums">
+                                +{extraLinesCount}
+                              </span>
+                            )}
+                          </div>
                           <div className="min-w-0 flex-1">
                             <p className="font-semibold text-slate-800 dark:text-slate-200 tabular-nums">
                               {isMultiBatch ? `${batch.orders.length} orders · ` : ''}
                               {activeItemQty} item{activeItemQty === 1 ? '' : 's'}
                               {batch.oosItemsCount > 0 ? ` · ${batch.oosItemsCount} OOS` : ''}
                             </p>
-                            {!isCompactCard && (
-                              <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                                {activeLines
-                                  .slice(0, 3)
-                                  .map((r) => `${r.item.name}${(r.item.quantity || 1) > 1 ? ` ×${r.item.quantity}` : ''}`)
-                                  .join(', ')}
-                                {activeLines.length > 3 ? ` +${activeLines.length - 3} more` : ''}
-                              </p>
-                            )}
+                            <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                              {displayLines
+                                .slice(0, 3)
+                                .map((r) => `${r.item.name}${(r.item.quantity || 1) > 1 ? ` ×${r.item.quantity}` : ''}`)
+                                .join(', ')}
+                              {displayLines.length > 3 ? ` +${displayLines.length - 3} more` : ''}
+                            </p>
                           </div>
                         </div>
                       )}
 
-                      {(!isCompactCard || tokHit) && batch.tokens.length > 0 && (
+                      {batch.tokens.length > 0 && (
                         <div className="flex flex-wrap items-center gap-1.5">
                           {batch.tokens.map((tok, tIdx) => {
                             const tl = tok.toLowerCase();
@@ -1516,52 +1817,40 @@ export const CustomerServicePortal: React.FC = () => {
                   </div>
 
                   {/* Single Unified Filling Progress Bar */}
-                  {cellW >= 175 && (
-                    <DeliveryProgressBar
-                      status={batch.status}
-                      assignedRider={batch.assignedRider}
-                      packing={batch.isPacking}
-                      orders={batch.orders}
-                      variant="dots"
-                    />
-                  )}
+                  <DeliveryProgressBar
+                    status={batch.status}
+                    assignedRider={batch.assignedRider}
+                    packing={batch.isPacking}
+                    orders={batch.orders}
+                    variant="dots"
+                  />
 
                   {/* Card Footer: Total + Aligned Actions */}
-                  <div
-                    className={`pt-3 border-t border-slate-100 dark:border-slate-800 flex ${
-                      isCompactCard
-                        ? 'flex-col gap-2.5'
-                        : 'flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5'
-                    }`}
-                  >
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
                     <div className="min-w-0">
-                      <span className={`${isCompactCard ? 'text-base' : 'text-base sm:text-lg'} font-extrabold font-mono tabular-nums text-slate-900 dark:text-white`}>
+                      <span className="text-base sm:text-lg font-extrabold font-mono tabular-nums text-slate-900 dark:text-white">
                         Rs. {total.toLocaleString()}
                       </span>
-                      {batch.deliveryCharge > 0 && !isCompactCard && (
+                      {batch.deliveryCharge > 0 && (
                         <span className="block text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5">
                           incl. Rs. {batch.deliveryCharge} delivery{isMultiBatch ? ' (once)' : ''}
                         </span>
                       )}
                     </div>
 
-                    <div
-                      className={`flex items-center gap-2 shrink-0 ${
-                        isCompactCard ? 'w-full' : 'w-full sm:w-auto sm:justify-end'
-                      }`}
-                    >
+                    <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto sm:justify-end">
                       <button
                         type="button"
                         onClick={() => setSelectedBatch(batch)}
                         className={`${
-                          isActionable ? (isCompactCard ? 'flex-1' : 'flex-1 sm:flex-none') : isCompactCard ? 'w-full' : 'w-full sm:w-auto'
+                          isActionable ? 'flex-1 sm:flex-none' : 'w-full sm:w-auto'
                         } min-h-10 sm:min-h-9 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap`}
                       >
                         <FileText size={13} />
                         <span>Details</span>
                         <ChevronRight size={13} />
                       </button>
-                      {isActionable && actionButton(batch, `${isCompactCard ? 'flex-1' : 'flex-1 sm:flex-none'} min-h-10 sm:min-h-9 px-3.5 rounded-xl text-xs`)}
+                      {isActionable && actionButton(batch, 'flex-1 sm:flex-none min-h-10 sm:min-h-9 px-3.5 rounded-xl text-xs')}
                     </div>
                   </div>
                 </article>
@@ -1752,6 +2041,13 @@ export const CustomerServicePortal: React.FC = () => {
                   </div>
                 )}
               </div>
+
+              {/* Embedded Live Delivery Map + Rider GPS Sharing */}
+              <ManagerLiveTrackPanel
+                order={activeOrder}
+                orderIds={activeBatch.orders.map((o) => o.id)}
+                senderName={settings.serviceId || 'Manager'}
+              />
 
               {/* Unified Ordered Items */}
               <div>

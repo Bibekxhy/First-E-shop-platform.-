@@ -118,13 +118,17 @@ export const goLiveChecks = (input: GoLiveCheckInput): Check[] => {
         : notes.length > 0
           ? 'warn'
           : 'ok';
+    const standbyNote =
+      topo.dualCloudConfigured && topo.preference === 'auto'
+        ? ` Standby backend configured (set OPS_DURABLE_BACKEND=${topo.activeBackend} or firestore to switch).`
+        : '';
     out.push({
       name: 'Persistence & Scaling Topology',
       level: topologyLevel,
       detail:
         notes.length > 0
           ? notes.join(' ')
-          : `Authoritative mirror: ${topo.activeBackend} (${topo.persistenceMode}, ${topo.multiInstanceMode}). Pin Cloud Run to max-instances=1 for single-writer SSE & cache consistency.`
+          : `Authoritative mirror: ${topo.activeBackend} (${topo.persistenceMode}, ${topo.multiInstanceMode}).${standbyNote} Pin Cloud Run to max-instances=1 for single-writer SSE & cache consistency.`
     });
   }
 

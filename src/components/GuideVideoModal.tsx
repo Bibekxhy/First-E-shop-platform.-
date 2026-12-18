@@ -474,7 +474,10 @@ export const GuideVideoModal: React.FC<GuideVideoModalProps> = ({
   const safeDuration = duration > 0 ? duration : guide.durationSeconds;
   const playedPct = safeDuration > 0 ? Math.min(100, (currentTime / safeDuration) * 100) : 0;
   const bufferedPct = safeDuration > 0 ? Math.min(100, (bufferedEnd / safeDuration) * 100) : 0;
-  const videoSrc = retryKey > 0 ? `${guide.videoUrl}?r=${retryKey}` : guide.videoUrl;
+  const videoSrc =
+    retryKey > 0
+      ? `${guide.videoUrl}${guide.videoUrl.includes('?') ? '&' : '?'}r=${retryKey}`
+      : guide.videoUrl;
 
   const captionShortLabel =
     captionMode === 'off'
@@ -661,10 +664,10 @@ export const GuideVideoModal: React.FC<GuideVideoModalProps> = ({
             )}
 
             {/* Synchronized Responsive Captions Overlay (positioned cleanly above controls) */}
-            {activeCaptionText && !hasError && (
+            {guide.captions.length > 0 && activeCaptionText && !hasError && (
               <div
                 className={`pointer-events-none absolute inset-x-3 sm:inset-x-8 z-20 flex justify-center transition-all duration-200 ${
-                  controlsVisible || !isPlaying ? 'bottom-[68px] sm:bottom-[76px]' : 'bottom-4 sm:bottom-6'
+                  controlsVisible || !isPlaying ? 'bottom-[76px] sm:bottom-[80px]' : 'bottom-4 sm:bottom-6'
                 }`}
                 aria-live="polite"
                 data-testid="guide-video-caption-display"
@@ -678,78 +681,94 @@ export const GuideVideoModal: React.FC<GuideVideoModalProps> = ({
             {/* Bottom Controls Bar */}
             {!hasError && (
               <div
-                className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/92 via-black/70 to-transparent pt-7 pb-2 px-2.5 sm:px-4 transition-opacity duration-200 ${
+                className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/92 via-black/70 to-transparent pt-6 pb-2 px-2.5 sm:px-4 transition-opacity duration-200 ${
                   controlsVisible || !isPlaying || isScrubbing || captionMenuOpen
                     ? 'opacity-100'
                     : 'opacity-0 pointer-events-none'
                 }`}
                 onClick={(e) => e.stopPropagation()}
               >
-                {/* Scrubbing Progress Bar with Buffered Rail & Chapter Ticks */}
-                <div
-                  ref={progressRef}
-                  role="slider"
-                  tabIndex={0}
-                  aria-label="Video progress"
-                  aria-valuemin={0}
-                  aria-valuemax={Math.round(safeDuration)}
-                  aria-valuenow={Math.round(currentTime)}
-                  onPointerDown={handleProgressPointerDown}
-                  onPointerMove={handleProgressPointerMove}
-                  onPointerUp={handleProgressPointerUp}
-                  className="group relative h-6 flex items-center cursor-pointer touch-none"
-                  data-testid="guide-video-progress"
-                >
-                  <div className="relative w-full h-1.5 group-hover:h-2 rounded-full bg-white/25 overflow-hidden transition-all">
-                    <div
-                      className="absolute inset-y-0 left-0 bg-white/40"
-                      style={{ width: `${bufferedPct}%` }}
-                    />
-                    <div
-                      className="absolute inset-y-0 left-0 bg-emerald-500"
-                      style={{ width: `${playedPct}%` }}
-                    />
-                    {/* Chapter markers */}
-                    {guide.chapters.slice(1).map((ch) => {
-                      const pct = safeDuration > 0 ? (ch.startSec / safeDuration) * 100 : 0;
-                      if (pct <= 0 || pct >= 100) return null;
-                      return (
-                        <span
-                          key={ch.id}
-                          aria-hidden="true"
-                          className="absolute top-0 bottom-0 w-[2px] bg-black/60"
-                          style={{ left: `${pct}%` }}
-                        />
-                      );
-                    })}
-                  </div>
-                  {/* Playhead Thumb */}
+                {/* Scrubbing Progress Bar with Buffered Rail, Chapter Ticks & Mobile Flanking Timestamps */}
+                <div className="flex items-center gap-3 sm:block">
                   <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-emerald-400 border-2 border-white shadow-md"
-                    style={{ left: `${playedPct}%` }}
-                  />
+                    className="sm:hidden font-mono text-[11px] font-medium tabular-nums text-white/95 whitespace-nowrap shrink-0 min-w-[2.4rem]"
+                    data-testid="guide-video-time-current-mobile"
+                  >
+                    {formatTime(currentTime)}
+                  </span>
+
+                  <div
+                    ref={progressRef}
+                    role="slider"
+                    tabIndex={0}
+                    aria-label="Video progress"
+                    aria-valuemin={0}
+                    aria-valuemax={Math.round(safeDuration)}
+                    aria-valuenow={Math.round(currentTime)}
+                    onPointerDown={handleProgressPointerDown}
+                    onPointerMove={handleProgressPointerMove}
+                    onPointerUp={handleProgressPointerUp}
+                    className="group relative flex-1 sm:w-full h-6 flex items-center cursor-pointer touch-none"
+                    data-testid="guide-video-progress"
+                  >
+                    <div className="relative w-full h-1.5 group-hover:h-2 rounded-full bg-white/25 overflow-hidden transition-all">
+                      <div
+                        className="absolute inset-y-0 left-0 bg-white/40"
+                        style={{ width: `${bufferedPct}%` }}
+                      />
+                      <div
+                        className="absolute inset-y-0 left-0 bg-emerald-500"
+                        style={{ width: `${playedPct}%` }}
+                      />
+                      {/* Chapter markers */}
+                      {guide.chapters.slice(1).map((ch) => {
+                        const pct = safeDuration > 0 ? (ch.startSec / safeDuration) * 100 : 0;
+                        if (pct <= 0 || pct >= 100) return null;
+                        return (
+                          <span
+                            key={ch.id}
+                            aria-hidden="true"
+                            className="absolute top-0 bottom-0 w-[2px] bg-black/60"
+                            style={{ left: `${pct}%` }}
+                          />
+                        );
+                      })}
+                    </div>
+                    {/* Playhead Thumb */}
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-emerald-400 border-2 border-white shadow-md"
+                      style={{ left: `${playedPct}%` }}
+                    />
+                  </div>
+
+                  <span
+                    className="sm:hidden font-mono text-[11px] font-medium tabular-nums text-white/75 whitespace-nowrap shrink-0 min-w-[2.4rem] text-right"
+                    data-testid="guide-video-time-duration-mobile"
+                  >
+                    {formatTime(safeDuration)}
+                  </span>
                 </div>
 
                 {/* Controls Row */}
-                <div className="flex items-center justify-between gap-1 sm:gap-2 mt-0.5 text-white">
-                  {/* Left: Play/Pause, Volume, Timestamp */}
-                  <div className="flex items-center gap-0.5 sm:gap-1.5 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mt-0.5 text-white">
+                  {/* Left: Play/Pause, Volume, Timestamp (desktop/tablet inline) */}
+                  <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => void togglePlay()}
-                      className="w-10 h-10 sm:w-9 sm:h-9 rounded-lg hover:bg-white/15 flex items-center justify-center cursor-pointer transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                      className="w-9 h-9 rounded-lg hover:bg-white/15 flex items-center justify-center cursor-pointer transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                       aria-label={isPlaying ? 'Pause' : 'Play'}
                       data-testid="guide-video-play-toggle"
                     >
                       {isPlaying ? <Pause size={18} className="fill-current" /> : <Play size={18} className="ml-0.5 fill-current" />}
                     </button>
 
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
                         onClick={toggleMute}
-                        className="w-10 h-10 sm:w-9 sm:h-9 rounded-lg hover:bg-white/15 flex items-center justify-center cursor-pointer transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                        className="w-9 h-9 rounded-lg hover:bg-white/15 flex items-center justify-center cursor-pointer transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                         aria-label={isMuted || volume === 0 ? 'Unmute' : 'Mute'}
                         data-testid="guide-video-mute-toggle"
                       >
@@ -763,22 +782,25 @@ export const GuideVideoModal: React.FC<GuideVideoModalProps> = ({
                         value={isMuted ? 0 : volume}
                         onChange={(e) => handleVolumeChange(Number(e.target.value))}
                         aria-label="Volume"
-                        className="hidden sm:block w-16 md:w-20 accent-emerald-500 cursor-pointer h-1.5"
+                        className="hidden sm:block w-14 md:w-20 accent-emerald-500 cursor-pointer h-1.5"
                         data-testid="guide-video-volume-slider"
                       />
                     </div>
 
-                    <span className="ml-1 font-mono text-[11px] sm:text-xs tabular-nums text-white/90 whitespace-nowrap">
+                    <span
+                      className="hidden sm:inline-block ml-1 font-mono text-xs tabular-nums text-white/90 whitespace-nowrap shrink-0"
+                      data-testid="guide-video-time-desktop"
+                    >
                       {formatTime(currentTime)} <span className="text-white/50">/</span> {formatTime(safeDuration)}
                     </span>
                   </div>
 
-                  {/* Right: Speed, Captions Switcher, Fullscreen */}
-                  <div className="flex items-center gap-0.5 sm:gap-1.5 relative shrink-0">
+                  {/* Right: Speed, Captions Switcher, Fullscreen, More */}
+                  <div className="flex items-center gap-1 sm:gap-1.5 relative shrink-0">
                     <button
                       type="button"
                       onClick={cycleSpeed}
-                      className="min-w-[42px] h-10 sm:h-9 px-2 rounded-lg hover:bg-white/15 font-mono text-[11px] sm:text-xs font-semibold tabular-nums cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                      className="min-w-[40px] h-9 px-2 rounded-lg hover:bg-white/15 font-mono text-[11px] sm:text-xs font-semibold tabular-nums whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                       aria-label={`Playback speed ${playbackRate}x`}
                       title="Playback speed"
                       data-testid="guide-video-speed"
@@ -786,75 +808,77 @@ export const GuideVideoModal: React.FC<GuideVideoModalProps> = ({
                       {playbackRate}×
                     </button>
 
-                    {/* Captions Selector Popover */}
-                    <div className="relative">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMoreMenuOpen(false);
-                          setCaptionMenuOpen((o) => !o);
-                        }}
-                        className={`h-10 sm:h-9 px-2.5 rounded-lg flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
-                          captionMode !== 'off'
-                            ? 'bg-emerald-600/90 hover:bg-emerald-500 text-white'
-                            : 'hover:bg-white/15 text-white/85'
-                        }`}
-                        aria-label="Subtitles and captions"
-                        aria-expanded={captionMenuOpen}
-                        data-testid="guide-video-caption-button"
-                      >
-                        <Captions size={16} />
-                        <span>{captionShortLabel}</span>
-                      </button>
-
-                      {captionMenuOpen && (
-                        <div
-                          className="absolute right-0 bottom-12 w-36 rounded-xl bg-slate-950/95 border border-white/15 shadow-2xl p-1.5 z-30"
-                          role="menu"
-                          data-testid="guide-video-caption-menu"
+                    {/* Captions Selector Popover (shown only when caption tracks are configured) */}
+                    {guide.captions.length > 0 && (
+                      <div className="relative shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            setCaptionMenuOpen((o) => !o);
+                          }}
+                          className={`h-9 px-2 sm:px-2.5 rounded-lg flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                            captionMode !== 'off'
+                              ? 'bg-emerald-600/90 hover:bg-emerald-500 text-white'
+                              : 'hover:bg-white/15 text-white/85'
+                          }`}
+                          aria-label="Subtitles and captions"
+                          aria-expanded={captionMenuOpen}
+                          data-testid="guide-video-caption-button"
                         >
-                          {guide.captions.map((track) => (
+                          <Captions size={16} className="shrink-0" />
+                          <span>{captionShortLabel}</span>
+                        </button>
+
+                        {captionMenuOpen && (
+                          <div
+                            className="absolute right-0 bottom-12 w-36 rounded-xl bg-slate-950/95 border border-white/15 shadow-2xl p-1.5 z-30"
+                            role="menu"
+                            data-testid="guide-video-caption-menu"
+                          >
+                            {guide.captions.map((track) => (
+                              <button
+                                key={track.code}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={captionMode === track.code}
+                                onClick={() => {
+                                  setCaptionMode(track.code);
+                                  setCaptionMenuOpen(false);
+                                }}
+                                className={`w-full min-h-[38px] px-2.5 rounded-lg text-left text-xs font-semibold flex items-center justify-between cursor-pointer transition-colors ${
+                                  captionMode === track.code
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'text-slate-200 hover:bg-white/10'
+                                }`}
+                                data-testid={`guide-caption-opt-${track.code}`}
+                              >
+                                <span>{track.label}</span>
+                                {captionMode === track.code && <span className="text-[10px]">✓</span>}
+                              </button>
+                            ))}
                             <button
-                              key={track.code}
                               type="button"
                               role="menuitemradio"
-                              aria-checked={captionMode === track.code}
+                              aria-checked={captionMode === 'off'}
                               onClick={() => {
-                                setCaptionMode(track.code);
+                                setCaptionMode('off');
                                 setCaptionMenuOpen(false);
                               }}
                               className={`w-full min-h-[38px] px-2.5 rounded-lg text-left text-xs font-semibold flex items-center justify-between cursor-pointer transition-colors ${
-                                captionMode === track.code
-                                  ? 'bg-emerald-600 text-white'
-                                  : 'text-slate-200 hover:bg-white/10'
+                                captionMode === 'off'
+                                  ? 'bg-slate-700 text-white'
+                                  : 'text-slate-300 hover:bg-white/10'
                               }`}
-                              data-testid={`guide-caption-opt-${track.code}`}
+                              data-testid="guide-caption-opt-off"
                             >
-                              <span>{track.label}</span>
-                              {captionMode === track.code && <span className="text-[10px]">✓</span>}
+                              <span>Off</span>
+                              {captionMode === 'off' && <span className="text-[10px]">✓</span>}
                             </button>
-                          ))}
-                          <button
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={captionMode === 'off'}
-                            onClick={() => {
-                              setCaptionMode('off');
-                              setCaptionMenuOpen(false);
-                            }}
-                            className={`w-full min-h-[38px] px-2.5 rounded-lg text-left text-xs font-semibold flex items-center justify-between cursor-pointer transition-colors ${
-                              captionMode === 'off'
-                                ? 'bg-slate-700 text-white'
-                                : 'text-slate-300 hover:bg-white/10'
-                            }`}
-                            data-testid="guide-caption-opt-off"
-                          >
-                            <span>Off</span>
-                            {captionMode === 'off' && <span className="text-[10px]">✓</span>}
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* Owner Hub: Direct Download Button */}
                     {guide.variant === 'owner' && (
@@ -862,7 +886,7 @@ export const GuideVideoModal: React.FC<GuideVideoModalProps> = ({
                         type="button"
                         onClick={() => void handleDownloadVideo()}
                         disabled={downloadState === 'saving'}
-                        className="h-10 sm:h-9 px-2.5 rounded-lg bg-white/15 hover:bg-emerald-600/90 text-white flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:opacity-70"
+                        className="h-9 px-2 sm:px-2.5 rounded-lg bg-white/15 hover:bg-emerald-600/90 text-white flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:opacity-70"
                         aria-label="Download Owner Guide Video"
                         title="Download Guide Video (MP4)"
                         data-testid="guide-video-download-btn"
@@ -883,7 +907,7 @@ export const GuideVideoModal: React.FC<GuideVideoModalProps> = ({
                     <button
                       type="button"
                       onClick={() => void toggleFullscreen()}
-                      className="w-10 h-10 sm:w-9 sm:h-9 rounded-lg hover:bg-white/15 flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                      className="w-9 h-9 rounded-lg hover:bg-white/15 flex items-center justify-center shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                       aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
                       data-testid="guide-video-fullscreen"
                     >
@@ -892,14 +916,14 @@ export const GuideVideoModal: React.FC<GuideVideoModalProps> = ({
 
                     {/* Customer Hub: Three-Dot Menu with Download Video */}
                     {guide.variant !== 'owner' && (
-                      <div ref={moreMenuRef} className="relative">
+                      <div ref={moreMenuRef} className="relative shrink-0">
                         <button
                           type="button"
                           onClick={() => {
                             setCaptionMenuOpen(false);
                             setMoreMenuOpen((o) => !o);
                           }}
-                          className="w-10 h-10 sm:w-9 sm:h-9 rounded-lg hover:bg-white/15 flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                          className="w-9 h-9 rounded-lg hover:bg-white/15 flex items-center justify-center shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                           aria-label="More video options"
                           aria-expanded={moreMenuOpen}
                           aria-haspopup="menu"

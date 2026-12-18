@@ -22,6 +22,12 @@ import { SidePhotoSlot } from './SidePhotoSlot';
 import { comboTotal, isCombo, MAX_COMBO_PARTS } from '../utils/combo';
 import { sanitizeExtraAngles } from '../utils/sides';
 import { NoChangesNotice } from './NoChangesNotice';
+import { MorphActionButton } from './CraftMotionPrimitives';
+import {
+  consumeModalOriginStyle,
+  dispatchCardCollapse,
+  pushCraftToast
+} from '../utils/craftMotion';
 
 interface ComboPartDraft {
   id: string;
@@ -61,8 +67,13 @@ export const EditProductModal: React.FC = () => {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [confirmRemoveSetIdx, setConfirmRemoveSetIdx] = useState<number | null>(null);
   const [springDone, setSpringDone] = useState(false);
+  const [deleteErrorShakeTick, setDeleteErrorShakeTick] = useState(0);
   const lastSmartChartRef = useRef<string>('');
   const saveTimerRef = useRef<number | null>(null);
+  const originStyle = React.useMemo(
+    () => (editingItem ? consumeModalOriginStyle() : undefined),
+    [editingItem?.id]
+  );
   useEffect(() => () => {
     if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
   }, []);
@@ -192,18 +203,22 @@ export const EditProductModal: React.FC = () => {
     const list = Array.from(files);
     const out: string[] = [];
     let done = 0;
+    const finishOne = () => {
+      done++;
+      if (done === list.length) {
+        const valid = out.filter(Boolean);
+        if (valid.length > 0) onDone(valid);
+      }
+    };
     list.forEach((file, idx) => {
       const reader = new CompressingReader();
       reader.onload = (ev) => {
         if (typeof ev.target?.result === 'string' && ev.target.result) {
           out[idx] = ev.target.result;
         }
-        done++;
-        if (done === list.length) {
-          const valid = out.filter(Boolean);
-          if (valid.length > 0) onDone(valid);
-        }
+        finishOne();
       };
+      reader.onerror = finishOne;
       reader.readAsDataURL(file);
     });
   };
@@ -310,13 +325,21 @@ export const EditProductModal: React.FC = () => {
         if (!response.ok || !data?.success) {
           throw new Error(data?.error || 'Server validation failed for product deletion.');
         }
+        dispatchCardCollapse(editingItem.id);
+        await new Promise((r) => window.setTimeout(r, 180));
         const res = deleteItem(editingItem.id);
         if (!res.success) {
           throw new Error(res.error || 'Failed to remove product from inventory database.');
         }
+        pushCraftToast({
+          title: 'Product deleted',
+          message: editingItem.name,
+          tone: 'success'
+        });
         setEditingItem(null);
       } catch (err: any) {
         setDeleteError(err?.message || 'Could not delete product. Please try again.');
+        setDeleteErrorShakeTick((n) => n + 1);
         setIsDeleting(false);
       }
       return;
@@ -387,6 +410,7 @@ export const EditProductModal: React.FC = () => {
     >
       <div
         onClick={(e) => e.stopPropagation()}
+        style={originStyle}
         onAnimationEnd={(e) => {
           if (e.target === e.currentTarget && e.animationName === 'editModalSpringIn') {
             setSpringDone(true);
@@ -621,7 +645,8 @@ export const EditProductModal: React.FC = () => {
                     {extraAngles.map((angUrl, idx) => (
                       <div
                         key={`ang-${idx}`}
-                        className="relative w-16 h-16 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 overflow-hidden shrink-0 shadow-2xs"
+                        style={{ '--thumb-idx': idx } as React.CSSProperties}
+                        className="np-thumb-settle relative w-16 h-16 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 overflow-hidden shrink-0 shadow-2xs"
                         data-testid={`ep-angle-${idx}`}
                       >
                         <label className="block w-full h-full cursor-pointer" title="Replace photo">
@@ -1075,7 +1100,10 @@ export const EditProductModal: React.FC = () => {
             )}
 
             {deleteError && (
-              <div className="p-2.5 rounded-xl bg-red-100 dark:bg-red-950 border border-red-300 dark:border-red-800 text-xs font-semibold text-red-700 dark:text-red-300">
+              <div
+                key={`edit-del-err-${deleteErrorShakeTick}`}
+                className="np-owner-error-shake p-2.5 rounded-xl bg-red-100 dark:bg-red-950 border border-red-300 dark:border-red-800 text-xs font-semibold text-red-700 dark:text-red-300"
+              >
                 {deleteError}
               </div>
             )}
@@ -1103,17 +1131,19 @@ export const EditProductModal: React.FC = () => {
                 >
                   Cancel
                 </button>
-                <button
+                <MorphActionButton
                   type="submit"
+                  phase={isDeleting ? 'loading' : saveSuccess ? 'success' : 'idle'}
+                  idleLabel="Save Changes"
+                  loadingLabel="Saving…"
+                  successLabel="Saved"
                   disabled={editBlocked || !hasChanges || isDeleting}
-                  className={`px-5 py-2 text-xs font-bold rounded-lg transition-all ${
+                  className={`px-5 py-2 text-xs rounded-lg ${
                     !editBlocked && hasChanges && !isDeleting
-                      ? 'bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white shadow cursor-pointer'
-                      : 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-300 dark:border-slate-700 cursor-not-allowed'
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow'
+                      : 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-300 dark:border-slate-700'
                   }`}
-                >
-                  {isDeleting ? 'Saving...' : 'Save Changes'}
-                </button>
+                />
               </div>
             </div>
           </form>

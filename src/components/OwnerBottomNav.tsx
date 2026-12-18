@@ -7,7 +7,8 @@ import {
   BarChart3,
   Images,
   Layers,
-  X
+  X,
+  ChevronUp
 } from 'lucide-react';
 
 export interface OwnerBottomNavProps {
@@ -77,7 +78,7 @@ export const OwnerBottomNav: React.FC<OwnerBottomNavProps> = ({
           role="dialog"
           aria-label="Upload products"
           data-testid="owner-mobile-upload-sheet"
-          className="md:hidden fixed inset-x-3 bottom-[calc(68px+env(safe-area-inset-bottom))] z-50 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl p-3 space-y-2"
+          className="np-menu-morph-up md:hidden fixed inset-x-3 bottom-[calc(68px+env(safe-area-inset-bottom))] z-50 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl p-3 space-y-2"
         >
           <div className="flex items-center justify-between px-1 pb-1 border-b border-slate-100 dark:border-slate-800">
             <span className="text-xs font-bold tracking-tight text-slate-900 dark:text-white">
@@ -95,8 +96,9 @@ export const OwnerBottomNav: React.FC<OwnerBottomNavProps> = ({
           <div className="grid grid-cols-1 gap-1.5">
             <button
               type="button"
+              style={{ '--menu-idx': 0 } as React.CSSProperties}
               onClick={() => runAndClose(onOpenSingleUpload)}
-              className="min-h-[48px] px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition"
+              className="np-menu-morph-item min-h-[48px] px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition"
             >
               <span className="flex items-center gap-2.5 min-w-0">
                 <Plus className="w-4 h-4 shrink-0 stroke-[2.4]" />
@@ -108,8 +110,9 @@ export const OwnerBottomNav: React.FC<OwnerBottomNavProps> = ({
             </button>
             <button
               type="button"
+              style={{ '--menu-idx': 1 } as React.CSSProperties}
               onClick={() => runAndClose(onOpenGroupUpload)}
-              className="min-h-[48px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition"
+              className="np-menu-morph-item min-h-[48px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition"
             >
               <span className="flex items-center gap-2.5 min-w-0">
                 <Images className="w-4 h-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
@@ -121,8 +124,9 @@ export const OwnerBottomNav: React.FC<OwnerBottomNavProps> = ({
             </button>
             <button
               type="button"
+              style={{ '--menu-idx': 2 } as React.CSSProperties}
               onClick={() => runAndClose(onOpenComboUpload)}
-              className="min-h-[48px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition"
+              className="np-menu-morph-item min-h-[48px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition"
             >
               <span className="flex items-center gap-2.5 min-w-0">
                 <Layers className="w-4 h-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
@@ -211,17 +215,18 @@ export const OwnerBottomNav: React.FC<OwnerBottomNavProps> = ({
               aria-expanded={uploadOpen}
               aria-label="Upload product options"
               data-testid="owner-nav-upload-mobile"
-              className={`h-10 px-3.5 rounded-xl flex items-center justify-center gap-1 text-xs font-bold shadow-xs transition-all cursor-pointer active:scale-95 whitespace-nowrap ${
+              className={`h-10 px-3.5 rounded-xl flex items-center justify-center gap-1 text-xs font-bold shadow-xs transition-colors cursor-pointer active:scale-95 whitespace-nowrap ${
                 uploadOpen
                   ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-950'
                   : 'bg-emerald-600 hover:bg-emerald-700 text-white'
               }`}
             >
-              {uploadOpen ? (
-                <X className="w-4 h-4 stroke-[2.5]" />
-              ) : (
-                <Plus className="w-4 h-4 stroke-[2.5]" />
-              )}
+              <Plus
+                className={`np-morph-icon-layer w-4 h-4 stroke-[2.5] shrink-0 ${
+                  uploadOpen ? 'rotate-45 scale-105' : 'rotate-0 scale-100'
+                }`}
+                aria-hidden="true"
+              />
               <span>Add</span>
             </button>
           </div>
@@ -233,17 +238,19 @@ export const OwnerBottomNav: React.FC<OwnerBottomNavProps> = ({
         ref={desktopDockRef}
         className="hidden md:flex fixed bottom-4 left-1/2 -translate-x-1/2 z-40 flex-col items-center"
       >
-        {/* Desktop Upward Popover: Upload */}
+        {/* Desktop Upward Popover: Upload (Morphing Menu) */}
         {uploadOpen && (
           <div
             role="menu"
             data-testid="owner-desktop-upload-menu"
-            className="mb-2.5 w-64 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700/90 shadow-2xl p-2 space-y-1 self-end"
+            className="np-menu-morph-up mb-2.5 w-64 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700/90 shadow-2xl p-2 space-y-1 self-end"
           >
             <button
               type="button"
+              role="menuitem"
+              style={{ '--menu-idx': 0 } as React.CSSProperties}
               onClick={() => runAndClose(onOpenSingleUpload)}
-              className="w-full px-3 py-2 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/40 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/70 text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+              className="np-menu-morph-item w-full px-3 py-2 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/40 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/70 text-left flex items-center gap-2.5 cursor-pointer transition-colors"
             >
               <Plus className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 stroke-[2.4]" />
               <span className="min-w-0">
@@ -253,8 +260,10 @@ export const OwnerBottomNav: React.FC<OwnerBottomNavProps> = ({
             </button>
             <button
               type="button"
+              role="menuitem"
+              style={{ '--menu-idx': 1 } as React.CSSProperties}
               onClick={() => runAndClose(onOpenGroupUpload)}
-              className="w-full px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+              className="np-menu-morph-item w-full px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-left flex items-center gap-2.5 cursor-pointer transition-colors"
             >
               <Images className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" />
               <span className="min-w-0">
@@ -264,8 +273,10 @@ export const OwnerBottomNav: React.FC<OwnerBottomNavProps> = ({
             </button>
             <button
               type="button"
+              role="menuitem"
+              style={{ '--menu-idx': 2 } as React.CSSProperties}
               onClick={() => runAndClose(onOpenComboUpload)}
-              className="w-full px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+              className="np-menu-morph-item w-full px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-left flex items-center gap-2.5 cursor-pointer transition-colors"
             >
               <Layers className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" />
               <span className="min-w-0">
@@ -349,11 +360,27 @@ export const OwnerBottomNav: React.FC<OwnerBottomNavProps> = ({
             type="button"
             onClick={() => setUploadOpen((prev) => !prev)}
             aria-expanded={uploadOpen}
+            aria-haspopup="menu"
             data-testid="owner-nav-upload-desktop"
-            className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shadow-xs cursor-pointer active:scale-[0.98] transition-all"
+            className={`h-9 px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shadow-xs cursor-pointer active:scale-[0.98] transition-colors ${
+              uploadOpen
+                ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-950'
+                : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+            }`}
           >
-            <Plus className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
+            <Plus
+              className={`np-morph-icon-layer w-3.5 h-3.5 stroke-[2.5] shrink-0 ${
+                uploadOpen ? 'rotate-45 scale-105' : 'rotate-0 scale-100'
+              }`}
+              aria-hidden="true"
+            />
             <span>Upload</span>
+            <ChevronUp
+              className={`np-morph-icon-layer w-3 h-3 shrink-0 ${
+                uploadOpen ? 'rotate-180 opacity-90' : 'rotate-0 opacity-75'
+              }`}
+              aria-hidden="true"
+            />
           </button>
         </nav>
       </div>

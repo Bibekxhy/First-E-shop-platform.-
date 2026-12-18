@@ -52,10 +52,12 @@ ok('delete: owner any, customer only own', () => {
   assert.equal(removeReview(l, id2, { owner: true }), true); assert.equal(l.length, 0);
 });
 ok('verified buyer = completed order containing the product', () => {
-  const orders = [{ customerNumber: 'C1', status: 'pending', items: [{ productId: 'p' }] }, { customerNumber: 'C1', status: 'completed', items: [{ productId: 'q' }] }];
+  const orders: any[] = [{ customerNumber: 'C1', status: 'pending', items: [{ productId: 'p' }] }, { customerNumber: 'C1', status: 'completed', items: [{ productId: 'q' }] }];
   assert.equal(isVerifiedBuyer(orders, 'C1', 'p'), false);
   orders.push({ customerNumber: 'C1', status: 'completed', items: [{ productId: 'p' }] });
   assert.equal(isVerifiedBuyer(orders, 'C1', 'p'), true); assert.equal(isVerifiedBuyer(orders, 'C2', 'p'), false);
+  assert.equal(isVerifiedBuyer([{ customerNumber: ' C1 ', status: 'Completed', items: [{ productId: ' p ' }] }], 'C1', 'p'), true);
+  assert.equal(isVerifiedBuyer([{ customerNumber: 'C1', status: 'completed', items: [{ productId: 'p', outOfStock: true }] }], 'C1', 'p'), false);
 });
 ok('rate limit counts only the last hour', () => {
   const l: Feedback[] = []; for (let i = 0; i < 20; i++) saveReview(l, { ...A, productId: 'p' + i, rating: 3, comment: '' });
@@ -96,4 +98,167 @@ ok('rate request message: wording and product ids saved (max 5), sent once per k
   const m = { customerNumber: 'C1', key: 'rate:o1', kind: 'rate' as const, title: t.title, text: t.text, productIds: ['a', 'b', 'c', 'd', 'e', 'f'] };
   assert.equal(addMessage(list, m)!.productIds!.length, 5); assert.equal(addMessage(list, m), null);
 });
-console.log(`\n${n} checks passed`);
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import express from 'express';
+import cookieParser from 'cookie-parser';
+import { createSessionPersistence, SESSION_COOKIE_NAME } from '../src/server/sessionPersistence.ts';
+import { registerStockAndReviewRoutes } from '../src/server/routes/stock.ts';
+
+async function runAsyncChecks() {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'np-fb-test-'));
+  try {
+    const customers = [
+      { customerNumber: 'NP-637118', name: 'Bibek Chaudhary', phone: '9804275586' },
+      { customerNumber: 'NP-999000', name: 'Blocked User', phone: '9800000000', blacklisted: true }
+    ];
+    const sp = createSessionPersistence({
+      dataDir: tmpDir,
+      sessionsFile: path.join(tmpDir, 'sessions.json'),
+      findCustomerByNumber: (num) => customers.find((c) => c.customerNumber === num) || null,
+      isCustomerBlacklisted: (acct) => Boolean(acct?.blacklisted),
+      getBlacklistInfo: ({ acct }) => ({ blocked: Boolean(acct?.blacklisted), reason: acct?.blacklisted ? 'blocked' : '' })
+    });
+
+    const freshTok = 'tok_fresh_valid';
+    sp.sessions.set(freshTok, {
+      token: freshTok,
+      role: 'customer',
+      userId: 'NP-637118',
+      customerNumber: 'NP-637118',
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 60_000
+    });
+    sp.blacklistedTokenInfo.set('tok_old_blacklisted', { at: Date.now(), reason: 'old block' });
+
+    // Stale cookie must not shadow a valid Bearer session
+    const reqWithStaleCookie: any = {
+      cookies: { [SESSION_COOKIE_NAME]: 'tok_stale_cookie' },
+      headers: { authorization: `Bearer ${freshTok}` },
+      header: (h: string) => (h.toLowerCase() === 'authorization' ? `Bearer ${freshTok}` : undefined)
+    };
+    assert.equal(sp.tokenOfRequest(reqWithStaleCookie), freshTok);
+    assert.equal(sp.wasReplaced(reqWithStaleCookie), false);
+    assert.equal(sp.wasBlacklistedReason(reqWithStaleCookie).blacklisted, false);
+
+    // HTTP vs HTTPS cookie attributes
+    let capturedCookieOpts: any = null;
+    const mockHttpRes: any = {
+      req: { secure: false, headers: { host: '192.168.1.10:3000' } },
+      cookie: (_name: string, _val: string, opts: any) => { capturedCookieOpts = opts; }
+    };
+    sp.setSessionCookie(mockHttpRes, freshTok);
+    assert.equal(capturedCookieOpts.httpOnly, true);
+    assert.equal(capturedCookieOpts.secure, false);
+    assert.equal(capturedCookieOpts.sameSite, 'lax');
+
+    const mockHttpsRes: any = {
+      req: { secure: false, headers: { 'x-forwarded-proto': 'https', host: 'shop.example.com' } },
+      cookie: (_name: string, _val: string, opts: any) => { capturedCookieOpts = opts; }
+    };
+    sp.setSessionCookie(mockHttpsRes, freshTok);
+    assert.equal(capturedCookieOpts.httpOnly, true);
+    assert.equal(capturedCookieOpts.secure, true);
+    assert.equal(capturedCookieOpts.sameSite, 'none');
+    n++; console.log('✔ session persistence: stale cookie fallback & HTTP/HTTPS cookie flags');
+
+    // Full Express HTTP round-trip on /api/feedback/:productId and POST /api/feedback
+    const app = express();
+    app.use(express.json());
+    app.use(cookieParser());
+    const shared: any = {
+      orders: [
+        { id: 'ord-delivered', customerNumber: 'NP-637118', status: 'completed', items: [{ productId: 'prod-green', name: 'Green finish' }] },
+        { id: 'ord-pending', customerNumber: 'NP-637118', status: 'pending', items: [{ productId: 'prod-pending', name: 'Pending coat' }] }
+      ],
+      feedback: [],
+      groups: [{ id: 'g1', items: [{ id: 'prod-green', name: 'Green finish' }, { id: 'prod-pending', name: 'Pending coat' }] }]
+    };
+    registerStockAndReviewRoutes(app, {
+      getSessionFromRequest: (req: any) => {
+        const t = sp.tokenOfRequest(req);
+        return t ? sp.sessions.get(t) || null : null;
+      },
+      requireRole: () => (_req: any, _res: any, next: any) => next(),
+      shared,
+      setProductStock: () => true,
+      findProduct: (id: string) => shared.groups[0].items.find((x: any) => x.id === id) || null,
+      flushShared: () => true,
+      flushSharedAsync: async () => true,
+      broadcastRealtimeSync: () => {},
+      storeCustomerMessage: () => null,
+      persistShared: () => {},
+      purgeExpiredOrders: () => false,
+      productExists: (id: string) => shared.groups[0].items.some((x: any) => x.id === id),
+      pushCustomerNow: () => {},
+      productNameOf: (id: string) => shared.groups[0].items.find((x: any) => x.id === id)?.name || '',
+      findCustomerByNumber: (num: string) => customers.find((c) => c.customerNumber === num) || null
+    });
+
+    const server = await new Promise<any>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const port = (server.address() as any).port;
+      const base = `http://127.0.0.1:${port}`;
+
+      // 1. Guest sees canReview: false
+      const guestRes = await fetch(`${base}/api/feedback/prod-green`);
+      const guestJson: any = await guestRes.json();
+      assert.equal(guestJson.canReview, false);
+
+      // 2. Delivered buyer with Bearer token + stale cookie sees canReview: true
+      const buyerRes = await fetch(`${base}/api/feedback/prod-green`, {
+        headers: {
+          Authorization: `Bearer ${freshTok}`,
+          Cookie: `${SESSION_COOKIE_NAME}=tok_stale_cookie`
+        }
+      });
+      const buyerJson: any = await buyerRes.json();
+      assert.equal(buyerJson.canReview, true);
+
+      // 3. Undelivered product stays canReview: false and POST is rejected 403
+      const pendGet: any = await (await fetch(`${base}/api/feedback/prod-pending`, {
+        headers: { Authorization: `Bearer ${freshTok}` }
+      })).json();
+      assert.equal(pendGet.canReview, false);
+      const pendPost = await fetch(`${base}/api/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${freshTok}` },
+        body: JSON.stringify({ productId: 'prod-pending', rating: 5, comment: 'nice' })
+      });
+      assert.equal(pendPost.status, 403);
+
+      // 4. Delivered product POST succeeds 200 and saves review
+      const postRes = await fetch(`${base}/api/feedback`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${freshTok}`,
+          Cookie: `${SESSION_COOKIE_NAME}=tok_stale_cookie`
+        },
+        body: JSON.stringify({ productId: 'prod-green', rating: 5, comment: 'Great fit' })
+      });
+      const postJson: any = await postRes.json();
+      assert.equal(postRes.status, 200);
+      assert.equal(postJson.ok, true);
+      assert.equal(postJson.reviews.length, 1);
+      assert.equal(postJson.reviews[0].mine, true);
+      assert.equal(postJson.reviews[0].verified, true);
+      n++; console.log('✔ HTTP feedback route: delivered buyer authenticated with Bearer + stale cookie');
+    } finally {
+      server.close();
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+runAsyncChecks().then(() => {
+  console.log(`\n${n} checks passed`);
+}).catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

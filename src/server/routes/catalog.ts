@@ -28,8 +28,12 @@ export function registerCatalogResetRoutes(app: any, deps: CatalogResetRoutesDep
   const resetArmed = new Map<string, number>(); // owner session token -> time the countdown started
 
   app.post('/api/reset/start', requireRole('owner'), (req: any, res: any) => {
+    const now = Date.now();
+    for (const [tok, ts] of resetArmed) {
+      if (now - ts > RESET_ARM_MAX_AGE_MS) resetArmed.delete(tok);
+    }
     const session = (req as any).session as ServerSession;
-    resetArmed.set(session.token, Date.now());
+    resetArmed.set(session.token, now);
     res.json({ ok: true, requiredSeconds: RESET_COUNTDOWN_SECONDS });
   });
 

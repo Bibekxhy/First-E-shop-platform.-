@@ -28,27 +28,46 @@ export default defineConfig(() => {
     },
     build: {
       emptyOutDir: true,
-      rolldownOptions: {
+      rollupOptions: {
         output: {
           manualChunks(id) {
-            const norm = id.replace(/\\/g, '/');
-            if (
-              norm.includes('/node_modules/react/') ||
-              norm.includes('/node_modules/react-dom/') ||
-              norm.includes('/node_modules/scheduler/')
-            ) {
-              return 'vendor-react';
+            // Keep heavy Firebase SDK strictly isolated in its own lazy chunk.
+            if (id.includes('node_modules/firebase') || id.includes('node_modules/@firebase')) {
+              return 'firebase';
             }
-            if (norm.includes('/node_modules/lucide-react/')) {
-              return 'vendor-icons';
-            }
+            // Bundle React core + Lucide icons into a single vendor chunk to avoid
+            // dozens of tiny parallel HTTP requests on preview proxies.
             if (
-              norm.endsWith('/src/components/EmailErrorBanner.tsx') ||
-              norm.endsWith('/src/components/LiveLockText.tsx') ||
-              norm.endsWith('/src/ops/smtpErrorParser.ts') ||
-              norm.endsWith('/src/utils/rateLimitBackoff.ts')
+              id.includes('node_modules/lucide-react') ||
+              id.includes('node_modules/react-dom') ||
+              id.includes('node_modules/react/') ||
+              id.includes('node_modules/scheduler')
             ) {
-              return 'auth-notice';
+              return 'vendor';
+            }
+            // Consolidate small shared app utilities, hooks, context, and base UI
+            // primitives that are already required on initial boot into one chunk
+            // so index.html preloads ~3 JS files instead of 13+.
+            const normalized = id.replace(/\\/g, '/');
+            if (
+              normalized.includes('/src/context/StoreContext') ||
+              normalized.includes('/src/config/shopConfig') ||
+              normalized.includes('/src/utils/rateLimitBackoff') ||
+              normalized.includes('/src/utils/imageLoadQueue') ||
+              normalized.includes('/src/utils/thumbUrl') ||
+              normalized.includes('/src/utils/sizeChart') ||
+              normalized.includes('/src/utils/delivery') ||
+              normalized.includes('/src/utils/locationNeeded') ||
+              normalized.includes('/src/hooks/useDialogA11y') ||
+              normalized.includes('/src/hooks/useInputDissolveClear') ||
+              normalized.includes('/src/components/SkeletonLoaders') ||
+              normalized.includes('/src/components/NoChangesNotice') ||
+              normalized.includes('/src/components/SheetGrabHandle') ||
+              normalized.includes('/src/components/ShopName') ||
+              normalized.includes('/src/components/EmailErrorBanner') ||
+              normalized.includes('/src/components/OwnerToolShell')
+            ) {
+              return 'app-core';
             }
           },
         },

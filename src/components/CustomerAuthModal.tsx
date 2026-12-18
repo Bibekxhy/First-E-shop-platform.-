@@ -151,7 +151,7 @@ export const CustomerAuthModal: React.FC = () => {
 
     const trimmed = loginIdentifier.trim();
     if (!trimmed) {
-      setLoginError('Please enter your mobile number or username.');
+      setLoginError('Please enter your mobile number or email.');
       return;
     }
 
@@ -521,7 +521,7 @@ export const CustomerAuthModal: React.FC = () => {
                     htmlFor={loginIdInputId}
                     className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
                   >
-                    Mobile Number or Username *
+                    Mobile Number or Email *
                   </label>
                   <input
                     id={loginIdInputId}
@@ -534,7 +534,7 @@ export const CustomerAuthModal: React.FC = () => {
                       setLoginError('');
                       setLoginBlacklistedReason(null);
                     }}
-                    placeholder="Enter mobile number or username"
+                    placeholder="Enter mobile number or email"
                     autoComplete="username"
                     autoCapitalize="none"
                     autoCorrect="off"

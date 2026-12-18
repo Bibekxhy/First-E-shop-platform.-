@@ -6,7 +6,6 @@ import {
   Tag,
   AlertCircle,
   CheckCircle2,
-  CalendarClock,
   SlidersHorizontal,
   Package,
   BarChart3,
@@ -18,7 +17,13 @@ import {
   AlertTriangle,
   Link2,
   Sparkles,
-  Palette
+  Palette,
+  Eye,
+  ChevronDown,
+  ChevronUp,
+  ChevronRight,
+  RotateCcw,
+  X
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { SHOP } from '../shopConfig';
@@ -47,8 +52,14 @@ import {
 } from '../utils/salePoster';
 import type { CategorySale, SaleTimerUnit } from '../utils/pricing';
 import type { ProductItem } from '../types/store';
-import { sanitizePageDecor, type PageDecorSettings } from '../data/pageDecorThemes';
+import {
+  formatHangingBarTitle,
+  pageDecorById,
+  sanitizePageDecor,
+  type PageDecorSettings
+} from '../data/pageDecorThemes';
 import { CategorySaleDecorateTab } from './CategorySaleDecorateTab';
+import { HeaderDecorTrim } from './PageDecorAtmosphere';
 
 type ModalTab = 'setup' | 'decorate' | 'products' | 'promote';
 
@@ -68,6 +79,9 @@ const QUICK_TIMERS: Array<{ label: string; value: string; unit: SaleTimerUnit }>
   { label: '7d', value: '7', unit: 'days' },
   { label: 'No limit', value: '', unit: 'days' },
 ];
+
+const QUICK_FLAT_PRICES = ['499', '799', '999', '1499', '1999'];
+const QUICK_PERCENTS = ['10', '15', '20', '30', '50'];
 
 const digits = (v: string, max: number) => v.replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, max);
 
@@ -106,7 +120,7 @@ const normalizeLowStockMap = (map: Record<string, number> | undefined): Record<s
   const out: Record<string, number> = {};
   for (const [k, v] of Object.entries(map)) {
     const n = Math.floor(Number(v) || 0);
-    if (n >= 1 && n <= 3) out[k] = n;
+    if (n >= 1 && n <= 999) out[k] = n;
   }
   return out;
 };
@@ -144,8 +158,8 @@ export const TagOverlay: React.FC<{ done: boolean; title: string }> = ({ done, t
   );
 
 export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const { settings, saveSettingsNow, categories, groups, orders } = useStore();
-  const [activeTab, setActiveTab] = useState<ModalTab>('setup');
+  const { settings, saveSettingsNow, categories, groups, orders, restockProduct } = useStore();
+  const [activeTab, setActiveTab] = useState<ModalTab | null>(null);
   const [phase, setPhase] = useState<'idle' | 'sending' | 'done'>('idle');
   const [phaseText, setPhaseText] = useState('');
   const saved: CategorySale = settings.categorySale || {};
@@ -175,9 +189,13 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null);
   const [saveFailed, setSaveFailed] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const [showMobilePreview, setShowMobilePreview] = useState(false);
 
-  // Tab 2: Product search
+  // Tab 3: Product search & inline restock state
   const [productSearch, setProductSearch] = useState('');
+  const [restockingId, setRestockingId] = useState<string | null>(null);
+  const [restockQtyInputs, setRestockQtyInputs] = useState<Record<string, string>>({});
+  const [restockNotice, setRestockNotice] = useState<{ text: string; bad?: boolean } | null>(null);
 
   // Tab 3: Push stats, blast status & Promo poster
   const [pushStats, setPushStats] = useState<{ customerCount: number; deviceCount: number } | null>(null);
@@ -192,6 +210,20 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, []);
+
+  // Pressing Escape inside a full-screen subcategory editor returns cleanly to the 2x2 hub
+  useEffect(() => {
+    if (!activeTab || phase !== 'idle') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setActiveTab(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [activeTab, phase]);
 
   const live = categorySaleLive(saved, now);
   const scheduled = categorySaleScheduled(saved, now);
@@ -247,20 +279,22 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
   const cleanPageDecor = useMemo(() => sanitizePageDecor(pageDecor), [pageDecor]);
   const pageDecorSame = JSON.stringify(cleanPageDecor) === JSON.stringify(initPageDecor);
 
-  const hasChanges =
+  const setupDirty =
     all !== initAll ||
     (!all && !idsSame) ||
     !subMapSame ||
-    !excludedSame ||
-    !lowStockSame ||
     mode !== initMode ||
     (mode === 'price' ? curPriceNum !== initPriceNum : curPctNum !== initPctNum) ||
     curTimerNum !== initTimerNum ||
     unit !== initUnit ||
     !startsAtSame ||
     notifyOnStart !== initNotify ||
-    themeId !== initThemeId ||
-    !pageDecorSame;
+    themeId !== initThemeId;
+
+  const productsDirty = !excludedSame || !lowStockSame;
+  const decorateDirty = !pageDecorSame;
+
+  const hasChanges = setupDirty || productsDirty || decorateDirty;
 
   const canSave = hasChanges || saveFailed;
 
@@ -369,10 +403,46 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
   const setProductLowStock = (productId: string, qty: number | null) => {
     setLowStockMap((prev) => {
       const next = { ...prev };
-      if (!qty || qty < 1 || qty > 3) delete next[productId];
-      else next[productId] = qty;
+      if (!qty || qty < 1 || qty > 999) delete next[productId];
+      else next[productId] = Math.floor(qty);
       return next;
     });
+  };
+
+  const handleInlineRestock = async (item: ProductItem) => {
+    if (restockingId) return;
+    const rawQty = (restockQtyInputs[item.id] || '').trim();
+    let parsedQty: number | null = null;
+    if (rawQty) {
+      const n = parseInt(rawQty, 10);
+      if (!Number.isFinite(n) || n < 1 || n > 999) {
+        setRestockNotice({ text: 'Enter a restock quantity between 1 and 999, or leave blank for unlimited.', bad: true });
+        return;
+      }
+      parsedQty = n;
+    }
+    setRestockingId(item.id);
+    setRestockNotice(null);
+    const res = await restockProduct(item.id, parsedQty);
+    setRestockingId(null);
+    if (!res.ok) {
+      setRestockNotice({ text: res.error || 'Could not restock right now. Please try again.', bad: true });
+      return;
+    }
+    setLowStockMap((prev) => {
+      const next = { ...prev };
+      if (parsedQty !== null) next[item.id] = parsedQty;
+      else delete next[item.id];
+      return next;
+    });
+    setRestockQtyInputs((prev) => {
+      const next = { ...prev };
+      delete next[item.id];
+      return next;
+    });
+    const toldSuffix = res.customersTold ? ` · ${res.customersTold} waiting customer(s) notified` : '';
+    const qtySuffix = parsedQty !== null ? ` (${parsedQty} left)` : ' (unlimited stock)';
+    setRestockNotice({ text: `“${item.name}” restocked${qtySuffix}${toldSuffix}.` });
   };
 
   // Live Sale Performance Counter (computed from real store orders during this sale window)
@@ -657,10 +727,18 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
   }, [activeTab, posterInput, posterFormat]);
 
   // Tab 3: Products status filter
-  const [productFilter, setProductFilter] = useState<'all' | 'included' | 'excluded'>('all');
+  const [productFilter, setProductFilter] = useState<'all' | 'included' | 'excluded' | 'out_of_stock'>('all');
+
+  const outOfStockScopedCount = useMemo(
+    () => scopedProducts.filter(({ item }) => Boolean(item.isOutOfStock)).length,
+    [scopedProducts]
+  );
 
   const filteredProductsByStatus = useMemo(() => {
     if (productFilter === 'all') return filteredScopedProducts;
+    if (productFilter === 'out_of_stock') {
+      return filteredScopedProducts.filter(({ item }) => Boolean(item.isOutOfStock));
+    }
     const excludedSet = new Set(excludedIds);
     return filteredScopedProducts.filter(({ item }) =>
       productFilter === 'excluded' ? excludedSet.has(item.id) : !excludedSet.has(item.id)
@@ -795,220 +873,381 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
     </div>
   );
 
+  const timerSummaryText =
+    curTimerNum > 0
+      ? `${curTimerNum} ${unit}`
+      : 'Until turned off';
+
+  const statusDetailText =
+    scheduled && saved.startsAt
+      ? `Starts in ${formatSaleCountdown(saved.startsAt - now)}`
+      : live && saved.endsAt
+      ? `Ends in ${formatSaleCountdown(saved.endsAt - now)}`
+      : live
+      ? 'Active until switched off'
+      : timedOut
+      ? 'Timer expired'
+      : startMode === 'schedule'
+      ? 'Switch ON to schedule'
+      : 'Switch ON to publish';
+
+  const previewDecorTheme = pageDecorById(cleanPageDecor.themeId);
+  const previewDecorActive = previewDecorTheme.id !== 'default';
+  const previewDecorTitle = previewDecorActive
+    ? formatHangingBarTitle(previewDecorTheme, cleanPageDecor.customTitle, cleanPageDecor.customYear)
+    : '';
+
+  const storefrontPreviewBox = (
+    <div
+      className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 overflow-hidden"
+      style={previewDecorActive ? { borderColor: previewDecorTheme.surfaceBorderLight } : undefined}
+    >
+      {previewDecorActive && <HeaderDecorTrim theme={previewDecorTheme} active heightClass="h-[3px]" />}
+      <div className="p-3 space-y-2.5">
+        <div className="flex items-center gap-3">
+          <div className="w-24 shrink-0">
+            <SaleBoard
+              theme={saleThemeById(themeId)}
+              big={previewBig}
+              small={previewSmall}
+              line1={startMode === 'schedule' ? 'SOON' : mode === 'price' ? 'SALE' : 'UP TO'}
+              decorate={true}
+            />
+            <SaleBoardStyles />
+          </div>
+          <div className="flex-1 min-w-0 space-y-1">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold flex-wrap">
+              {previewDecorActive && previewDecorTitle && (
+                <>
+                  <span
+                    className="inline-flex items-center gap-1 font-bold"
+                    style={{ color: previewDecorTheme.accentBg }}
+                  >
+                    <Sparkles size={11} className="shrink-0" aria-hidden="true" />
+                    {previewDecorTitle}
+                  </span>
+                  <span className="text-zinc-300 dark:text-zinc-700" aria-hidden="true">·</span>
+                </>
+              )}
+              <span className={startMode === 'schedule' ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400'}>
+                {startMode === 'schedule' ? 'Upcoming Sale' : 'Category Sale'}
+              </span>
+              {curTimerNum > 0 && (
+                <>
+                  <span className="text-zinc-300 dark:text-zinc-700" aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums text-amber-700 dark:text-amber-300">
+                    {timerSummaryText}
+                  </span>
+                </>
+              )}
+            </div>
+            <p className="text-sm font-bold text-zinc-900 dark:text-zinc-50 tracking-tight truncate tabular-nums">
+              {mode === 'price'
+                ? curPriceNum > 0 ? `Rs. ${curPriceNum} Flat Price` : 'Rs. 999 Flat Price'
+                : curPctNum > 0 ? `${curPctNum}% Off Sale` : '20% Off Sale'}
+            </p>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 line-clamp-2 leading-snug">
+              Applies to <span className="font-semibold text-zinc-700 dark:text-zinc-200">{scopeSummary}</span>
+            </p>
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800/80 grid grid-cols-3 gap-2 text-center">
+          <div>
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">Deal</p>
+            <p className="text-xs font-bold font-mono tabular-nums text-zinc-900 dark:text-zinc-100 truncate mt-0.5">
+              {offerLabel}
+            </p>
+          </div>
+          <div className="border-x border-zinc-100 dark:border-zinc-800/80 px-1">
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">Included</p>
+            <p className="text-xs font-bold font-mono tabular-nums text-zinc-900 dark:text-zinc-100 mt-0.5">
+              {affectedItemsCount} {affectedItemsCount === 1 ? 'item' : 'items'}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">Duration</p>
+            <p className="text-xs font-semibold tabular-nums text-zinc-900 dark:text-zinc-100 truncate mt-0.5">
+              {timerSummaryText}
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  const handleSaveChanges = () =>
+    commit(
+      Boolean(live || scheduled),
+      live || scheduled
+        ? 'Saved. Sale & page decoration updated.'
+        : !pageDecorSame && activeTab === 'decorate'
+        ? 'Page decoration saved.'
+        : 'Saved. Switch the sale ON to start it.'
+    );
+
+  const subcategoryCards: Array<{
+    id: ModalTab;
+    title: string;
+    description: string;
+    summary: string;
+    badge?: string;
+    dirty?: boolean;
+    icon: React.ComponentType<{ size?: number; className?: string }>;
+    iconBg: string;
+    swatches?: [string, string, string];
+  }> = [
+    {
+      id: 'setup',
+      title: 'Setup',
+      description: 'Pricing, categories, schedule, countdown & board theme',
+      summary: `${offerLabel} · ${scopeSummary}`,
+      badge: live ? (endingSoon ? 'Ending Soon' : 'Live') : scheduled ? 'Scheduled' : 'Off',
+      dirty: setupDirty,
+      icon: SlidersHorizontal,
+      iconBg: 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border-emerald-200/80 dark:border-emerald-900/70',
+    },
+    {
+      id: 'decorate',
+      title: 'Decorate Page',
+      description: 'Festival themes, hanging board, headers & particles',
+      summary: previewDecorActive ? previewDecorTitle : 'Default (No Decoration)',
+      badge: previewDecorActive
+        ? cleanPageDecor.activationMode === 'always'
+          ? 'Always On'
+          : 'During Sale'
+        : 'Off',
+      dirty: decorateDirty,
+      icon: Palette,
+      iconBg: 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 border-amber-200/80 dark:border-amber-900/70',
+      swatches: previewDecorTheme.swatches,
+    },
+    {
+      id: 'products',
+      title: 'Products & Stock',
+      description: 'Exclude items & set low-stock urgency badges',
+      summary: `${affectedItemsCount} included · ${excludedIds.length} excluded${lowStockCount > 0 ? ` · ${lowStockCount} low-stock` : ''}`,
+      badge: overridesCount > 0 ? `${overridesCount} custom` : undefined,
+      dirty: productsDirty,
+      icon: Package,
+      iconBg: 'bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-400 border-sky-200/80 dark:border-sky-900/70',
+    },
+    {
+      id: 'promote',
+      title: 'Stats & Promote',
+      description: 'Live revenue, push alert blasts & social promo poster',
+      summary:
+        salePerformance.saleOrders > 0
+          ? `${salePerformance.saleOrders} ${salePerformance.saleOrders === 1 ? 'order' : 'orders'} · Rs. ${salePerformance.revenue.toLocaleString()}`
+          : 'Push alerts & shareable PNG poster',
+      badge: salePerformance.saleOrders > 0 ? `${salePerformance.itemsSold} sold` : undefined,
+      dirty: false,
+      icon: BarChart3,
+      iconBg: 'bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-400 border-violet-200/80 dark:border-violet-900/70',
+    },
+  ];
+
+  const activeSectionMeta = activeTab
+    ? subcategoryCards.find((c) => c.id === activeTab) || null
+    : null;
+
+  const feedbackBanner = msg ? (
+    <div
+      role="status"
+      className={`px-4 sm:px-6 py-2 border-b text-xs font-medium flex items-center gap-2 shrink-0 ${
+        msg.bad
+          ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-900'
+          : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-900'
+      }`}
+    >
+      {msg.bad ? <AlertCircle size={14} className="shrink-0" /> : <CheckCircle2 size={14} className="shrink-0" />}
+      <span>{msg.text}</span>
+    </div>
+  ) : null;
+
+  const masterSaleSwitchControl = (
+    <div className="flex items-center gap-2.5 shrink-0">
+      <div className="hidden sm:flex items-center gap-1.5 text-xs">
+        <span
+          className={`font-semibold whitespace-nowrap ${
+            live
+              ? endingSoon
+                ? 'text-rose-600 dark:text-rose-400'
+                : 'text-emerald-700 dark:text-emerald-400'
+              : scheduled || timedOut
+              ? 'text-amber-700 dark:text-amber-400'
+              : 'text-zinc-600 dark:text-zinc-300'
+          }`}
+        >
+          {live
+            ? endingSoon
+              ? 'Ending Soon'
+              : 'Sale Live'
+            : scheduled
+            ? 'Scheduled'
+            : timedOut
+            ? 'Sale Ended'
+            : 'Sale Off'}
+        </span>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={live || scheduled}
+        onClick={toggle}
+        className={`relative w-11 h-6 rounded-full transition-colors cursor-pointer shrink-0 ${
+          live ? 'bg-emerald-600' : scheduled ? 'bg-amber-500' : 'bg-zinc-300 dark:bg-zinc-700'
+        }`}
+      >
+        <span
+          className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
+            live || scheduled ? 'translate-x-5 left-0.5' : 'translate-x-0 left-0.5'
+          }`}
+        />
+        <span className="sr-only">{live || scheduled ? 'Turn sale off' : 'Turn sale on'}</span>
+      </button>
+    </div>
+  );
+
   return (
     <OwnerToolShell
       toolId="category_sale"
       title="Category Sale"
       subtitle={subtitleNode}
       icon={<Tag size={17} />}
-      maxWidthClass="max-w-5xl"
+      maxWidthClass="max-w-3xl"
       bodyClassName="flex-1 min-h-0 flex flex-col overflow-hidden"
       ariaLabel="Category sale"
       hiddenContent={phase !== 'idle'}
-      disableClose={phase !== 'idle'}
+      disableClose={phase !== 'idle' || activeTab !== null}
       onClose={onClose}
       footer={footerNode}
-      portalOverlay={phase !== 'idle' ? <TagOverlay done={phase === 'done'} title={phaseText} /> : null}
-    >
-      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        {/* ================================================================
-            UNIFIED FIXED CONTROL HEADER (IDENTICAL ACROSS ALL 4 TABS — 0px JUMP)
-           ================================================================ */}
-        <div className="shrink-0 bg-white dark:bg-zinc-950 border-b border-zinc-200 dark:border-zinc-800">
-          {/* Feedback Toast Strip */}
-          {msg && (
+      portalOverlay={
+        <>
+          {phase !== 'idle' && <TagOverlay done={phase === 'done'} title={phaseText} />}
+
+          {/* ================================================================
+              FULL-SCREEN SUBCATEGORY EDITOR (opens when any 2×2 tile is clicked)
+             ================================================================ */}
+          {activeTab !== null && activeSectionMeta && (
             <div
-              role="status"
-              className={`px-4 sm:px-6 py-2.5 border-b text-xs font-medium flex items-center gap-2 ${
-                msg.bad
-                  ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-900'
-                  : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-900'
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Category Sale — ${activeSectionMeta.title}`}
+              data-testid={`category-sale-fullscreen-${activeTab}`}
+              onClick={(e) => e.stopPropagation()}
+              className={`fixed inset-0 z-[120] flex flex-col bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-hidden animate-in fade-in duration-150 ${
+                phase !== 'idle' ? 'invisible' : ''
               }`}
             >
-              {msg.bad ? <AlertCircle size={15} className="shrink-0" /> : <CheckCircle2 size={15} className="shrink-0" />}
-              <span>{msg.text}</span>
-            </div>
-          )}
+              {/* Full-Screen Sticky Header with Close (×) Icon */}
+              <header className="shrink-0 px-4 sm:px-6 py-3 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/90 dark:bg-zinc-900/75 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${activeSectionMeta.iconBg}`}
+                    aria-hidden="true"
+                  >
+                    <activeSectionMeta.icon size={17} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <h2 className="text-sm sm:text-base font-bold text-zinc-900 dark:text-zinc-50 tracking-tight truncate leading-tight">
+                        {activeSectionMeta.title}
+                      </h2>
+                      <span className="hidden sm:inline text-xs text-zinc-400 dark:text-zinc-500 whitespace-nowrap">
+                        Category Sale
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5 tabular-nums">
+                      {activeSectionMeta.summary}
+                    </p>
+                  </div>
+                </div>
 
-          {/* Master Sale Status & Switch Row */}
-          <div
-            className={`px-4 sm:px-6 py-3 flex items-center justify-between gap-4 border-b border-zinc-200/80 dark:border-zinc-800/80 transition-colors ${
-              live
-                ? 'bg-emerald-50/50 dark:bg-emerald-950/15'
-                : scheduled || timedOut
-                ? 'bg-amber-50/50 dark:bg-amber-950/15'
-                : 'bg-zinc-50/60 dark:bg-zinc-900/40'
-            }`}
-          >
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-50 leading-snug">
-                  {live
-                    ? endingSoon
-                      ? 'Sale is Live · Ending Soon'
-                      : 'Sale is Live'
-                    : scheduled
-                    ? 'Sale Scheduled'
-                    : timedOut
-                    ? 'Sale Ended (Timer Expired)'
-                    : 'Sale is Off'}
-                </p>
-                <span className="text-xs text-zinc-400 dark:text-zinc-600 hidden sm:inline" aria-hidden="true">·</span>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 inline-flex items-center gap-1.5 tabular-nums">
-                  {scheduled ? <CalendarClock size={13} className="shrink-0" /> : <Timer size={13} className="shrink-0" />}
-                  <span>
-                    {scheduled && saved.startsAt
-                      ? `Starts in ${formatSaleCountdown(saved.startsAt - now)} · Switch off to cancel`
-                      : live && saved.endsAt
-                      ? `Ends in ${formatSaleCountdown(saved.endsAt - now)}`
-                      : live
-                      ? 'Active until switched off'
-                      : startMode === 'schedule'
-                      ? 'Switch on to schedule this sale'
-                      : 'Switch on to publish sale prices and banner'}
-                  </span>
-                </p>
-              </div>
-            </div>
+                <div className="flex items-center gap-2.5 shrink-0">
+                  {masterSaleSwitchControl}
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab(null)}
+                    disabled={phase !== 'idle'}
+                    data-testid="category-sale-subview-close"
+                    aria-label={`Close ${activeSectionMeta.title}`}
+                    title={`Close ${activeSectionMeta.title}`}
+                    className="w-10 h-10 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 shrink-0"
+                  >
+                    <X size={19} strokeWidth={2.2} />
+                  </button>
+                </div>
+              </header>
 
-            <div className="flex items-center gap-2.5 shrink-0">
-              <span className="hidden sm:inline text-xs font-medium text-zinc-500 dark:text-zinc-400">
-                {live || scheduled ? 'On' : 'Off'}
-              </span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={live || scheduled}
-                onClick={toggle}
-                className={`relative w-12 h-7 rounded-full transition-colors cursor-pointer shrink-0 ${
-                  live ? 'bg-emerald-600' : scheduled ? 'bg-amber-500' : 'bg-zinc-300 dark:bg-zinc-700'
-                }`}
-              >
-                <span
-                  className={`absolute top-0.5 w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
-                    live || scheduled ? 'translate-x-5 left-0.5' : 'translate-x-0 left-0.5'
-                  }`}
-                />
-                <span className="sr-only">{live || scheduled ? 'Turn sale off' : 'Turn sale on'}</span>
-              </button>
-            </div>
-          </div>
+              {feedbackBanner}
 
-          {/* Clean Single-Row Underline Navigation Tabs */}
-          <div
-            role="tablist"
-            aria-label="Category sale workspace"
-            className="px-4 sm:px-6 flex items-center gap-1 sm:gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          >
-            {([
-              { id: 'setup', label: 'Setup', icon: SlidersHorizontal, meta: null },
-              { id: 'decorate', label: 'Decorate Page', icon: Palette, meta: cleanPageDecor.themeId !== 'default' ? 'Active' : null },
-              { id: 'products', label: 'Products & Stock', icon: Package, meta: overridesCount > 0 ? String(overridesCount) : null },
-              { id: 'promote', label: 'Stats & Promote', icon: BarChart3, meta: salePerformance.saleOrders > 0 ? String(salePerformance.saleOrders) : null },
-            ] as const).map(({ id, label, icon: Icon, meta }) => {
-              const selected = activeTab === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => setActiveTab(id)}
-                  className={`relative min-h-11 px-3 py-2.5 text-[13px] inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                    selected
-                      ? 'text-zinc-900 dark:text-zinc-50 font-semibold'
-                      : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 font-medium'
-                  }`}
-                >
-                  <Icon size={14} className={selected ? 'text-emerald-600 dark:text-emerald-400 shrink-0' : 'shrink-0'} />
-                  <span>{label}</span>
-                  {meta !== null && (
-                    <span className="text-xs font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
-                      ({meta})
-                    </span>
-                  )}
-                  {selected && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute inset-x-1 bottom-0 h-0.5 rounded-full bg-emerald-600 dark:bg-emerald-400"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+              {/* Full-Screen Editable Subcategory Content */}
+              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                {activeTab === 'decorate' && (
+                  <CategorySaleDecorateTab
+                    value={pageDecor}
+                    onChange={setPageDecor}
+                    shopName={settings.shopName || SHOP.appName}
+                    isSaleLive={live || Boolean(settings.isDiscountActive && (Number(settings.discountPercent) || 0) > 0)}
+                    offerSummaryLabel={
+                      mode === 'price' && curPriceNum > 0
+                        ? `Rs. ${curPriceNum}/- Only`
+                        : mode === 'percent' && curPctNum > 0
+                        ? `${curPctNum}% OFF`
+                        : settings.isDiscountActive && (Number(settings.discountPercent) || 0) > 0
+                        ? `${Math.round(Number(settings.discountPercent))}% OFF`
+                        : ''
+                    }
+                  />
+                )}
 
-        {/* ================================================================
-            TAB 2: DECORATE PAGE (Festive & Offer Storefront Glow-Up)
-           ================================================================ */}
-        {activeTab === 'decorate' && (
-          <CategorySaleDecorateTab
-            value={pageDecor}
-            onChange={setPageDecor}
-            shopName={settings.shopName || SHOP.appName}
-            isSaleLive={live || Boolean(settings.isDiscountActive && (Number(settings.discountPercent) || 0) > 0)}
-            offerSummaryLabel={
-              mode === 'price' && curPriceNum > 0
-                ? `Rs. ${curPriceNum}/- Only`
-                : mode === 'percent' && curPctNum > 0
-                ? `${curPctNum}% OFF`
-                : settings.isDiscountActive && (Number(settings.discountPercent) || 0) > 0
-                ? `${Math.round(Number(settings.discountPercent))}% OFF`
-                : ''
-            }
-          />
-        )}
-
-        {/* ================================================================
-            TAB 1: SETUP (Pricing, Scope, Schedule & Timer | Static Right Preview)
-           ================================================================ */}
-        {activeTab === 'setup' && (
-          <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-            {/* Mobile / Tablet Static Top Preview Bar (sits outside scroll container — 0px movement) */}
+                {activeTab === 'setup' && (
+                  <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+            {/* Mobile / Tablet Compact Collapsible Preview Bar (frees up viewport on small screens) */}
             <div
               data-testid="setup-static-preview-mobile"
-              className="lg:hidden shrink-0 px-4 py-2.5 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/90 dark:bg-zinc-900/50 flex items-center justify-between gap-3"
+              className="lg:hidden shrink-0 px-4 py-2.5 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/90 dark:bg-zinc-900/60 space-y-2.5"
             >
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-                  Live Preview
-                </p>
-                <p className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-50 tabular-nums truncate mt-0.5">
-                  {offerLabel} · {scopeSummary}
-                </p>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
-                  {saleThemeById(themeId).name}
-                </p>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Eye size={14} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 tabular-nums truncate">
+                    {offerLabel}
+                    <span className="font-normal text-zinc-500 dark:text-zinc-400">
+                      {' '}· {scopeSummary} · {affectedItemsCount} {affectedItemsCount === 1 ? 'item' : 'items'}
+                    </span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowMobilePreview((v) => !v)}
+                  aria-expanded={showMobilePreview}
+                  className="min-h-8 px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-semibold text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap transition-colors"
+                >
+                  <span>{showMobilePreview ? 'Hide' : 'Preview'}</span>
+                  {showMobilePreview ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </button>
               </div>
-              <div className="w-24 shrink-0 rounded-lg bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-1">
-                <SaleBoard
-                  theme={saleThemeById(themeId)}
-                  big={previewBig}
-                  small={previewSmall}
-                  line1={mode === 'price' ? 'SALE' : 'UP TO'}
-                  decorate={false}
-                />
-                <SaleBoardStyles />
-              </div>
+              {showMobilePreview && storefrontPreviewBox}
             </div>
 
-            {/* Left Column: Independently Scrollable Setup Form */}
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-5 sm:px-6 sm:py-5 space-y-6">
-              {/* 1. Discount Pricing */}
-              <section className="space-y-3">
+            {/* Left Column: Clean 3-Step Setup Workspace */}
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-5 sm:px-6 sm:py-6 space-y-6">
+              {/* 01. Pricing & Deal */}
+              <section className="space-y-3.5">
                 <div>
                   <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-                    Discount Pricing
+                    01. Pricing &amp; Deal
                   </h3>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
                     {mode === 'price'
-                      ? 'Higher-priced items drop to this flat price and replace existing product discounts.'
-                      : 'Applies this percentage off selected items (up to 90%) and replaces product discounts.'}
+                      ? 'Items priced higher drop to this flat price and override regular product discounts.'
+                      : 'Applies this percentage off eligible items (up to 90%) and overrides regular discounts.'}
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
                   <div
                     role="radiogroup"
                     aria-label="Sale type"
@@ -1072,16 +1311,58 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
                     </div>
                   )}
                 </div>
+
+                {/* Quick 1-Tap Price / Percent Presets */}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mr-0.5">
+                    Quick set:
+                  </span>
+                  {mode === 'price'
+                    ? QUICK_FLAT_PRICES.map((preset) => {
+                        const active = salePrice === preset;
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setSalePrice(preset)}
+                            className={`min-h-8 px-2.5 rounded-lg text-xs font-mono font-semibold tabular-nums cursor-pointer transition-colors whitespace-nowrap border ${
+                              active
+                                ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-zinc-900 dark:border-zinc-100'
+                                : 'bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600'
+                            }`}
+                          >
+                            Rs. {preset}
+                          </button>
+                        );
+                      })
+                    : QUICK_PERCENTS.map((preset) => {
+                        const active = percent === preset;
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setPercent(preset)}
+                            className={`min-h-8 px-2.5 rounded-lg text-xs font-mono font-semibold tabular-nums cursor-pointer transition-colors whitespace-nowrap border ${
+                              active
+                                ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-zinc-900 dark:border-zinc-100'
+                                : 'bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600'
+                            }`}
+                          >
+                            {preset}%
+                          </button>
+                        );
+                      })}
+                </div>
               </section>
 
               <hr className="border-zinc-200 dark:border-zinc-800" />
 
-              {/* 2. Categories & Subcategory Scope */}
-              <section className="space-y-3">
+              {/* 02. Categories & Scope */}
+              <section className="space-y-3.5">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-                      Categories &amp; Scope
+                      02. Categories &amp; Scope
                     </h3>
                     <p className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums mt-0.5">
                       {scopeSummary} · {affectedItemsCount} {affectedItemsCount === 1 ? 'item' : 'items'}
@@ -1206,24 +1487,25 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
 
               <hr className="border-zinc-200 dark:border-zinc-800" />
 
-              {/* 3. Schedule, Countdown Timer & Alerts */}
+              {/* 03. Schedule, Countdown & Push Alert */}
               <section className="space-y-4">
                 <div>
                   <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-                    Schedule &amp; Countdown
+                    03. Schedule, Countdown &amp; Alerts
                   </h3>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                    Choose when the sale begins, how long it runs, and whether to notify shoppers.
+                    Set when the sale begins, how long it runs, and whether to notify subscribed shoppers.
                   </p>
                 </div>
 
-                {/* Start Time */}
-                <div className="space-y-2">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+                {/* Balanced 2-Column Schedule + Countdown Grid */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+                  {/* Left: Start Time */}
+                  <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/35 p-3.5 space-y-3">
+                    <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 block">
                       Start Time
                     </span>
-                    <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 sm:w-64">
+                    <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
                       {([['now', 'Start now'], ['schedule', 'Schedule later']] as const).map(([id, label]) => (
                         <button
                           key={id}
@@ -1235,7 +1517,7 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
                               setStartsAtInput(toLocalDatetimeInput(nextHour));
                             }
                           }}
-                          className={`min-h-8 px-2.5 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                          className={`min-h-8 px-2 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
                             startMode === id
                               ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-50 font-semibold shadow-2xs'
                               : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
@@ -1245,31 +1527,34 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
                         </button>
                       ))}
                     </div>
+
+                    {startMode === 'schedule' ? (
+                      <div className="space-y-1.5">
+                        <input
+                          type="datetime-local"
+                          aria-label="Scheduled sale start date and time"
+                          value={startsAtInput}
+                          min={toLocalDatetimeInput(Date.now() + 60_000)}
+                          onChange={(e) => setStartsAtInput(e.target.value)}
+                          className={inputCls}
+                        />
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                          Shows a “Upcoming Sale” teaser until this time, then activates automatically.
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                        Sale banner and discounted prices go live immediately when switched ON.
+                      </p>
+                    )}
                   </div>
 
-                  {startMode === 'schedule' && (
-                    <div className="space-y-1.5 pt-1">
-                      <input
-                        type="datetime-local"
-                        aria-label="Scheduled sale start date and time"
-                        value={startsAtInput}
-                        min={toLocalDatetimeInput(Date.now() + 60_000)}
-                        onChange={(e) => setStartsAtInput(e.target.value)}
-                        className={inputCls}
-                      />
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                        Shoppers see a “Sale Coming Soon” teaser until this time, then discounted prices activate automatically.
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                {/* Countdown Timer */}
-                <div className="space-y-2.5">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300" htmlFor="sale-timer">
-                      Countdown Timer (Optional)
+                  {/* Right: Countdown Timer */}
+                  <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/35 p-3.5 space-y-3">
+                    <label className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 block" htmlFor="sale-timer">
+                      Countdown Duration (Optional)
                     </label>
+
                     <div className="flex items-center gap-1.5 flex-wrap">
                       {QUICK_TIMERS.map((preset) => {
                         const active = timerValue === preset.value && (preset.value === '' || unit === preset.unit);
@@ -1281,10 +1566,10 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
                               setTimerValue(preset.value);
                               setUnit(preset.unit);
                             }}
-                            className={`min-h-8 px-2.5 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                            className={`min-h-8 px-2.5 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap border ${
                               active
-                                ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 font-semibold'
-                                : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-800'
+                                ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-zinc-900 dark:border-zinc-100 font-semibold'
+                                : 'bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600'
                             }`}
                           >
                             {preset.label}
@@ -1292,38 +1577,38 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
                         );
                       })}
                     </div>
-                  </div>
 
-                  <div className="grid grid-cols-[1fr_auto] gap-2">
-                    <input
-                      id="sale-timer"
-                      type="text"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      autoComplete="off"
-                      value={timerValue}
-                      onKeyDown={onlyNumberKeys}
-                      onChange={(e) => setTimerValue(digits(e.target.value, 4))}
-                      placeholder="0 (no time limit)"
-                      className={inputCls}
-                    />
-                    <select
-                      value={unit}
-                      onChange={(e) => setUnit(e.target.value as SaleTimerUnit)}
-                      aria-label="Timer unit"
-                      className="min-h-10 px-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 text-[13px] font-semibold cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500/40 shrink-0"
-                    >
-                      {UNITS.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
-                    </select>
-                  </div>
+                    <div className="grid grid-cols-[1fr_auto] gap-2">
+                      <input
+                        id="sale-timer"
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        autoComplete="off"
+                        value={timerValue}
+                        onKeyDown={onlyNumberKeys}
+                        onChange={(e) => setTimerValue(digits(e.target.value, 4))}
+                        placeholder="0 (no limit)"
+                        className={inputCls}
+                      />
+                      <select
+                        value={unit}
+                        onChange={(e) => setUnit(e.target.value as SaleTimerUnit)}
+                        aria-label="Timer unit"
+                        className="min-h-10 px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 text-[13px] font-semibold cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500/40 shrink-0"
+                      >
+                        {UNITS.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
+                      </select>
+                    </div>
 
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Leave blank or 0 to stay live until turned off. Under 2 hours left activates “Ending Soon” urgency mode.
-                  </p>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                      Under 2 hours left activates “Ending Soon” urgency mode automatically.
+                    </p>
+                  </div>
                 </div>
 
                 {/* Auto Push Alert on Launch */}
-                <label className="flex items-start gap-3 p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-900/50 cursor-pointer">
+                <label className="flex items-start gap-3 p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 hover:border-zinc-300 dark:hover:border-zinc-700 cursor-pointer transition-colors">
                   <input
                     type="checkbox"
                     checked={notifyOnStart}
@@ -1347,32 +1632,22 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
               </section>
             </div>
 
-            {/* Desktop Static Right Column: Live Storefront Banner Preview & Theme Swatches */}
+            {/* Desktop Static Right Column: Realistic Storefront Box Preview & Theme Swatches */}
             <aside
               data-testid="setup-static-preview-desktop"
-              className="hidden lg:flex lg:flex-col lg:w-[376px] xl:w-[404px] shrink-0 border-l border-zinc-200 dark:border-zinc-800 bg-zinc-50/75 dark:bg-zinc-900/40 p-5 space-y-5 overflow-y-auto overscroll-contain"
+              className="hidden lg:flex lg:flex-col lg:w-[380px] xl:w-[408px] shrink-0 border-l border-zinc-200 dark:border-zinc-800 bg-zinc-50/75 dark:bg-zinc-900/40 p-5 space-y-5 overflow-y-auto overscroll-contain"
             >
               <div>
-                <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-                  Live Storefront Preview
+                <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50 flex items-center gap-1.5">
+                  <Eye size={14} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>Storefront Sale Box Preview</span>
                 </h3>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums mt-0.5">
-                  {offerLabel} · {scopeSummary} · {affectedItemsCount} {affectedItemsCount === 1 ? 'item' : 'items'}
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  Updates live as you adjust pricing, scope, and theme.
                 </p>
               </div>
 
-              <div className="flex justify-center py-4 px-4 rounded-xl bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">
-                <div className="w-44">
-                  <SaleBoard
-                    theme={saleThemeById(themeId)}
-                    big={previewBig}
-                    small={previewSmall}
-                    line1={mode === 'price' ? 'SALE' : 'UP TO'}
-                    decorate={false}
-                  />
-                  <SaleBoardStyles />
-                </div>
-              </div>
+              {storefrontPreviewBox}
 
               {bannerThemeGrid}
             </aside>
@@ -1385,14 +1660,15 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
         {activeTab === 'products' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             {/* Fixed Filter & Search Toolbar */}
-            <div className="shrink-0 px-4 sm:px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/30 space-y-3">
+            <div className="shrink-0 px-4 sm:px-6 py-3.5 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/30 space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-                    Product Exclusions &amp; Low-Stock Urgency
+                    Product Exclusions &amp; Live Limited Stock
                   </h3>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 tabular-nums">
-                    {affectedItemsCount} included · {excludedIds.length} excluded · {lowStockCount} low-stock tagged
+                    {affectedItemsCount} included · {excludedIds.length} excluded · {lowStockCount} limited stock
+                    {outOfStockScopedCount > 0 ? ` · ${outOfStockScopedCount} out of stock` : ''}
                   </p>
                 </div>
                 {excludedIds.length > 0 && (
@@ -1406,6 +1682,26 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
                 )}
               </div>
 
+              {restockNotice && (
+                <div
+                  className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs font-medium ${
+                    restockNotice.bad
+                      ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+                      : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                  }`}
+                >
+                  <span className="min-w-0 flex-1">{restockNotice.text}</span>
+                  <button
+                    type="button"
+                    onClick={() => setRestockNotice(null)}
+                    aria-label="Dismiss message"
+                    className="p-0.5 rounded-md opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              )}
+
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <div className="relative flex-1 min-w-0">
                   <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" />
@@ -1418,16 +1714,17 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
                   />
                 </div>
 
-                <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 self-start sm:self-auto shrink-0">
+                <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 self-start sm:self-auto shrink-0 overflow-x-auto max-w-full">
                   {([
                     { id: 'all', label: `All (${scopedProducts.length})` },
                     { id: 'included', label: `Included (${affectedItemsCount})` },
                     { id: 'excluded', label: `Excluded (${excludedIds.length})` },
+                    ...(outOfStockScopedCount > 0 ? [{ id: 'out_of_stock', label: `Out of Stock (${outOfStockScopedCount})` }] : []),
                   ] as const).map((tab) => (
                     <button
                       key={tab.id}
                       type="button"
-                      onClick={() => setProductFilter(tab.id)}
+                      onClick={() => setProductFilter(tab.id as 'all' | 'included' | 'excluded' | 'out_of_stock')}
                       className={`min-h-8 px-2.5 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap tabular-nums ${
                         productFilter === tab.id
                           ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-50 font-semibold shadow-2xs'
@@ -1449,7 +1746,7 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
                     No categories selected yet
                   </p>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Choose at least one category in Setup to manage product exclusions and low-stock tags.
+                    Choose at least one category in Setup to manage product exclusions and live stock counts.
                   </p>
                   <button
                     type="button"
@@ -1463,7 +1760,7 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
                 <div className="py-12 px-4 text-center rounded-xl border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-500 dark:text-zinc-400">
                   {productSearch.trim()
                     ? `No sale products match “${productSearch}”.`
-                    : `No ${productFilter} products in this sale.`}
+                    : `No ${productFilter.replace('_', ' ')} products in this sale.`}
                 </div>
               ) : (
                 <div className="divide-y divide-zinc-200 dark:divide-zinc-800 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 overflow-hidden">
@@ -1477,15 +1774,22 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
                       { productId: item.id, subcategory: subName }
                     );
                     const overrideStock = lowStockMap[item.id] || 0;
-                    const productStock = typeof item.stockQty === 'number' && item.stockQty >= 1 && item.stockQty <= 3 ? Math.floor(item.stockQty) : 0;
+                    const productStock =
+                      typeof item.stockQty === 'number' && item.stockQty >= 1 && item.stockQty <= 999
+                        ? Math.floor(item.stockQty)
+                        : 0;
+                    const isCustomStock = overrideStock > 3;
+                    const isRestocking = restockingId === item.id;
 
                     return (
                       <div
                         key={item.id}
                         className={`px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
-                          isExcluded
-                            ? 'bg-zinc-50/90 dark:bg-zinc-950/60 opacity-75'
-                            : 'hover:bg-zinc-50/60 dark:hover:bg-zinc-900/80'
+                          item.isOutOfStock
+                            ? 'bg-rose-50/40 dark:bg-rose-950/15'
+                            : isExcluded
+                              ? 'bg-zinc-50/90 dark:bg-zinc-950/60 opacity-75'
+                              : 'hover:bg-zinc-50/60 dark:hover:bg-zinc-900/80'
                         }`}
                       >
                         <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -1493,12 +1797,22 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
                             src={item.imageUrl || item.images?.[0]}
                             alt={item.name}
                             loading="lazy"
-                            className="w-12 h-12 rounded-lg object-cover bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 shrink-0"
+                            referrerPolicy="no-referrer"
+                            className={`w-12 h-12 rounded-lg object-cover bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 shrink-0 ${
+                              item.isOutOfStock ? 'grayscale opacity-70' : ''
+                            }`}
                           />
                           <div className="min-w-0 flex-1">
-                            <p className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-100 truncate">
-                              {item.name}
-                            </p>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <p className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                                {item.name}
+                              </p>
+                              {item.isOutOfStock && (
+                                <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 text-[10px] font-bold">
+                                  Out of Stock
+                                </span>
+                              )}
+                            </div>
                             <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate tabular-nums mt-0.5">
                               <span>{catName}{subName ? ` · ${subName}` : ''}</span>
                               <span aria-hidden="true"> · </span>
@@ -1519,34 +1833,88 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
                         </div>
 
                         <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 flex-wrap">
-                          {/* Low-stock urgency quick selector */}
-                          {!isExcluded && !item.isOutOfStock && (
-                            <div className="inline-flex items-center gap-1 rounded-lg bg-zinc-100 dark:bg-zinc-800/80 p-0.5 border border-zinc-200 dark:border-zinc-700">
-                              <span className="px-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400 inline-flex items-center gap-1 whitespace-nowrap">
-                                <AlertTriangle size={11} className="text-amber-600 dark:text-amber-400 shrink-0" />
-                                Left:
-                              </span>
-                              {([0, 1, 2, 3] as const).map((n) => {
-                                const isPicked = overrideStock === n;
-                                return (
-                                  <button
-                                    key={n}
-                                    type="button"
-                                    onClick={() => setProductLowStock(item.id, n === 0 ? null : n)}
-                                    className={`min-h-7 px-2 rounded-md text-xs font-semibold font-mono tabular-nums cursor-pointer transition-colors whitespace-nowrap ${
-                                      isPicked
-                                        ? n === 0
-                                          ? 'bg-white dark:bg-zinc-700 text-zinc-800 dark:text-zinc-100 shadow-2xs'
-                                          : 'bg-amber-600 text-white shadow-2xs'
-                                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
-                                    }`}
-                                    title={n === 0 ? (productStock ? `Use product stock (${productStock})` : 'No low-stock tag') : `Show "Sale · Only ${n} left"`}
-                                  >
-                                    {n === 0 ? (productStock ? `Auto(${productStock})` : 'Off') : n}
-                                  </button>
-                                );
-                              })}
+                          {/* Sold-out item: 1-tap Restock + optional stock count */}
+                          {item.isOutOfStock ? (
+                            <div className="inline-flex items-center gap-1.5 flex-wrap">
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                maxLength={3}
+                                value={restockQtyInputs[item.id] ?? ''}
+                                onKeyDown={onlyNumberKeys}
+                                onChange={(e) => {
+                                  const cleaned = digits(e.target.value, 3);
+                                  setRestockQtyInputs((prev) => ({ ...prev, [item.id]: cleaned }));
+                                }}
+                                placeholder="∞ qty"
+                                aria-label={`Restock quantity for ${item.name} (leave empty for unlimited)`}
+                                title="Optional new stock limit (1-999). Leave blank for unlimited stock."
+                                className="w-16 min-h-8 px-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-mono font-semibold text-center text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                              />
+                              <button
+                                type="button"
+                                disabled={isRestocking}
+                                onClick={() => void handleInlineRestock(item)}
+                                className="inline-flex items-center gap-1.5 min-h-8 px-3 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                              >
+                                <RotateCcw size={12} className={isRestocking ? 'animate-spin' : ''} />
+                                <span>{isRestocking ? 'Restocking...' : 'Restock'}</span>
+                              </button>
                             </div>
+                          ) : (
+                            /* Live limited-stock selector (Off | 1 | 2 | 3 + Custom) */
+                            !isExcluded && (
+                              <div className="inline-flex items-center gap-1 rounded-lg bg-zinc-100 dark:bg-zinc-800/80 p-0.5 border border-zinc-200 dark:border-zinc-700">
+                                <span className="px-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400 inline-flex items-center gap-1 whitespace-nowrap">
+                                  <AlertTriangle size={11} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                                  Left:
+                                </span>
+                                {([0, 1, 2, 3] as const).map((n) => {
+                                  const isPicked = overrideStock === n;
+                                  return (
+                                    <button
+                                      key={n}
+                                      type="button"
+                                      onClick={() => setProductLowStock(item.id, n === 0 ? null : n)}
+                                      className={`min-h-7 px-2 rounded-md text-xs font-semibold font-mono tabular-nums cursor-pointer transition-colors whitespace-nowrap ${
+                                        isPicked
+                                          ? n === 0
+                                            ? 'bg-white dark:bg-zinc-700 text-zinc-800 dark:text-zinc-100 shadow-2xs'
+                                            : 'bg-amber-600 text-white shadow-2xs'
+                                          : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+                                      }`}
+                                      title={n === 0 ? (productStock ? `Unlimited / use product stock (${productStock})` : 'Unlimited stock') : `Limit to ${n} left (auto-decrements on orders)`}
+                                    >
+                                      {n === 0 ? (productStock && overrideStock === 0 ? `Auto(${productStock})` : 'Off') : n}
+                                    </button>
+                                  );
+                                })}
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  maxLength={3}
+                                  value={isCustomStock ? String(overrideStock) : ''}
+                                  onKeyDown={onlyNumberKeys}
+                                  onChange={(e) => {
+                                    const cleaned = digits(e.target.value, 3);
+                                    if (!cleaned) {
+                                      setProductLowStock(item.id, null);
+                                      return;
+                                    }
+                                    const n = Math.min(999, Math.max(1, parseInt(cleaned, 10) || 0));
+                                    setProductLowStock(item.id, n);
+                                  }}
+                                  placeholder="4+"
+                                  aria-label={`Custom remaining stock for ${item.name}`}
+                                  title="Type any custom stock limit (1-999)"
+                                  className={`w-11 min-h-7 px-1.5 rounded-md text-xs font-mono font-semibold text-center tabular-nums transition-colors focus:outline-none focus:ring-2 focus:ring-amber-500/40 ${
+                                    isCustomStock
+                                      ? 'bg-amber-600 text-white placeholder-white/75 shadow-2xs'
+                                      : 'bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 placeholder-zinc-400 border border-zinc-200 dark:border-zinc-700'
+                                  }`}
+                                />
+                              </div>
+                            )
                           )}
 
                           {/* Include / Exclude button */}
@@ -1577,7 +1945,7 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
             TAB 4: STATS & PROMOTE (Performance Strip, Push Blast, Poster Studio)
            ================================================================ */}
         {activeTab === 'promote' && (
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-5 sm:px-6 sm:py-5 space-y-6">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-5 sm:px-6 sm:py-6 space-y-6">
             {/* Live Sale Performance Strip */}
             <section className="space-y-3">
               <div className="flex items-center justify-between gap-2">
@@ -1780,6 +2148,199 @@ export const CategorySaleModal: React.FC<{ onClose: () => void }> = ({ onClose }
             </section>
           </div>
         )}
+              </div>
+
+              {/* Full-Screen Sticky Action Footer */}
+              <footer className="shrink-0 px-4 sm:px-6 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50/90 dark:bg-zinc-900/75">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="min-w-0">
+                    {!canSave ? (
+                      <NoChangesNotice show={!canSave} />
+                    ) : (
+                      <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                        Unsaved changes ready to publish across all devices.
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-end gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab(null)}
+                      disabled={phase !== 'idle'}
+                      className="min-h-10 px-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-[13px] font-semibold text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors whitespace-nowrap"
+                    >
+                      Back to Menu
+                    </button>
+                    <button
+                      type="button"
+                      disabled={phase !== 'idle' || !canSave}
+                      onClick={handleSaveChanges}
+                      className={`min-h-10 px-5 text-[13px] font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+                        phase === 'idle' && canSave
+                          ? 'bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white cursor-pointer shadow-xs'
+                          : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-400 dark:text-zinc-500 border border-zinc-200 dark:border-zinc-800 cursor-not-allowed'
+                      }`}
+                    >
+                      <Check size={15} />
+                      <span>Save Changes</span>
+                    </button>
+                  </div>
+                </div>
+              </footer>
+            </div>
+          )}
+        </>
+      }
+    >
+      {/* ================================================================
+          CATEGORY SALE HUB: MASTER STATUS BAR + 2×2 SUBCATEGORY GRID
+         ================================================================ */}
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        {feedbackBanner}
+
+        {/* Master Sale Live / Scheduled / Off Toggle Bar */}
+        <div
+          className={`shrink-0 px-4 sm:px-6 py-3 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3 transition-colors ${
+            live
+              ? 'bg-emerald-50/55 dark:bg-emerald-950/20'
+              : scheduled || timedOut
+              ? 'bg-amber-50/55 dark:bg-amber-950/20'
+              : 'bg-zinc-50/70 dark:bg-zinc-900/40'
+          }`}
+        >
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-xs">
+              <span
+                className={`font-semibold whitespace-nowrap ${
+                  live
+                    ? endingSoon
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-emerald-700 dark:text-emerald-400'
+                    : scheduled || timedOut
+                    ? 'text-amber-700 dark:text-amber-400'
+                    : 'text-zinc-700 dark:text-zinc-300'
+                }`}
+              >
+                {live
+                  ? endingSoon
+                    ? 'Ending Soon'
+                    : 'Sale Live'
+                  : scheduled
+                  ? 'Scheduled'
+                  : timedOut
+                  ? 'Sale Ended'
+                  : 'Sale Off'}
+              </span>
+              <span className="text-zinc-300 dark:text-zinc-700" aria-hidden="true">·</span>
+              <span className="text-zinc-500 dark:text-zinc-400 tabular-nums truncate">
+                {statusDetailText}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={live || scheduled}
+            onClick={toggle}
+            className={`relative w-11 h-6 rounded-full transition-colors cursor-pointer shrink-0 ${
+              live ? 'bg-emerald-600' : scheduled ? 'bg-amber-500' : 'bg-zinc-300 dark:bg-zinc-700'
+            }`}
+          >
+            <span
+              className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
+                live || scheduled ? 'translate-x-5 left-0.5' : 'translate-x-0 left-0.5'
+              }`}
+            />
+            <span className="sr-only">{live || scheduled ? 'Turn sale off' : 'Turn sale on'}</span>
+          </button>
+        </div>
+
+        {/* Scrollable 2×2 Subcategory Grid & Live Snapshot */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5 space-y-5">
+          <div>
+            <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 mb-3">
+              Select a section to edit in full screen
+            </p>
+            <div
+              data-testid="category-sale-hub-grid"
+              className="grid grid-cols-2 gap-3 sm:gap-4"
+            >
+              {subcategoryCards.map((card) => {
+                const Icon = card.icon;
+                return (
+                  <button
+                    key={card.id}
+                    type="button"
+                    data-testid={`category-sale-tile-${card.id}`}
+                    onClick={() => setActiveTab(card.id)}
+                    className="group relative text-left rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/75 hover:border-emerald-500/70 dark:hover:border-emerald-500/60 hover:bg-zinc-50/70 dark:hover:bg-zinc-900 p-3.5 sm:p-4 flex flex-col justify-between gap-3 min-h-[144px] sm:min-h-[158px] transition-all active:scale-[0.985] cursor-pointer shadow-2xs"
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div
+                          className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${card.iconBg}`}
+                        >
+                          <Icon size={18} />
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {card.dirty && (
+                            <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                              Unsaved
+                            </span>
+                          )}
+                          <ChevronRight
+                            size={16}
+                            className="text-zinc-400 group-hover:text-emerald-600 dark:group-hover:text-emerald-400 group-hover:translate-x-0.5 transition-all"
+                            aria-hidden="true"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="min-w-0">
+                        <h3 className="text-sm sm:text-[15px] font-bold text-zinc-900 dark:text-zinc-50 tracking-tight leading-snug">
+                          {card.title}
+                        </h3>
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-snug mt-0.5 line-clamp-2">
+                          {card.description}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="pt-2.5 border-t border-zinc-100 dark:border-zinc-800/80 space-y-1.5 min-w-0">
+                      {card.swatches && (
+                        <div className="h-1.5 w-full rounded-full overflow-hidden flex border border-black/5 dark:border-white/10">
+                          <span className="flex-1" style={{ backgroundColor: card.swatches[0] }} />
+                          <span className="flex-1" style={{ backgroundColor: card.swatches[1] }} />
+                          <span className="flex-1" style={{ backgroundColor: card.swatches[2] }} />
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between gap-2 text-xs min-w-0">
+                        <span className="font-semibold text-zinc-700 dark:text-zinc-200 truncate tabular-nums">
+                          {card.summary}
+                        </span>
+                        {card.badge && (
+                          <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 whitespace-nowrap shrink-0">
+                            {card.badge}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Compact Live Storefront Snapshot below the 2×2 Grid */}
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
+              <Eye size={13} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>Current Storefront Preview</span>
+            </p>
+            {storefrontPreviewBox}
+          </div>
+        </div>
       </div>
     </OwnerToolShell>
   );

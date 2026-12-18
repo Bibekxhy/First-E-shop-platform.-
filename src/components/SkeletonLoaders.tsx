@@ -197,40 +197,115 @@ export const OrdersHubSkeleton: React.FC<{ columns?: number }> = ({ columns = 2 
 export const OrdersGridSkeleton: React.FC<{ columns?: number }> = ({ columns = 2 }) => {
   const cols = [1, 2, 3, 4].includes(columns) ? columns : 2;
   const count = cols === 1 ? 3 : cols === 2 ? 4 : cols === 3 ? 6 : 8;
+  const gapCls =
+    cols === 4
+      ? 'gap-1.5 sm:gap-2.5'
+      : cols === 3
+      ? 'gap-2 sm:gap-2.5 lg:gap-3'
+      : cols === 2
+      ? 'gap-2.5 sm:gap-3'
+      : 'gap-3';
   return (
     <div
       role="status"
       aria-busy="true"
       aria-label="Loading orders"
       style={cols > 1 ? { gridColumn: '1 / -1' } : undefined}
-      className="grid gap-3"
+      className="grid"
     >
       <div
-        className="grid gap-3"
+        className={`grid ${gapCls}`}
         style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
       >
-        {Array.from({ length: count }, (_, i) => (
-          <div
-            key={i}
-            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-3"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <SkeletonBlock className="h-5 w-20 rounded-lg" />
-              <SkeletonBlock className="h-5 w-16 rounded-md" />
-            </div>
-            <div className="flex items-center gap-3">
-              <SkeletonBlock className="w-12 h-12 rounded-xl shrink-0" />
-              <div className="flex-1 space-y-1.5">
-                <SkeletonBlock className="h-3.5 w-3/4 rounded" />
-                <SkeletonBlock className="h-3 w-1/2 rounded" />
+        {Array.from({ length: count }, (_, i) => {
+          if (cols === 4) {
+            return (
+              <div
+                key={i}
+                className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 overflow-hidden flex flex-col"
+              >
+                <SkeletonBlock className="w-full aspect-square rounded-none" />
+                <div className="p-1.5 sm:p-2.5 space-y-1.5">
+                  <SkeletonBlock className="h-3 w-4/5 rounded" />
+                  <SkeletonBlock className="h-2.5 w-3/5 rounded" />
+                  <SkeletonBlock className="h-3 w-1/2 rounded mt-1" />
+                </div>
+              </div>
+            );
+          }
+          if (cols === 3) {
+            return (
+              <div
+                key={i}
+                className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 overflow-hidden flex flex-col"
+              >
+                <SkeletonBlock className="w-full aspect-[4/3] rounded-none" />
+                <div className="p-2 sm:p-3 space-y-2">
+                  <SkeletonBlock className="h-3.5 w-4/5 rounded" />
+                  <SkeletonBlock className="h-3 w-3/5 rounded" />
+                  <SkeletonBlock className="h-3.5 w-1/2 rounded" />
+                  <SkeletonBlock className="h-8 w-full rounded-lg" />
+                </div>
+              </div>
+            );
+          }
+          if (cols === 2) {
+            return (
+              <div
+                key={i}
+                className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-2.5 sm:p-4 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <SkeletonBlock className="h-3.5 w-12 rounded" />
+                  <SkeletonBlock className="h-3.5 w-14 rounded" />
+                </div>
+                <div className="flex items-center gap-2">
+                  <SkeletonBlock className="w-7 h-7 rounded-full shrink-0" />
+                  <div className="flex-1 space-y-1">
+                    <SkeletonBlock className="h-3.5 w-3/4 rounded" />
+                    <SkeletonBlock className="h-2.5 w-1/2 rounded" />
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <SkeletonBlock className="w-10 h-10 rounded-lg shrink-0" />
+                  <div className="flex-1 space-y-1">
+                    <SkeletonBlock className="h-3.5 w-5/6 rounded" />
+                    <SkeletonBlock className="h-2.5 w-2/5 rounded" />
+                  </div>
+                </div>
+                <SkeletonBlock className="h-9 w-full rounded-xl" />
+              </div>
+            );
+          }
+          return (
+            <div
+              key={i}
+              className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-3 flex-1">
+                  <SkeletonBlock className="w-11 h-11 rounded-full shrink-0" />
+                  <div className="flex-1 space-y-1.5">
+                    <SkeletonBlock className="h-4 w-40 rounded" />
+                    <SkeletonBlock className="h-3 w-28 rounded" />
+                  </div>
+                </div>
+                <SkeletonBlock className="h-6 w-20 rounded-md" />
+              </div>
+              <div className="flex items-center gap-3">
+                <SkeletonBlock className="w-10 h-10 rounded-lg shrink-0" />
+                <div className="flex-1 space-y-1.5">
+                  <SkeletonBlock className="h-3.5 w-3/4 rounded" />
+                  <SkeletonBlock className="h-3 w-1/2 rounded" />
+                </div>
+              </div>
+              <div className="flex gap-2 pt-1">
+                <SkeletonBlock className="h-9 flex-1 sm:flex-none sm:w-28 rounded-xl" />
+                <SkeletonBlock className="h-9 flex-1 sm:flex-none sm:w-28 rounded-xl" />
               </div>
             </div>
-            <div className="flex gap-2 pt-1">
-              <SkeletonBlock className="h-9 flex-1 rounded-xl" />
-              <SkeletonBlock className="h-9 w-20 rounded-xl" />
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

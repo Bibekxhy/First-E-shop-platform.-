@@ -18,6 +18,7 @@ import {
   ShoppingBag,
   MessageSquare
 } from 'lucide-react';
+import { RollingNumber } from './CraftMotionPrimitives';
 
 export const StoreHeader: React.FC = () => {
   const {
@@ -50,6 +51,7 @@ export const StoreHeader: React.FC = () => {
   const [bagLandSeq, setBagLandSeq] = useState(0);
   const [isBagBouncing, setIsBagBouncing] = useState(false);
   const [isBadgePopping, setIsBadgePopping] = useState(false);
+  const [isScrolled, setIsScrolled] = useState(false);
   const prevPulseRef = useRef(cartPulseCount);
   const pendingModalClosePulseRef = useRef(false);
   const prevOrderTargetRef = useRef(orderTargetItem);
@@ -96,7 +98,13 @@ export const StoreHeader: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    const onScroll = () => {
+      setIsScrolled((window.scrollY || 0) > 12);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
     return () => {
+      window.removeEventListener('scroll', onScroll);
       if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
       if (bounceTimerRef.current) clearTimeout(bounceTimerRef.current);
       if (badgeTimerRef.current) clearTimeout(badgeTimerRef.current);
@@ -139,11 +147,21 @@ export const StoreHeader: React.FC = () => {
   const hasHeaderBg = Boolean(customerDecor?.hasHeaderBg);
   const headerIsLight = Boolean(customerDecor?.headerIsLight);
 
+  const activeCartCount = customerOrders.reduce((sum, o) => {
+    if (o.status !== 'pending' && o.status !== 'accepted' && o.status !== 'out_for_delivery') return sum;
+    const items = Array.isArray(o.items) ? o.items : [];
+    return sum + items.reduce((s, it) => (it.outOfStock ? s : s + Math.max(1, Number(it.quantity) || 1)), 0);
+  }, 0);
+
   return (
     <header
-      className={`sticky top-0 z-40 shrink-0 backdrop-blur border-b transition-colors shadow-2xs ${
+      className={`sticky top-0 z-40 shrink-0 border-b np-header-glass-base ${
+        isScrolled ? 'np-header-glass-elevated' : 'backdrop-blur shadow-2xs'
+      } ${
         hasHeaderBg
           ? ''
+          : isScrolled
+          ? 'bg-white/82 dark:bg-[#0f172a]/82 border-slate-200/80 dark:border-slate-700/80'
           : 'bg-white/95 dark:bg-[#0f172a]/95 border-slate-200 dark:border-slate-800'
       }`}
       style={
@@ -323,21 +341,10 @@ export const StoreHeader: React.FC = () => {
                   } ${
                     isBadgePopping ? 'cart-badge-pop' : ''
                   } ${
-                    (() => {
-                      const count = customerOrders.reduce((sum, o) => {
-                        if (o.status !== 'pending' && o.status !== 'accepted' && o.status !== 'out_for_delivery') return sum;
-                        const items = Array.isArray(o.items) ? o.items : [];
-                        return sum + items.reduce((s, it) => (it.outOfStock ? s : s + Math.max(1, Number(it.quantity) || 1)), 0);
-                      }, 0);
-                      return count > 0 ? 'bg-emerald-600' : 'bg-slate-500';
-                    })()
+                    activeCartCount > 0 ? 'bg-emerald-600' : 'bg-slate-500'
                   }`}
                 >
-                  {customerOrders.reduce((sum, o) => {
-                    if (o.status !== 'pending' && o.status !== 'accepted' && o.status !== 'out_for_delivery') return sum;
-                    const items = Array.isArray(o.items) ? o.items : [];
-                    return sum + items.reduce((s, it) => (it.outOfStock ? s : s + Math.max(1, Number(it.quantity) || 1)), 0);
-                  }, 0)}
+                  <RollingNumber value={activeCartCount} />
                 </span>
               </button>
 

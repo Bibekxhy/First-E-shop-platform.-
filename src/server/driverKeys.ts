@@ -52,8 +52,20 @@ export function createDriverStore(dataDir: string) {
     try { const j = JSON.parse(fs.readFileSync(FILE, 'utf8')); list = Array.isArray(j) ? j.filter((d: any) => d && typeof d.id === 'string' && typeof d.codeMac === 'string') : []; } catch { list = []; }
     return list!;
   };
+  const safeHexEqual = (a: string, b: string): boolean => {
+    if (typeof a !== 'string' || typeof b !== 'string' || a.length === 0 || a.length !== b.length || a.length % 2 !== 0) return false;
+    if (!/^[0-9a-f]+$/i.test(a) || !/^[0-9a-f]+$/i.test(b)) return false;
+    const ba = Buffer.from(a, 'hex');
+    const bb = Buffer.from(b, 'hex');
+    return ba.length > 0 && ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+  };
   const writeDisk = () => {
-    try { fs.mkdirSync(dataDir, { recursive: true }); fs.writeFileSync(FILE + '.tmp', JSON.stringify(load())); fs.renameSync(FILE + '.tmp', FILE); } catch { /* kept in memory */ }
+    try {
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(FILE + '.tmp', JSON.stringify(load()), { mode: 0o600 });
+      fs.renameSync(FILE + '.tmp', FILE);
+      try { fs.chmodSync(FILE, 0o600); } catch { /* best effort */ }
+    } catch { /* kept in memory */ }
   };
   const save = () => {
     writeDisk();
@@ -192,10 +204,10 @@ export function createDriverStore(dataDir: string) {
       if (!new RegExp(`^\\d{${DRIVER_KEY_DIGITS}}$`).test(code) || device.length < 8) { fail(ip); return { ok: false, status: 401, error: 'That key is not right. Check the number and try again.' }; }
       const m = mac('code', code);
       let found: Driver | undefined;
-      for (const d of load()) if (crypto.timingSafeEqual(Buffer.from(d.codeMac, 'hex'), Buffer.from(m, 'hex'))) found = d;
+      for (const d of load()) if (safeHexEqual(d.codeMac, m)) found = d;
       if (!found || found.revokedAt || expired(found)) { fail(ip); return { ok: false, status: 401, error: found && found.revokedAt ? 'This key was cancelled. Ask your manager.' : found ? 'This key has expired. Ask your manager.' : 'That key is not right. Check the number and try again.' }; }
       const dm = mac('device', device);
-      if (found.deviceMac && found.deviceMac !== dm) return { ok: false, status: 403, error: 'This key is already used on another phone. Ask your manager to reset it.' };
+      if (found.deviceMac && !safeHexEqual(found.deviceMac, dm)) return { ok: false, status: 403, error: 'This key is already used on another phone. Ask your manager to reset it.' };
       const now = Date.now();
       let dirty = false;
       if (!found.deviceMac) { found.deviceMac = dm; found.deviceName = clean(deviceName, 40); found.firstLoginAt = new Date(now).toISOString(); dirty = true; }

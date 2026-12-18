@@ -40,7 +40,7 @@ console.log('B. every real agent is allowed and safe');
   let flushed = 0;
   const defs = buildRepairAgents({ dataDir: dir, imgDir: img, getShared: () => live, flushData: () => { flushed++; fs.writeFileSync(path.join(dir, 'store.json'), '{}'); fs.writeFileSync(path.join(dir, 'customers_orders.json'), '{}'); return true; }, email: emailFake, credentialsFileMissing: () => false, rewriteCredentials: () => {}, durable: () => null });
   ok(defs.every((a) => ACTIONS[a.action] && ACTIONS[a.action].level !== 'APPROVAL'), 'all ' + defs.length + ' agents use SAFE/READ actions only');
-  ok(defs.filter((a) => a.special).map((a) => a.id).join() === 'sentinel,solver,safemode,probe' && defs[0].id === 'sentinel' && defs[0].everyMs <= 30_000, 'special agents: sentinel (≤30 s), problem solver, safe mode keeper, reality checker');
+  ok(defs.filter((a) => a.special).map((a) => a.id).join() === 'sentinel,solver,safemode,probe,integrity' && defs[0].id === 'sentinel' && defs[0].everyMs <= 30_000, 'special agents: sentinel (≤30 s), problem solver, safe mode keeper, reality checker, integrity guard');
   const hub = createRepairHub({ jobsOk: () => true, now, agents: defs });
   t += 100_000;
   await hub.run('files'); ok(flushed === 1 && fs.existsSync(path.join(dir, 'store.json')), 'Data File Repair writes missing files back');

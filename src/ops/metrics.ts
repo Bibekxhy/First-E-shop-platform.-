@@ -15,7 +15,6 @@ const isHeavyNonShopLatencyRoute = (route: string): boolean =>
   || route.startsWith('/api/owner/mail/')
   || route === '/api/owner/nepal-trends'
   || route.startsWith('/api/ai-')
-  || route === '/api/visual-search'
   || route === '/api/chat'
   || route.startsWith('/api/chat/health')
   || route === '/api/reset'

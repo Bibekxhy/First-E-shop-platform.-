@@ -13,6 +13,9 @@ import {
   SharedCollectionSkeleton,
   StorefrontPageSkeleton,
 } from './components/SkeletonLoaders';
+import { CraftToastHost, PullToRefreshIndicator } from './components/CraftMotionPrimitives';
+import { usePullToRefresh } from './hooks/usePullToRefresh';
+import { pushCraftToast } from './utils/craftMotion';
 
 const StaffModals = lazyDefault(() => import('./components/StaffModals'));
 
@@ -27,7 +30,6 @@ const OrderConfirmModal = lazyNamed(() => import('./components/OrderConfirmModal
 const OrderManagementModal = lazyNamed(() => import('./components/OrderManagementModal'), 'OrderManagementModal');
 const ImageZoomModal = lazyNamed(() => import('./components/ImageZoomModal'), 'ImageZoomModal');
 const SlideMenuDrawer = lazyNamed(() => import('./components/SlideMenuDrawer'), 'SlideMenuDrawer');
-const HomeThemeModal = lazyNamed(() => import('./components/HomeThemeModal'), 'HomeThemeModal');
 const CustomerDirectChatModal = lazyNamed(() => import('./components/DirectMessageModal'), 'CustomerDirectChatModal');
 const ManagerMessageBoxModal = lazyNamed(() => import('./components/DirectMessageModal'), 'ManagerMessageBoxModal');
 const EditProfileModal = lazyNamed(() => import('./components/EditProfileModal'), 'EditProfileModal');
@@ -144,15 +146,6 @@ const hasSharedCategoryRoute = (): boolean => {
 
 const PortalLoadingFallback: React.FC = () => <StorefrontPageSkeleton />;
 
-const ThemeHost: React.FC = () => {
-  const { isThemeOpen, setIsThemeOpen, isOwnerLoggedIn } = useStore();
-  return isThemeOpen && isOwnerLoggedIn ? (
-    <Suspense fallback={<ModalLoadingSkeleton label="Loading theme settings" />}>
-      <HomeThemeModal onClose={() => setIsThemeOpen(false)} />
-    </Suspense>
-  ) : null;
-};
-
 /** Remembers how far down the page the person was and scrolls back there after a refresh (once the hub is on screen again). */
 const ScrollKeeper: React.FC = () => {
   const { currentScreen, activePortal, authChecked } = useStore();
@@ -251,7 +244,6 @@ const StoreRoot: React.FC = () => {
     zoomedImage,
     isSlideMenuOpen,
     isCategorySaleOpen,
-    isThemeOpen,
     isEditProfileOpen,
     editingItem,
     isStoreCustomizerOpen,
@@ -331,7 +323,6 @@ const StoreRoot: React.FC = () => {
     zoomedImage ||
     isSlideMenuOpen ||
     (isCategorySaleOpen && isOwnerLoggedIn) ||
-    (isThemeOpen && isOwnerLoggedIn) ||
     isEditProfileOpen ||
     editingItem ||
     (isStoreCustomizerOpen && isStaffSession) ||
@@ -381,13 +372,13 @@ const StoreRoot: React.FC = () => {
         setCurrentScreen('welcome');
       }
     } else if (activePortal === 'owner') {
-      if (!isOwnerLoggedIn && currentScreen === 'store') {
-        setCurrentScreen('welcome');
+      if (!isOwnerLoggedIn) {
+        if (currentScreen === 'store') setCurrentScreen('welcome');
         setActivePortal('customer');
       }
     } else if (activePortal === 'service') {
-      if (!isServiceLoggedIn && currentScreen === 'store') {
-        setCurrentScreen('welcome');
+      if (!isServiceLoggedIn) {
+        if (currentScreen === 'store') setCurrentScreen('welcome');
         setActivePortal('customer');
       }
     }
@@ -406,6 +397,26 @@ const StoreRoot: React.FC = () => {
     (activePortal === 'owner' && isOwnerLoggedIn) ||
     (activePortal === 'service' && isServiceLoggedIn);
 
+  const handlePullRefresh = React.useCallback(async () => {
+    try {
+      window.dispatchEvent(new CustomEvent('np-manual-sync'));
+      await new Promise((r) => window.setTimeout(r, 420));
+      pushCraftToast({
+        title: 'Store refreshed',
+        message: 'Catalog and orders are up to date',
+        tone: 'info',
+        durationMs: 2200
+      });
+    } catch {
+      /* ignore offline pull refresh errors */
+    }
+  }, []);
+
+  const pullToRefresh = usePullToRefresh({
+    enabled: currentScreen === 'store' && isPortalAllowed && !isModalActive,
+    onRefresh: handlePullRefresh
+  });
+
   const needsCustomerSetup = Boolean(
     currentCustomer &&
     isCustomerAuthenticated &&
@@ -414,6 +425,14 @@ const StoreRoot: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#e5e7eb] dark:bg-[#121316] text-slate-900 dark:text-slate-100 font-sans transition-colors duration-150 flex flex-col relative">
+      {/* Pull-to-Refresh Elastic Indicator (#21) */}
+      <PullToRefreshIndicator
+        pullOffset={pullToRefresh.pullOffset}
+        pullProgress={pullToRefresh.pullProgress}
+        isRefreshing={pullToRefresh.isRefreshing}
+      />
+      {/* Global Swipe-to-Dismiss Toast Stack (#12) */}
+      <CraftToastHost />
       {/* Real-time Order Notification Banner & Customer Inbox */}
       {isCustomerAuthenticated && (
         <>
@@ -472,7 +491,7 @@ const StoreRoot: React.FC = () => {
         const customerEffDark = Boolean(customerDecor?.forceDark || settings.theme === 'dark');
 
         return (
-          <div className={`flex-1 flex flex-col ${customerDecor?.forceDark ? 'dark' : ''}`}>
+          <div id="np-app-shell" className={`flex-1 flex flex-col ${customerDecor?.forceDark ? 'dark' : ''}`}>
             <Suspense fallback={<HeaderSkeleton />}>
               <StoreHeader />
             </Suspense>
@@ -560,7 +579,7 @@ const StoreRoot: React.FC = () => {
           <OrderManagementModal />
         </Suspense>
       )}
-      {isCustomerOrdersOpen && (
+      {isCustomerOrdersOpen && currentScreen === 'store' && activePortal === 'customer' && isCustomerAuthenticated && (
         <Suspense fallback={<ModalLoadingSkeleton label="Loading your orders" />}>
           <CustomerOrdersModal />
         </Suspense>
@@ -575,28 +594,27 @@ const StoreRoot: React.FC = () => {
           <SlideMenuDrawer />
         </Suspense>
       )}
-      <ThemeHost />
-      {isEditProfileOpen && (
+      {isEditProfileOpen && currentScreen === 'store' && ((activePortal === 'owner' && isOwnerLoggedIn) || (activePortal === 'customer' && isCustomerAuthenticated)) && (
         <Suspense fallback={<ModalLoadingSkeleton label="Loading profile settings" />}>
           <EditProfileModal />
         </Suspense>
       )}
-      {editingItem && (
+      {editingItem && isOwnerLoggedIn && activePortal === 'owner' && currentScreen === 'store' && (
         <Suspense fallback={<ModalLoadingSkeleton label="Loading product editor" />}>
           <EditProductModal />
         </Suspense>
       )}
-      {pendingDeleteProduct && (
+      {pendingDeleteProduct && isOwnerLoggedIn && activePortal === 'owner' && currentScreen === 'store' && (
         <Suspense fallback={<ModalLoadingSkeleton label="Loading confirmation" />}>
           <DeleteConfirmModal />
         </Suspense>
       )}
-      {isAddProductOpen && (
+      {isAddProductOpen && isOwnerLoggedIn && activePortal === 'owner' && currentScreen === 'store' && (
         <Suspense fallback={<ModalLoadingSkeleton label="Loading product uploader" />}>
           <AddProductModal />
         </Suspense>
       )}
-      {isAddGroupOpen && (
+      {isAddGroupOpen && isOwnerLoggedIn && activePortal === 'owner' && currentScreen === 'store' && (
         <Suspense fallback={<ModalLoadingSkeleton label="Loading group uploader" />}>
           <AddGroupProductModal />
         </Suspense>
@@ -611,7 +629,7 @@ const StoreRoot: React.FC = () => {
           <ServiceAuthModal />
         </Suspense>
       )}
-      {(isOwnerLoggedIn || isServiceLoggedIn) && (
+      {currentScreen === 'store' && activePortal === 'owner' && isOwnerLoggedIn && (
         <ChunkErrorBoundary silent storageKey="np_staff_chunk_reload">
           <Suspense fallback={null}>
             <StaffModals />
@@ -623,12 +641,12 @@ const StoreRoot: React.FC = () => {
           <ChatbotWidget />
         </Suspense>
       )}
-      {isCustomerChatOpen && (
+      {isCustomerChatOpen && currentScreen === 'store' && activePortal === 'customer' && isCustomerAuthenticated && (
         <Suspense fallback={<ModalLoadingSkeleton label="Loading messages" />}>
           <CustomerDirectChatModal />
         </Suspense>
       )}
-      {isManagerChatOpen && (
+      {isManagerChatOpen && currentScreen === 'store' && ((activePortal === 'owner' && isOwnerLoggedIn) || (activePortal === 'service' && isServiceLoggedIn)) && (
         <Suspense fallback={<ModalLoadingSkeleton label="Loading message box" />}>
           <ManagerMessageBoxModal />
         </Suspense>

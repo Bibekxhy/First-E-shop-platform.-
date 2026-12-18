@@ -17,7 +17,9 @@ import {
   formatMilestoneMessage,
   sendOrderTransitionPush,
   isOrderAlreadyPushed,
-  getPushStore
+  getPushStore,
+  isSafePushEndpoint,
+  isPrivateOrReservedIp
 } from '../src/push/serverPush.ts';
 
 const check = (label: string, ok: boolean) => {
@@ -227,6 +229,31 @@ try {
   const remainingEndpoints = (store.subscriptions['NP-100200'] || []).map((s) => s.endpoint);
   check('Expired endpoint with 410 status automatically pruned', !remainingEndpoints.includes(mockSub1.endpoint));
   check('Valid endpoint kept in store', remainingEndpoints.includes(mockSub2.endpoint));
+
+  // ── 6. SSRF Endpoint & Reserved-IP Protection ────────────────────────────────
+  const badEndpoints = [
+    'http://169.254.169.254/latest/meta-data/',
+    'http://127.0.0.1:3000/api/owner/customers',
+    'https://127.0.0.1/push',
+    'https://10.0.0.5/push',
+    'https://192.168.1.10/push',
+    'https://[::1]/push',
+    'https://localhost/push',
+    'https://metadata.google.internal/computeMetadata/v1/',
+    'https://service.internal/hook',
+    'https://user:pass@fcm.googleapis.com/fcm/send/abc',
+    'https://fcm.googleapis.com:8443/fcm/send/abc',
+    'http://fcm.googleapis.com/fcm/send/abc'
+  ];
+  for (const bad of badEndpoints) {
+    check(`SSRF blocked: ${bad}`, !isSafePushEndpoint(bad));
+    check(
+      `addSubscription rejects SSRF endpoint: ${bad}`,
+      !addSubscription('NP-100200', { endpoint: bad, keys: { p256dh: 'mock-p256dh-1', auth: 'mock-auth-1' } })
+    );
+  }
+  check('Valid public HTTPS push endpoint accepted', isSafePushEndpoint('https://fcm.googleapis.com/fcm/send/abc123'));
+  check('Private/reserved IPv4 & IPv6 detection works', isPrivateOrReservedIp('169.254.169.254') && isPrivateOrReservedIp('127.0.0.1') && isPrivateOrReservedIp('10.2.3.4') && isPrivateOrReservedIp('::1') && isPrivateOrReservedIp('::ffff:127.0.0.1') && !isPrivateOrReservedIp('142.250.190.46'));
 
   console.log('\nAll Web Push checks passed with 100% success!\n');
 } finally {

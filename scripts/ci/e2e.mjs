@@ -622,13 +622,6 @@ async function aiRoutesChecks() {
   r = await post('/api/customers/register', { profile: prof(phone, 'Ai Tester'), pin: '3846', email, emailCode: code });
   const C = r.j.token; ck('test customer signs up', !!C, JSON.stringify(r).slice(0, 100)); if (!C) return;
 
-  r = await post('/api/visual-search', { imageBase64: PNG });
-  ck('visual search: nobody signed in is refused', denied(r), String(r.status));
-  r = await post('/api/visual-search', { imageBase64: 'abc' }, { token: C });
-  ck('visual search: a broken image is refused (400) before anything else', r.status === 400, JSON.stringify(r).slice(0, 120));
-  r = await post('/api/visual-search', { imageBase64: PNG }, { token: C });
-  ck('visual search: a good image with no Gemini key says so (503)', r.status === 503, JSON.stringify(r).slice(0, 140));
-
   r = await post('/api/ai-classify-product', { imageBase64: PNG });
   ck('classify: nobody signed in is refused', denied(r), String(r.status));
   r = await post('/api/ai-classify-product', { imageBase64: PNG }, { token: C });

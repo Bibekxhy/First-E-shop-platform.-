@@ -28,15 +28,18 @@ export const GroupFloatingModal: React.FC = () => {
     setFloatingGroup,
     setOrderTargetItem,
     setZoomedImage,
+    currentScreen,
     activePortal,
     isOwnerLoggedIn,
+    isServiceLoggedIn,
     settings,
     getPriceInfo,
     addImagesToGroup,
     deleteChoiceFromGroup
   } = useStore();
 
-  const isOwner = activePortal === 'owner' || isOwnerLoggedIn;
+  const isOwner = currentScreen === 'store' && activePortal === 'owner' && isOwnerLoggedIn;
+  const isCustomerView = !isOwner && !(currentScreen === 'store' && activePortal === 'service' && isServiceLoggedIn);
   const [selectedChoiceId, setSelectedChoiceId] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
@@ -139,7 +142,7 @@ export const GroupFloatingModal: React.FC = () => {
     getHandlers: getChoiceLongPressHandlers
   } = useLongPress<string>(
     (choiceId) => {
-      if (activePortal !== 'customer') return;
+      if (!isCustomerView) return;
       const choice = allClothingChoices.find((c) => c.id === choiceId);
       if (!choice) return;
       const itImages =
@@ -164,7 +167,7 @@ export const GroupFloatingModal: React.FC = () => {
       delayMs: 420,
       moveTolerancePx: 10,
       ignoreInteractiveChildren: true,
-      enabled: Boolean(floatingGroup) && activePortal === 'customer' && !isOwner
+      enabled: Boolean(floatingGroup) && isCustomerView
     }
   );
 
@@ -613,7 +616,7 @@ export const GroupFloatingModal: React.FC = () => {
                     )}
 
                     {/* Customer: Order this choice */}
-                    {activePortal === 'customer' && (
+                    {isCustomerView && (
                       currentChoice?.item?.isOutOfStock ? (
                         <div className="mt-2 py-2 px-4 bg-slate-200 dark:bg-slate-800 text-rose-600 dark:text-rose-400 font-extrabold text-xs uppercase tracking-wider rounded-lg border border-slate-300 dark:border-slate-700 flex items-center justify-center gap-1.5 mx-auto sm:mx-0">
                           <span>Out of Stock</span>
@@ -715,7 +718,7 @@ export const GroupFloatingModal: React.FC = () => {
                         </div>
 
                         {/* Customer: Order choice button */}
-                        {activePortal === 'customer' && (
+                        {isCustomerView && (
                           <button
                             type="button"
                             onClick={(e) => {

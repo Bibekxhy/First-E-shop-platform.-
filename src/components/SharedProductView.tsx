@@ -8,7 +8,6 @@ import {
   Share2,
   ShoppingCart,
   AlertTriangle,
-  Store,
   Check,
   Star,
   Truck,
@@ -397,7 +396,13 @@ export const SharedProductView: React.FC = () => {
           </button>
 
           <div className="flex items-center gap-2 min-w-0">
-            <Store size={15} className="text-emerald-600 shrink-0" />
+            <img
+              src="/assets/brand-icon-192.png"
+              alt={effectiveSettings.shopName}
+              width={24}
+              height={24}
+              className="w-6 h-6 rounded-md object-contain bg-[#faf9f4] border border-slate-200 dark:border-slate-700 shrink-0"
+            />
             <span className="text-xs sm:text-sm font-extrabold tracking-tight truncate">
               {effectiveSettings.shopName}
             </span>

@@ -77,7 +77,7 @@ export const checkCategorySale = (raw: unknown): Checked<CategorySale | undefine
       if (count >= 500) break;
       if (!pid || pid.length > 120) continue;
       const n = Number(qty);
-      if (Number.isFinite(n) && Number.isInteger(n) && n >= 1 && n <= 99) {
+      if (Number.isFinite(n) && Number.isInteger(n) && n >= 1 && n <= 999) {
         cleaned[pid] = n;
         count++;
       }

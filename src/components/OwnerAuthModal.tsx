@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { EmailErrorBanner } from './EmailErrorBanner';
 import { buildClientErrorDetail, type ParsedSmtpError } from '../ops/smtpErrorParser';
 import { useStore, type OwnerApprovalPending } from '../context/StoreContext';
 import { OwnerApprovalPanel } from './OwnerApprovalPanel';
+import { useInputDissolveClear } from '../hooks/useInputDissolveClear';
 import { X, Shield, Lock, User, Mail, Check, KeyRound, Send, Eye, EyeOff } from 'lucide-react';
 
 export const OwnerAuthModal: React.FC = () => {
@@ -22,6 +23,7 @@ export const OwnerAuthModal: React.FC = () => {
   const [showPass, setShowPass] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [errorDetail, setErrorDetail] = useState<ParsedSmtpError | null>(null);
+  const [errorShakeTick, setErrorShakeTick] = useState(0);
   const [successMsg, setSuccessMsg] = useState('');
 
   // Password Recovery / Reset Email states
@@ -31,6 +33,35 @@ export const OwnerAuthModal: React.FC = () => {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const ownerIdInputRef = useRef<HTMLInputElement | null>(null);
+  const recoveryInputRef = useRef<HTMLInputElement | null>(null);
+
+  const ownerIdDissolve = useInputDissolveClear({
+    value: ownerIdInput,
+    onClear: () => {
+      setOwnerIdInput('');
+      setErrorMsg('');
+      setErrorDetail(null);
+    },
+    inputRef: ownerIdInputRef
+  });
+
+  const recoveryDissolve = useInputDissolveClear({
+    value: recoveryInput,
+    onClear: () => {
+      setRecoveryInput('');
+      setErrorMsg('');
+      setErrorDetail(null);
+    },
+    inputRef: recoveryInputRef
+  });
+
+  const triggerError = (msg: string, detail: ParsedSmtpError | null = null) => {
+    setErrorMsg(msg);
+    setErrorDetail(detail);
+    setErrorShakeTick((n) => n + 1);
+  };
 
   const clearErrors = () => {
     setErrorMsg('');
@@ -67,6 +98,10 @@ export const OwnerAuthModal: React.FC = () => {
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     clearErrors();
+    if (!ownerIdInput.trim() || !passwordInput.trim()) {
+      triggerError('Please enter both your Owner ID/Phone and Password.');
+      return;
+    }
     setIsSubmitting(true);
     try {
       const res = await loginOwner(passwordInput, ownerIdInput);
@@ -74,10 +109,10 @@ export const OwnerAuthModal: React.FC = () => {
       if (res.success) {
         completeLogin();
       } else {
-        setErrorMsg(res.error || 'Incorrect Owner ID/Phone or Password. Please verify your credentials.');
+        triggerError(res.error || 'Incorrect Owner ID/Phone or Password. Please verify your credentials.');
       }
     } catch {
-      setErrorMsg('Network error communicating with authentication server.');
+      triggerError('Network error communicating with authentication server.');
     } finally {
       setIsSubmitting(false);
     }
@@ -90,7 +125,7 @@ export const OwnerAuthModal: React.FC = () => {
     const cleanInput = recoveryInput.trim().toLowerCase();
 
     if (!cleanInput || !cleanInput.includes('@') || !cleanInput.includes('.')) {
-      setErrorMsg('Please enter a valid email address.');
+      triggerError('Please enter a valid email address.');
       return;
     }
 
@@ -106,8 +141,8 @@ export const OwnerAuthModal: React.FC = () => {
         const msg = data?.error || (res.status >= 500
           ? `Server returned HTTP ${res.status} while trying to connect to the email service.`
           : 'Failed to dispatch verification code. Please check your details and try again.');
-        setErrorMsg(msg);
-        setErrorDetail(
+        triggerError(
+          msg,
           buildClientErrorDetail({
             status: res.status,
             data,
@@ -129,8 +164,8 @@ export const OwnerAuthModal: React.FC = () => {
       }
     } catch {
       const msg = 'Could not reach the shop server to send the verification email.';
-      setErrorMsg(msg);
-      setErrorDetail(
+      triggerError(
+        msg,
         buildClientErrorDetail({
           status: 0,
           data: null,
@@ -149,7 +184,7 @@ export const OwnerAuthModal: React.FC = () => {
     clearErrors();
     const cleanCode = verifyCode.trim();
     if (!cleanCode || cleanCode.length !== 6) {
-      setErrorMsg('Please enter the complete 6-digit verification code.');
+      triggerError('Please enter the complete 6-digit verification code.');
       return;
     }
 
@@ -166,7 +201,7 @@ export const OwnerAuthModal: React.FC = () => {
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.ok) {
-        setErrorMsg(data?.error || 'Incorrect verification code. Please check your email and try again.');
+        triggerError(data?.error || 'Incorrect verification code. Please check your email and try again.');
         return;
       }
 
@@ -177,8 +212,8 @@ export const OwnerAuthModal: React.FC = () => {
       setSuccessMsg('Code verified! Enter your new owner password below.');
     } catch {
       const msg = 'Could not reach the shop server during code verification.';
-      setErrorMsg(msg);
-      setErrorDetail(
+      triggerError(
+        msg,
         buildClientErrorDetail({
           status: 0,
           data: null,
@@ -196,11 +231,11 @@ export const OwnerAuthModal: React.FC = () => {
     e.preventDefault();
     clearErrors();
     if (newPassword.trim().length < 8) {
-      setErrorMsg('New password must be at least 8 characters long.');
+      triggerError('New password must be at least 8 characters long.');
       return;
     }
     if (newPassword.trim() !== confirmPassword.trim()) {
-      setErrorMsg('New password and confirm password do not match.');
+      triggerError('New password and confirm password do not match.');
       return;
     }
 
@@ -217,7 +252,7 @@ export const OwnerAuthModal: React.FC = () => {
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.ok) {
-        setErrorMsg(data?.error || 'Failed to reset password.');
+        triggerError(data?.error || 'Failed to reset password.');
         return;
       }
 
@@ -232,8 +267,8 @@ export const OwnerAuthModal: React.FC = () => {
       }, 1500);
     } catch {
       const msg = 'Could not reach the shop server while saving the new password.';
-      setErrorMsg(msg);
-      setErrorDetail(
+      triggerError(
+        msg,
         buildClientErrorDetail({
           status: 0,
           data: null,
@@ -304,12 +339,13 @@ export const OwnerAuthModal: React.FC = () => {
         </div>
 
         {(errorMsg || errorDetail) && (
-          <EmailErrorBanner
-            errorText={errorMsg}
-            detail={errorDetail}
-            kind="owner"
-            className="mb-4"
-          />
+          <div key={`owner-modal-err-${errorShakeTick}`} className="np-owner-error-shake mb-4">
+            <EmailErrorBanner
+              errorText={errorMsg}
+              detail={errorDetail}
+              kind="owner"
+            />
+          </div>
         )}
 
         {successMsg && (
@@ -333,25 +369,58 @@ export const OwnerAuthModal: React.FC = () => {
           />
         )}
         {step === 'login' && !pending && (
-          <form onSubmit={handleLoginSubmit} autoComplete="off" className="space-y-3.5 text-left">
+          <form onSubmit={handleLoginSubmit} noValidate autoComplete="off" className="space-y-3.5 text-left">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 uppercase tracking-wide">
                 Owner ID or Registered Phone *
               </label>
-              <div className="relative">
+              <div
+                key={`modal-owner-id-${errorMsg ? errorShakeTick : 0}`}
+                className={`relative ${errorMsg ? 'np-owner-error-shake' : ''}`}
+              >
                 <input
+                  ref={ownerIdInputRef}
                   type="text"
                   required
                   value={ownerIdInput}
-                  onChange={(e) => setOwnerIdInput(e.target.value)}
+                  onChange={(e) => {
+                    ownerIdDissolve.cancelDissolve();
+                    setOwnerIdInput(e.target.value);
+                    if (errorMsg) clearErrors();
+                  }}
                   autoComplete="off"
                   autoCorrect="off"
                   autoCapitalize="none"
                   spellCheck={false}
                   data-lpignore="true"
-                  className="w-full px-3 py-2 pl-9 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono"
+                  aria-invalid={Boolean(errorMsg)}
+                  className={`w-full px-3 py-2 pl-9 pr-9 text-sm bg-slate-50 dark:bg-slate-800 border rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 font-mono transition-colors ${
+                    errorMsg
+                      ? 'border-rose-400 dark:border-rose-500/80 focus:ring-rose-500/30'
+                      : 'border-slate-300 dark:border-slate-700 focus:ring-amber-500'
+                  }`}
                 />
+                {ownerIdDissolve.dissolvingText && (
+                  <span
+                    aria-hidden="true"
+                    className="np-input-dissolve-ghost pointer-events-none select-none absolute inset-y-0 left-9 right-9 flex items-center text-sm font-mono text-slate-900 dark:text-white truncate"
+                  >
+                    {ownerIdDissolve.dissolvingText}
+                  </span>
+                )}
                 <User size={16} className="absolute left-3 top-2.5 text-slate-400" />
+                {(ownerIdInput || ownerIdDissolve.isClearing) && (
+                  <button
+                    type="button"
+                    onClick={ownerIdDissolve.triggerClear}
+                    aria-label="Clear Owner ID"
+                    className={`absolute right-2 top-1.5 w-6 h-6 rounded-md flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer transition-colors ${
+                      ownerIdDissolve.isClearing ? 'np-clear-btn-dissolve pointer-events-none' : 'np-clear-btn-in'
+                    }`}
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -359,16 +428,27 @@ export const OwnerAuthModal: React.FC = () => {
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 uppercase tracking-wide">
                 Owner Password
               </label>
-              <div className="relative">
+              <div
+                key={`modal-owner-pw-${errorMsg ? errorShakeTick : 0}`}
+                className={`relative ${errorMsg ? 'np-owner-error-shake' : ''}`}
+              >
                 <input
                   type={showPass ? 'text' : 'password'}
                   required
                   placeholder="Enter owner password"
                   value={passwordInput}
-                  onChange={(e) => setPasswordInput(e.target.value)}
+                  onChange={(e) => {
+                    setPasswordInput(e.target.value);
+                    if (errorMsg) clearErrors();
+                  }}
                   autoComplete="new-password"
                   data-lpignore="true"
-                  className="w-full px-3 py-2 pl-9 pr-10 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  aria-invalid={Boolean(errorMsg)}
+                  className={`w-full px-3 py-2 pl-9 pr-10 text-sm bg-slate-50 dark:bg-slate-800 border rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 transition-colors ${
+                    errorMsg
+                      ? 'border-rose-400 dark:border-rose-500/80 focus:ring-rose-500/30'
+                      : 'border-slate-300 dark:border-slate-700 focus:ring-amber-500'
+                  }`}
                 />
                 <Lock size={16} className="absolute left-3 top-2.5 text-slate-400" />
                 <button
@@ -410,20 +490,53 @@ export const OwnerAuthModal: React.FC = () => {
 
         {/* STEP: FORGOT PASSWORD (RESET EMAIL) */}
         {step === 'forgot' && (
-          <form onSubmit={handleForgotSubmit} className="space-y-3.5 text-left">
+          <form onSubmit={handleForgotSubmit} noValidate className="space-y-3.5 text-left">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Registered Reset Email Address *
               </label>
-              <div className="relative">
+              <div
+                key={`modal-recovery-email-${errorMsg ? errorShakeTick : 0}`}
+                className={`relative ${errorMsg ? 'np-owner-error-shake' : ''}`}
+              >
                 <input
+                  ref={recoveryInputRef}
                   type="text"
                   required
                   value={recoveryInput}
-                  onChange={(e) => setRecoveryInput(e.target.value)}
-                  className="w-full px-3 py-2 pl-9 text-xs sm:text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  onChange={(e) => {
+                    recoveryDissolve.cancelDissolve();
+                    setRecoveryInput(e.target.value);
+                    if (errorMsg) clearErrors();
+                  }}
+                  aria-invalid={Boolean(errorMsg)}
+                  className={`w-full px-3 py-2 pl-9 pr-9 text-xs sm:text-sm bg-slate-50 dark:bg-slate-800 border rounded-xl text-slate-900 dark:text-white transition-colors ${
+                    errorMsg
+                      ? 'border-rose-400 dark:border-rose-500/80'
+                      : 'border-slate-300 dark:border-slate-700'
+                  }`}
                 />
+                {recoveryDissolve.dissolvingText && (
+                  <span
+                    aria-hidden="true"
+                    className="np-input-dissolve-ghost pointer-events-none select-none absolute inset-y-0 left-9 right-9 flex items-center text-xs sm:text-sm text-slate-900 dark:text-white truncate"
+                  >
+                    {recoveryDissolve.dissolvingText}
+                  </span>
+                )}
                 <Mail size={15} className="absolute left-3 top-2.5 text-slate-400" />
+                {(recoveryInput || recoveryDissolve.isClearing) && (
+                  <button
+                    type="button"
+                    onClick={recoveryDissolve.triggerClear}
+                    aria-label="Clear email address"
+                    className={`absolute right-2 top-1.5 w-6 h-6 rounded-md flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer transition-colors ${
+                      recoveryDissolve.isClearing ? 'np-clear-btn-dissolve pointer-events-none' : 'np-clear-btn-in'
+                    }`}
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </button>
+                )}
               </div>
               <p className="text-[11px] text-slate-400 mt-1">
                 Enter the Reset Email configured in your Owner Hub.

@@ -970,33 +970,102 @@ export function isNewYearDecorId(id?: string | null): boolean {
 }
 
 /**
- * Celebratory festivals and greeting occasions where prefixing "Happy" on hanging banners
- * is natural. Excludes shopping sales, seasons, and non-greeting promos (e.g. Black Friday,
- * Winter Sale, Summer / Monsoon Sale, Mega Clearance, Wedding Season, Anniversary / Grand Offer).
+ * Explicit, culturally and grammatically appropriate default hanging-board titles
+ * and fallback sublabels for every decoration theme.
+ * "Happy" is used only where natural; traditional greetings like "Merry Christmas"
+ * and "Eid Mubarak" are respected, and promotional/seasonal events never force "Happy".
  */
-const HAPPY_PREFIX_DECOR_IDS: ReadonlySet<string> = new Set([
-  'dashain',
-  'tihar',
-  'teej',
-  'holi',
-  'nepali-new-year',
-  'lhosar',
-  'chhath',
-  'maghe-sankranti',
-  'maha-shivaratri',
-  'buddha-jayanti',
-  'eid',
-  'christmas',
-  'english-new-year',
-  'valentines',
-  'mothers-day',
-  'fathers-day',
-]);
+const THEME_DEFAULT_COPY: Readonly<Record<string, { greeting: string; sublabel: string }>> = {
+  default: { greeting: 'General Shopping / Sale', sublabel: 'Standard Look' },
+  // 12 Festivals
+  dashain: { greeting: 'Happy Dashain', sublabel: 'Festive Edition' },
+  tihar: { greeting: 'Happy Tihar', sublabel: 'Festive Edition' },
+  teej: { greeting: 'Happy Teej', sublabel: 'Festive Edition' },
+  holi: { greeting: 'Happy Holi', sublabel: 'Festive Edition' },
+  'nepali-new-year': { greeting: 'Happy Nepali New Year', sublabel: 'Festive Edition' },
+  lhosar: { greeting: 'Happy Lhosar', sublabel: 'Festive Edition' },
+  chhath: { greeting: 'Happy Chhath Parva', sublabel: 'Festive Edition' },
+  'maghe-sankranti': { greeting: 'Happy Maghe Sankranti', sublabel: 'Festive Edition' },
+  'maha-shivaratri': { greeting: 'Happy Maha Shivaratri', sublabel: 'Festive Edition' },
+  'buddha-jayanti': { greeting: 'Happy Buddha Jayanti', sublabel: 'Festive Edition' },
+  eid: { greeting: 'Eid Mubarak', sublabel: 'Festive Edition' },
+  christmas: { greeting: 'Merry Christmas', sublabel: 'Festive Edition' },
+  // 10 Shopping, Occasion & Offer Events
+  'english-new-year': { greeting: 'Happy New Year', sublabel: 'Celebration Edition' },
+  valentines: { greeting: "Happy Valentine's Day", sublabel: 'Special Edition' },
+  'mothers-day': { greeting: "Happy Mother's Day", sublabel: 'Special Edition' },
+  'fathers-day': { greeting: "Happy Father's Day", sublabel: 'Special Edition' },
+  'black-friday': { greeting: 'Black Friday', sublabel: 'Special Edition' },
+  'wedding-season': { greeting: 'Wedding Season', sublabel: 'Bridal & Festive Collection' },
+  'winter-sale': { greeting: 'Winter Sale', sublabel: 'Seasonal Edition' },
+  'summer-monsoon': { greeting: 'Summer / Monsoon Sale', sublabel: 'Seasonal Edition' },
+  'mega-clearance': { greeting: 'Mega Clearance', sublabel: 'Limited Offer' },
+  anniversary: { greeting: 'Anniversary Grand Offer', sublabel: 'Celebration Offer' },
+};
+
+const normalizeTitleForCompare = (value: string): string =>
+  value
+    .trim()
+    .toLowerCase()
+    .replace(/\s+\b(?:19|20)\d{2}\b$/i, '')
+    .replace(/\s+/g, ' ');
+
+const THEME_ALIAS_SETS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
+  PAGE_DECOR_THEMES.map((t) => {
+    const copy = THEME_DEFAULT_COPY[t.id];
+    const aliases = new Set<string>();
+    const add = (s?: string) => {
+      if (!s) return;
+      const n = normalizeTitleForCompare(s);
+      if (n) aliases.add(n);
+    };
+    add(t.name);
+    add(t.shortName);
+    add(copy?.greeting);
+    if (t.id !== 'default') {
+      add(`Happy ${t.shortName}`);
+      add(`Happy ${t.name}`);
+    }
+    if (t.id === 'christmas') {
+      add('Merry Christmas');
+      add('Happy Christmas');
+    } else if (t.id === 'eid') {
+      add('Eid Mubarak');
+      add('Happy Eid');
+    } else if (t.id === 'tihar') {
+      add('Happy Deepawali');
+      add('Happy Diwali');
+      add('Happy Tihar / Deepawali');
+    } else if (t.id === 'holi') {
+      add('Happy Fagu Purnima');
+      add('Happy Holi / Fagu Purnima');
+    }
+    return [t.id, aliases];
+  })
+);
+
+/**
+ * Returns true if a saved customTitle matches another theme's standard name or greeting
+ * (preventing leftover titles like "Merry Christmas" from leaking when Dashain is selected).
+ */
+export function isForeignThemeGreeting(title: string, activeThemeId: string): boolean {
+  const norm = normalizeTitleForCompare(title);
+  if (!norm) return false;
+  const activeAliases = THEME_ALIAS_SETS.get(activeThemeId);
+  if (activeAliases?.has(norm)) return false;
+  for (const [id, aliases] of THEME_ALIAS_SETS.entries()) {
+    if (id === 'default' || id === activeThemeId) continue;
+    if (aliases.has(norm)) return true;
+  }
+  return false;
+}
 
 export function getDefaultHangingBarTitle(theme: PageDecorTheme): string {
-  const base = theme.shortName;
-  if (!HAPPY_PREFIX_DECOR_IDS.has(theme.id)) return base;
-  return /^happy\b/i.test(base) ? base : `Happy ${base}`;
+  return THEME_DEFAULT_COPY[theme.id]?.greeting || theme.shortName;
+}
+
+export function getDefaultHangingBarSublabel(theme: PageDecorTheme): string {
+  return THEME_DEFAULT_COPY[theme.id]?.sublabel || (theme.category === 'festival' ? 'Festive Edition' : 'Special Edition');
 }
 
 export function formatHangingBarTitle(
@@ -1004,8 +1073,9 @@ export function formatHangingBarTitle(
   customTitle?: string,
   customYear?: string
 ): string {
-  const trimmedCustom = (customTitle || '').trim();
-  const baseName = trimmedCustom || getDefaultHangingBarTitle(theme);
+  const rawCustom = (customTitle || '').trim();
+  const safeCustom = rawCustom && !isForeignThemeGreeting(rawCustom, theme.id) ? rawCustom : '';
+  const baseName = safeCustom || getDefaultHangingBarTitle(theme);
   const cleanYear = theme.supportsCustomYear ? (customYear || '').trim() : '';
   if (cleanYear && !baseName.includes(cleanYear)) {
     return `${baseName} ${cleanYear}`;
@@ -1031,11 +1101,15 @@ export function sanitizePageDecor(raw: unknown): PageDecorSettings {
   const rawYear = typeof obj.customYear === 'string' ? obj.customYear.replace(/[^\dA-Za-z\s/-]/g, '').trim().slice(0, 12) : '';
   const customYear = theme.supportsCustomYear ? rawYear : '';
 
-  // Optional custom display title (max 40 chars)
-  const customTitle =
+  // Optional custom display title (max 40 chars); cleared on Default or if it belongs to a different preset
+  const rawCustomTitle =
     typeof obj.customTitle === 'string'
       ? obj.customTitle.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 40)
       : '';
+  const customTitle =
+    theme.id === 'default' || isForeignThemeGreeting(rawCustomTitle, theme.id)
+      ? ''
+      : rawCustomTitle;
 
   return {
     themeId: theme.id,
@@ -1101,9 +1175,9 @@ export interface ResolvedPageDecor {
   forceDark: boolean;
   /** Effective particle animation level ('off' when not active) */
   effectLevel: PageDecorEffectLevel;
-  /** Main festival/offer title for hanging bars (customTitle > theme.shortName, with customYear appended if New Year) */
+  /** Main festival/offer title for hanging bars (customTitle > theme default greeting, with customYear appended if New Year) */
   barTitle: string;
-  /** Secondary concise label for hanging bar (e.g. "20% OFF" or "Rs. 999/- Only" or theme tagline) */
+  /** Secondary concise label for hanging bar (e.g. "20% OFF" or "Rs. 999/- Only" or theme edition label) */
   barSublabel: string;
   /** Custom year string if active on a New Year preset */
   displayYear: string;
@@ -1140,7 +1214,7 @@ export function resolvePageDecor(
   }
 
   const discountSummary = getActiveDiscountSummaryLabel(settings, now);
-  const barSublabel = discountSummary || (active ? 'Festive Edition' : '');
+  const barSublabel = discountSummary || (active ? getDefaultHangingBarSublabel(theme) : '');
 
   const activeTheme = active ? theme : PAGE_DECOR_THEMES[0];
   const hasHeaderBg = active || isDiscountLive;

@@ -1,13 +1,25 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useStore } from '../context/StoreContext';
-import { AlertTriangle, Check, X, CheckCircle2, Tag } from 'lucide-react';
+import { AlertTriangle, Check, X, CheckCircle2, Tag, Trash2 } from 'lucide-react';
+import { HoldConfirmButton, MorphActionButton } from './CraftMotionPrimitives';
+import {
+  consumeModalOriginStyle,
+  dispatchCardCollapse,
+  pushCraftToast
+} from '../utils/craftMotion';
 
 export const DeleteConfirmModal: React.FC = () => {
   const { pendingDeleteProduct, setPendingDeleteProduct, confirmDeleteProduct } = useStore();
   const [isConfirmed, setIsConfirmed] = useState<boolean>(false);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorShakeTick, setErrorShakeTick] = useState<number>(0);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  const originStyle = useMemo(
+    () => (pendingDeleteProduct ? consumeModalOriginStyle() : undefined),
+    [pendingDeleteProduct?.id]
+  );
 
   useEffect(() => {
     setIsConfirmed(false);
@@ -31,15 +43,17 @@ export const DeleteConfirmModal: React.FC = () => {
     setIsConfirmed(true);
   };
 
-  const handleSaveDelete = async () => {
-    if (isDeleting || !isConfirmed) return;
+  const executeDelete = async () => {
+    if (isDeleting || !pendingDeleteProduct) return;
+
+    const targetId = pendingDeleteProduct.id;
+    const targetName = pendingDeleteProduct.name;
 
     setIsDeleting(true);
     setErrorMessage(null);
     setSuccessMessage(null);
 
     try {
-      // 1. Send verification to backend API (include auth token + credentials for iframe contexts)
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       try {
         const tok = sessionStorage.getItem('np_session_token');
@@ -50,7 +64,7 @@ export const DeleteConfirmModal: React.FC = () => {
         headers,
         credentials: 'include',
         body: JSON.stringify({
-          productId: pendingDeleteProduct.id
+          productId: targetId
         })
       });
 
@@ -60,22 +74,35 @@ export const DeleteConfirmModal: React.FC = () => {
         throw new Error(data?.error || 'Server validation failed for product deletion.');
       }
 
-      // 2. Perform authoritative database removal and synchronization
+      // Trigger card collapse transition in Owner Hub grid right before removing from store
+      dispatchCardCollapse(targetId);
+      await new Promise((r) => window.setTimeout(r, 180));
+
       const res = confirmDeleteProduct();
       if (!res.success) {
         throw new Error(res.error || 'Failed to remove product from inventory database.');
       }
 
-      // 3. Show success confirmation before closing
-      setSuccessMessage('✓ Product deleted and saved across hubs.');
+      setSuccessMessage('Product deleted and saved across hubs.');
+      pushCraftToast({
+        title: 'Product removed',
+        message: targetName,
+        tone: 'success'
+      });
       setTimeout(() => {
         handleCancel();
-      }, 700);
+      }, 520);
     } catch (err: any) {
       console.error('Product deletion error:', err);
       setErrorMessage(err?.message || 'An unexpected error occurred during product deletion.');
+      setErrorShakeTick((n) => n + 1);
       setIsDeleting(false);
     }
+  };
+
+  const handleSaveDelete = async () => {
+    if (!isConfirmed) return;
+    await executeDelete();
   };
 
   return (
@@ -87,7 +114,8 @@ export const DeleteConfirmModal: React.FC = () => {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-red-200 dark:border-red-900/60 overflow-hidden cursor-default"
+        style={originStyle}
+        className="np-modal-origin-in w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-red-200 dark:border-red-900/60 overflow-hidden cursor-default"
         role="dialog"
         aria-modal="true"
         aria-labelledby="delete-product-title"
@@ -175,7 +203,10 @@ export const DeleteConfirmModal: React.FC = () => {
 
           {/* Error Message if Deletion Failed */}
           {errorMessage && (
-            <div className="p-3 bg-red-100 dark:bg-red-950 border border-red-300 dark:border-red-800 rounded-xl text-xs text-red-700 dark:text-red-300 font-semibold animate-in fade-in">
+            <div
+              key={`del-err-${errorShakeTick}`}
+              className="np-owner-error-shake p-3 bg-red-100 dark:bg-red-950 border border-red-300 dark:border-red-800 rounded-xl text-xs text-red-700 dark:text-red-300 font-semibold"
+            >
               {errorMessage}
             </div>
           )}
@@ -188,38 +219,51 @@ export const DeleteConfirmModal: React.FC = () => {
             </div>
           )}
 
-          {/* Action Buttons: Cancel -> Confirm -> Save */}
-          <div className="pt-2 flex items-center justify-end gap-2.5">
+          {/* Action Buttons: Cancel · Hold to Delete (fast path) · Confirm -> Save */}
+          <div className="pt-2 flex flex-wrap items-center justify-end gap-2">
             <button
               type="button"
               onClick={handleCancel}
               disabled={isDeleting}
-              className="px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-300 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl cursor-pointer transition-colors"
+              className="px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-300 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl cursor-pointer transition-colors"
             >
               Cancel
             </button>
 
             {!isConfirmed ? (
-              <button
-                type="button"
-                onClick={handleConfirmStep}
-                data-testid="delete-confirm-step-btn"
-                className="px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 active:scale-95 rounded-xl shadow-sm transition-all flex items-center gap-1.5 cursor-pointer"
-              >
-                <Check size={14} />
-                <span>Confirm</span>
-              </button>
+              <>
+                <HoldConfirmButton
+                  label="Hold to Delete"
+                  holdingLabel="Keep holding…"
+                  confirmingLabel="Deleting…"
+                  icon={<Trash2 size={13} />}
+                  onConfirm={executeDelete}
+                  disabled={isDeleting}
+                  data-testid="delete-hold-confirm-btn"
+                  className="px-3.5 py-2 text-xs shadow-sm"
+                />
+                <button
+                  type="button"
+                  onClick={handleConfirmStep}
+                  data-testid="delete-confirm-step-btn"
+                  className="px-3.5 py-2 text-xs font-bold text-red-700 dark:text-red-300 bg-red-50 hover:bg-red-100 dark:bg-red-950/60 dark:hover:bg-red-900/60 border border-red-200 dark:border-red-800 active:scale-95 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Check size={14} />
+                  <span>Confirm</span>
+                </button>
+              </>
             ) : (
-              <button
-                type="button"
+              <MorphActionButton
+                phase={successMessage ? 'success' : isDeleting ? 'loading' : 'idle'}
+                idleLabel="Save"
+                loadingLabel="Saving…"
+                successLabel="Deleted"
+                idleIcon={<Check size={14} />}
                 onClick={handleSaveDelete}
                 disabled={isDeleting}
                 data-testid="delete-save-step-btn"
-                className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 rounded-xl shadow-sm transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ring-2 ring-emerald-500/30"
-              >
-                <Check size={14} />
-                <span>{isDeleting ? 'Saving...' : 'Save'}</span>
-              </button>
+                className="px-4 py-2 text-xs text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm ring-2 ring-emerald-500/30"
+              />
             )}
           </div>
         </div>

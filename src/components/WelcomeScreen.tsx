@@ -412,8 +412,9 @@ export const WelcomeScreen: React.FC = () => {
                           <LazyProductImage
                             src={thumb}
                             alt={item.name}
+                            thumbWidth={320}
                             eager={idx < 4}
-                            fetchPriority={idx < 2 ? 'high' : 'auto'}
+                            fetchPriority={idx < 4 ? 'high' : 'auto'}
                             wrapperClassName="w-full h-full"
                             className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                           />

@@ -15,9 +15,21 @@ export interface ProductImageLike {
 
 const GENERIC_PLACEHOLDER_PATHS = [
   '/assets/product-fallback.svg',
+  '/assets/logo-32.png',
+  '/assets/logo-48.png',
   '/assets/logo-192.png',
   '/assets/logo-512.png',
+  '/assets/logo-maskable-512.png',
+  '/assets/apple-touch-icon.png',
+  '/assets/brand-icon-32.png',
+  '/assets/brand-icon-48.png',
+  '/assets/brand-icon-192.png',
+  '/assets/brand-icon-512.png',
+  '/assets/brand-icon-maskable-512.png',
+  '/assets/brand-apple-touch-icon.png',
+  '/assets/notification-badge.png',
   '/favicon.ico',
+  '/brand-favicon.ico',
   'product-fallback.svg'
 ];
 

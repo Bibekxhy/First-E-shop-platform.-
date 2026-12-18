@@ -10,8 +10,14 @@ import crypto from 'crypto';
 /** Everything the routes need from server.ts (loosely typed on purpose in this first pass). */
 export type AuthRoutesDeps = Record<string, any>;
 
+const safeHashEqual = (a: string, b: string): boolean => {
+  const ba = Buffer.from(String(a || ''), 'utf8');
+  const bb = Buffer.from(String(b || ''), 'utf8');
+  return ba.length > 0 && ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+};
+
 export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
-  const { digitsOf, guardIds, loginGuard, lockedReply, getCredentials, shared, samePhone, nudgeSentinelNow, noteHubSignIn, createSession, setSessionCookie, getSessionFromRequest, sessions, persistSessions, clearSessionCookie, wasReplaced, wasBlacklistedReason, publicCustomer, emailVerificationCodes, noteWrongCode, requireRole, saveCredentials, persistShared, isCustomerBlacklisted, getBlacklistInfo, blacklistedTokenInfo, persistBlacklistedTokens, BLACKLIST_BLOCK_MSG, requireNotBlacklisted, findCustomerByNumber } = deps;
+  const { digitsOf, guardIds, loginGuard, lockedReply, getCredentials, shared, samePhone, nudgeSentinelNow, noteHubSignIn, createSession, setSessionCookie, getSessionFromRequest, sessions, persistSessions, clearSessionCookie, wasReplaced, wasBlacklistedReason, publicCustomer, emailVerificationCodes, codeCheckBlocked, noteWrongCode, requireRole, saveCredentials, persistShared, isCustomerBlacklisted, getBlacklistInfo, blacklistedTokenInfo, persistBlacklistedTokens, BLACKLIST_BLOCK_MSG, requireNotBlacklisted, findCustomerByNumber } = deps;
   const sessionBlacklistGuard = typeof requireNotBlacklisted === 'function' ? requireNotBlacklisted : (_req: any, _res: any, next: any) => next();
   const lookupCustomerByNumber = typeof findCustomerByNumber === 'function'
     ? findCustomerByNumber
@@ -27,7 +33,7 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
     const GENERIC_AUTH_ERROR = 'Invalid login details. Please check your credentials and try again.';
 
     if (!identifier) {
-      return res.status(400).json({ ok: false, error: 'Please enter your mobile number or username.' });
+      return res.status(400).json({ ok: false, error: 'Please enter your mobile number or email.' });
     }
 
     const idLower = identifier.toLowerCase();
@@ -84,6 +90,7 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
     const matchesOwnerId = Boolean(configuredOwnerId && idLower === configuredOwnerId);
     const matchesOwnerPhone = Boolean(!isEmailInput && idDigits.length >= 8 && ownerPhones.some((p) => samePhone(p, idDigits)));
 
+    let failedOwnerPhoneGids: any = null;
     if (matchesOwnerId) {
       const gidsOwner = guardIds(req, idLower);
       const waitNow = loginGuard.check('owner', gidsOwner);
@@ -95,10 +102,11 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
       const w = loginGuard.fail('owner', gidsOwner);
       return w > 0 ? lockedReply(res, w) : res.status(401).json({ ok: false, error: GENERIC_AUTH_ERROR });
     } else if (matchesOwnerPhone && ownerHash && secret && secret.length <= 72) {
-      const gidsOwner = guardIds(req, idLower);
+      const gidsOwner = guardIds(req, configuredOwnerId || idDigits);
       if (loginGuard.check('owner', gidsOwner) === 0 && await bcryptCompare(secret, ownerHash)) {
         return finishOwnerAuth(configuredOwnerId, gidsOwner);
       }
+      failedOwnerPhoneGids = gidsOwner;
     }
 
     // 2. Server-side check for manager credentials
@@ -112,6 +120,7 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
     const matchesServiceId = Boolean(configuredServiceId && idLower === configuredServiceId);
     const matchesServicePhone = Boolean(!isEmailInput && idDigits.length >= 8 && servicePhones.some((p) => samePhone(p, idDigits)));
 
+    let failedServicePhoneGids: any = null;
     if (matchesServiceId) {
       const gidsMgr = guardIds(req, idLower);
       const waitNow = loginGuard.check('manager', gidsMgr);
@@ -131,7 +140,7 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
       const w = loginGuard.fail('manager', gidsMgr);
       return w > 0 ? lockedReply(res, w) : res.status(401).json({ ok: false, error: GENERIC_AUTH_ERROR });
     } else if (matchesServicePhone && serviceHash && secret && secret.length <= 72) {
-      const gidsMgr = guardIds(req, idLower);
+      const gidsMgr = guardIds(req, configuredServiceId || idDigits);
       if (loginGuard.check('manager', gidsMgr) === 0 && await bcryptCompare(secret, serviceHash)) {
         loginGuard.success('manager', gidsMgr);
         noteHubSignIn(req, 'manager');
@@ -144,7 +153,15 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
           user: { id: configuredServiceId }
         });
       }
+      failedServicePhoneGids = gidsMgr;
     }
+
+    const recordStaffPhoneFailures = (): number => {
+      let wait = 0;
+      if (failedOwnerPhoneGids) wait = Math.max(wait, loginGuard.fail('owner', failedOwnerPhoneGids));
+      if (failedServicePhoneGids) wait = Math.max(wait, loginGuard.fail('manager', failedServicePhoneGids));
+      return wait;
+    };
 
     // 3. Standard customer account login
     const blacklistReply = (reason?: string) => {
@@ -196,7 +213,7 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
 
     if (!acct) {
       nudgeSentinelNow();
-      const w = loginGuard.fail('customer', gidsCust);
+      const w = Math.max(loginGuard.fail('customer', gidsCust), recordStaffPhoneFailures());
       if (w > 0) return lockedReply(res, w);
       return res.status(401).json({ ok: false, error: GENERIC_AUTH_ERROR });
     }
@@ -217,7 +234,8 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
       if (secret.length > 72 || !(await bcryptCompare(secret, acct.loginPinHash))) {
         const w = Math.max(
           loginGuard.fail('customer', gidsCust),
-          pinGuard ? pinGuard.fail(acct.customerNumber, dkey) : 0
+          pinGuard ? pinGuard.fail(acct.customerNumber, dkey) : 0,
+          recordStaffPhoneFailures()
         );
         if (w > 0) return lockedReply(res, w);
         return res.status(401).json({ ok: false, error: GENERIC_AUTH_ERROR });
@@ -232,7 +250,8 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
       if (secret && secret !== LEGACY_DEFAULT_PIN) {
         const w = Math.max(
           loginGuard.fail('customer', gidsCust),
-          pinGuard ? pinGuard.fail(acct.customerNumber, dkey) : 0
+          pinGuard ? pinGuard.fail(acct.customerNumber, dkey) : 0,
+          recordStaffPhoneFailures()
         );
         if (w > 0) return lockedReply(res, w);
         return res.status(401).json({ ok: false, error: GENERIC_AUTH_ERROR });
@@ -484,6 +503,9 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
     const code = String(req.body?.code || '').trim();
     const ownerEmail = (shared.settings?.recoveryEmail || shared.settings?.email || '').trim().toLowerCase();
     if (code) {
+      if (codeCheckBlocked?.(req, 'change_owner_credentials')) {
+        return res.status(429).json({ ok: false, error: 'Too many wrong codes. Please wait an hour, then ask for a new code.' });
+      }
       if (code.length !== 6 || !ownerEmail) {
         return res.status(400).json({ ok: false, error: 'Valid 6-digit verification code is required.' });
       }
@@ -491,6 +513,7 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
       const pending = emailVerificationCodes.get(key);
       if (!pending || Date.now() > pending.expiresAt) {
         emailVerificationCodes.delete(key);
+        noteWrongCode?.(req, 'change_owner_credentials');
         return res.status(400).json({ ok: false, error: 'Verification code has expired or was not requested.' });
       }
       if (pending.attempts >= 5) {
@@ -498,9 +521,9 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
         return res.status(429).json({ ok: false, error: 'Too many incorrect attempts. Please request a new code.' });
       }
       const inputHash = crypto.createHash('sha256').update(code).digest('hex');
-      if (pending.codeHash !== inputHash) {
+      if (!safeHashEqual(pending.codeHash, inputHash)) {
         pending.attempts++;
-        noteWrongCode(req, 'change_owner_credentials');
+        noteWrongCode?.(req, 'change_owner_credentials');
         return res.status(400).json({ ok: false, error: 'Incorrect verification code. Please check your email.' });
       }
       (req as any).__codeKey = key; // the code is used up only when the change is really saved (a typo in the new ID must not waste it)
@@ -579,6 +602,9 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
     const code = String(req.body?.code || '').trim();
     const ownerEmail = (shared.settings?.recoveryEmail || shared.settings?.email || '').trim().toLowerCase();
     if (code) {
+      if (codeCheckBlocked?.(req, 'change_manager_credentials')) {
+        return res.status(429).json({ ok: false, error: 'Too many wrong codes. Please wait an hour, then ask for a new code.' });
+      }
       if (code.length !== 6 || !ownerEmail) {
         return res.status(400).json({ ok: false, error: 'Valid 6-digit verification code is required.' });
       }
@@ -586,6 +612,7 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
       const pending = emailVerificationCodes.get(key);
       if (!pending || Date.now() > pending.expiresAt) {
         emailVerificationCodes.delete(key);
+        noteWrongCode?.(req, 'change_manager_credentials');
         return res.status(400).json({ ok: false, error: 'Verification code has expired or was not requested.' });
       }
       if (pending.attempts >= 5) {
@@ -593,9 +620,9 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
         return res.status(429).json({ ok: false, error: 'Too many incorrect attempts. Please request a new code.' });
       }
       const inputHash = crypto.createHash('sha256').update(code).digest('hex');
-      if (pending.codeHash !== inputHash) {
+      if (!safeHashEqual(pending.codeHash, inputHash)) {
         pending.attempts++;
-        noteWrongCode(req, 'change_manager_credentials');
+        noteWrongCode?.(req, 'change_manager_credentials');
         return res.status(400).json({ ok: false, error: 'Incorrect verification code. Please check your email.' });
       }
       (req as any).__codeKey = key;

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { Star, X, Loader2, Trash2, BadgeCheck, Send, EyeOff, Eye } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
@@ -8,12 +8,13 @@ import { isRateLimited, noteRateLimit } from '../utils/rateLimitBackoff';
 import { useSheetSwipeGesture } from '../hooks/useSheetSwipeGesture';
 import { SheetGrabHandle, SheetFullScreenButton } from './SheetGrabHandle';
 import { ListRowsSkeleton, ReviewsSkeleton } from './SkeletonLoaders';
+import { getClientSessionToken } from '../utils/authSessionToken';
 
 // Customer feedback: star rating + comment on a product. Stars show on every catalog card; tapping them opens the reviews box
 // where a signed-in customer can write (or edit) their review. The owner can remove any review.
 
 const COMMENT_MAX = 500;
-const token = (): string | null => { try { return sessionStorage.getItem('np_session_token'); } catch { return null; } };
+const token = (): string | null => getClientSessionToken();
 const call = async (path: string, method = 'GET', body?: unknown) => {
   const tok = token();
   const r = await fetch(path, { method, credentials: 'include', cache: 'no-store', headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(tok ? { Authorization: `Bearer ${tok}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
@@ -86,12 +87,19 @@ export const useFeedbackSummary = (enabled: boolean, sessionKey = '') => {
       }
       return;
     }
+    let initTimer: ReturnType<typeof setTimeout> | null = null;
     if (!LOADED || LOADED_KEY !== sessionKey) {
-      void refreshFeedbackSummary(sessionKey);
+      initTimer = setTimeout(() => {
+        initTimer = null;
+        void refreshFeedbackSummary(sessionKey);
+      }, 1200);
     }
     const onSync = () => { void refreshFeedbackSummary(sessionKey); };
     window.addEventListener('np-feedback-updated', onSync);
-    return () => window.removeEventListener('np-feedback-updated', onSync);
+    return () => {
+      if (initTimer) clearTimeout(initTimer);
+      window.removeEventListener('np-feedback-updated', onSync);
+    };
   }, [enabled, sessionKey]);
   return snap;
 };
@@ -165,8 +173,22 @@ const ago = (iso: string) => { const d = new Date(iso); return isNaN(d.getTime()
 
 /** Product reviews modal. Verified buyers (customers with a delivered order containing this product) can submit or edit their rating & comment. */
 export const FeedbackModal: React.FC<{ product: ProductItem; canWrite?: boolean; onClose: () => void }> = ({ product, onClose }) => {
-  const { currentCustomer, isOwnerLoggedIn } = useStore();
-  const isCustomer = Boolean(currentCustomer?.customerNumber) && !isOwnerLoggedIn;
+  const { currentCustomer, isOwnerLoggedIn, isCustomerAuthenticated, customerOrders, activePortal, currentScreen } = useStore();
+  const isActiveOwner = currentScreen === 'store' && activePortal === 'owner' && isOwnerLoggedIn;
+  const isCustomer = Boolean(currentCustomer?.customerNumber) && !isActiveOwner;
+  const hasDeliveredOrder = useMemo(
+    () =>
+      Boolean(
+        currentCustomer?.customerNumber &&
+          (customerOrders || []).some(
+            (o) =>
+              o?.status === 'completed' &&
+              Array.isArray(o.items) &&
+              o.items.some((it) => !it?.outOfStock && String(it?.productId || '').trim() === product.id)
+          )
+      ),
+    [customerOrders, currentCustomer?.customerNumber, product.id]
+  );
   const [canReview, setCanReview] = useState(false); // true when the server confirms a delivered (completed) order or an existing review
   const [summary, setSummary] = useState<Summary>({ avg: 0, count: 0 });
   const [reviews, setReviews] = useState<Review[]>([]);
@@ -178,6 +200,7 @@ export const FeedbackModal: React.FC<{ product: ProductItem; canWrite?: boolean;
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [askDelete, setAskDelete] = useState<string | null>(null);
   const filled = useRef(false);
+  const loadedOnceRef = useRef(false);
 
   const apply = useCallback((d: any, prefill: boolean) => {
     const list: Review[] = Array.isArray(d.reviews) ? d.reviews : [];
@@ -188,14 +211,49 @@ export const FeedbackModal: React.FC<{ product: ProductItem; canWrite?: boolean;
     setOne(product.id, sm, mine ? mine.rating : null);
     if (typeof d.canReview === 'boolean') setCanReview(d.canReview);
     if (mine && (prefill || !filled.current)) { setRating(mine.rating); setComment(mine.comment); filled.current = true; }
-    if (!mine) { setRating(0); setComment(''); filled.current = false; }
+    else if (!mine && prefill) { setRating(0); setComment(''); filled.current = false; }
   }, [product.id]);
 
-  const load = useCallback(async () => {
-    setState('loading');
-    try { const r = await call(`/api/feedback/${encodeURIComponent(product.id)}`); if (r.ok) { apply(r.data, true); setState('ready'); } else setState('error'); } catch { setState('error'); }
+  const load = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = Boolean(opts?.silent && loadedOnceRef.current);
+    if (!silent) setState('loading');
+    try {
+      const r = await call(`/api/feedback/${encodeURIComponent(product.id)}`);
+      if (r.ok) {
+        loadedOnceRef.current = true;
+        apply(r.data, !silent);
+        setState('ready');
+      } else if (!silent) {
+        setState('error');
+      }
+    } catch {
+      if (!silent) setState('error');
+    }
   }, [product.id, apply]);
-  useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    loadedOnceRef.current = false;
+    filled.current = false;
+    setRating(0);
+    setComment('');
+    setNote(null);
+    setAskDelete(null);
+    void load();
+  }, [product.id, load]);
+
+  useEffect(() => {
+    if (!loadedOnceRef.current) return;
+    void load({ silent: true });
+  }, [isCustomerAuthenticated, currentCustomer?.customerNumber, hasDeliveredOrder, load]);
+
+  useEffect(() => {
+    const onFeedbackUpdated = () => {
+      if (loadedOnceRef.current) void load({ silent: true });
+    };
+    window.addEventListener('np-feedback-updated', onFeedbackUpdated);
+    return () => window.removeEventListener('np-feedback-updated', onFeedbackUpdated);
+  }, [load]);
+
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
     window.addEventListener('keydown', k, true); return () => window.removeEventListener('keydown', k, true);
@@ -209,14 +267,26 @@ export const FeedbackModal: React.FC<{ product: ProductItem; canWrite?: boolean;
     setBusy(true); setNote(null);
     try {
       const r = await call('/api/feedback', 'POST', { productId: product.id, rating, comment: comment.trim() });
-      if (r.ok) { apply(r.data, true); setNote({ ok: true, text: mine ? 'Your review was updated. Thank you!' : 'Thank you! Your review is live.' }); }
+      if (r.ok) {
+        apply(r.data, true);
+        setNote({ ok: true, text: mine ? 'Your review was updated. Thank you!' : 'Thank you! Your review is live.' });
+        window.dispatchEvent(new CustomEvent('np-feedback-updated'));
+      }
       else setNote({ ok: false, text: r.data?.error || (r.status === 401 ? 'Please sign in as a customer first.' : 'Could not send. Please try again.') });
     } catch { setNote({ ok: false, text: 'No internet. Please try again.' }); }
     setBusy(false);
   };
   const remove = async (id: string) => {
     setBusy(true); setNote(null);
-    try { const r = await call(`/api/feedback/${encodeURIComponent(id)}`, 'DELETE'); if (r.ok) { setAskDelete(null); apply(r.data, true); } else setNote({ ok: false, text: r.data?.error || 'Could not delete. Please try again.' }); }
+    try {
+      const r = await call(`/api/feedback/${encodeURIComponent(id)}`, 'DELETE');
+      if (r.ok) {
+        setAskDelete(null);
+        filled.current = false;
+        apply(r.data, true);
+        window.dispatchEvent(new CustomEvent('np-feedback-updated'));
+      } else setNote({ ok: false, text: r.data?.error || 'Could not delete. Please try again.' });
+    }
     catch { setNote({ ok: false, text: 'No internet. Please try again.' }); }
     setBusy(false);
   };
@@ -249,7 +319,7 @@ export const FeedbackModal: React.FC<{ product: ProductItem; canWrite?: boolean;
           {state === 'loading' && <ReviewsSkeleton testId="feedback-loading" />}
           {state === 'error' && (
             <div className="rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 p-3 text-xs text-rose-700 dark:text-rose-300" data-testid="feedback-error">
-              Could not load the reviews. <button type="button" onClick={load} className="font-black underline cursor-pointer">Try again</button>
+              Could not load the reviews. <button type="button" onClick={() => void load()} className="font-black underline cursor-pointer">Try again</button>
             </div>
           )}
 
@@ -325,7 +395,7 @@ export const FeedbackModal: React.FC<{ product: ProductItem; canWrite?: boolean;
                 </div>
               ) : (
                 <p className="text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 rounded-xl px-3.5 py-2.5" data-testid="feedback-signin">
-                  {isOwnerLoggedIn
+                  {isActiveOwner
                     ? 'Only customers can write reviews. As the owner you can hide or remove any review.'
                     : isCustomer
                       ? 'You can submit a rating and comment after your order containing this product is marked as delivered.'
@@ -350,7 +420,7 @@ export const FeedbackModal: React.FC<{ product: ProductItem; canWrite?: boolean;
                     </div>
                     {r.hidden && <p data-testid="feedback-hidden-note" className="mt-1 text-[11px] font-bold text-amber-700 dark:text-amber-300">Hidden by the shop. Other customers cannot see it.</p>}
                     {r.comment && <p className="mt-2 text-sm leading-snug whitespace-pre-wrap break-words text-slate-800 dark:text-slate-100">{r.comment}</p>}
-                    {(isOwnerLoggedIn || r.mine) && (
+                    {(isActiveOwner || r.mine) && (
                       askDelete === r.id ? (
                         <div className="mt-2 flex items-center gap-2 text-[11px]">
                           <span className="font-bold text-rose-700 dark:text-rose-300">Delete this review?</span>

@@ -116,6 +116,9 @@ export const CustomerDirectChatModal: React.FC = () => {
   const {
     settings,
     currentCustomer,
+    isCustomerAuthenticated,
+    activePortal,
+    currentScreen,
     customerChatThreadsByChannel,
     customerChatChannel,
     setCustomerChatChannel,
@@ -180,7 +183,7 @@ export const CustomerDirectChatModal: React.FC = () => {
     }
   }, [isCustomerChatOpen, customerChatChannel, activeThread?.messages.length]);
 
-  if (!isCustomerChatOpen || !currentCustomer) return null;
+  if (!isCustomerChatOpen || !currentCustomer || !isCustomerAuthenticated || currentScreen !== 'store' || activePortal !== 'customer') return null;
 
   const shopLabel = (settings?.shopName || 'Store').trim();
   const messages = activeThread?.messages || [];
@@ -556,6 +559,9 @@ export const CustomerDirectChatModal: React.FC = () => {
 export const ManagerMessageBoxModal: React.FC = () => {
   const {
     isOwnerLoggedIn,
+    isServiceLoggedIn,
+    activePortal,
+    currentScreen,
     directChatThreads,
     isManagerChatOpen,
     setIsManagerChatOpen,
@@ -585,7 +591,8 @@ export const ManagerMessageBoxModal: React.FC = () => {
   const nearBottomRef = useRef(true);
   const lastStaffScrollContextRef = useRef<string>('');
 
-  const isOwnerBox = isOwnerLoggedIn;
+  const isOwnerBox = currentScreen === 'store' && activePortal === 'owner' && isOwnerLoggedIn;
+  const isServiceBox = currentScreen === 'store' && activePortal === 'service' && isServiceLoggedIn;
 
   useEffect(() => {
     if (!isManagerChatOpen) return;
@@ -644,7 +651,7 @@ export const ManagerMessageBoxModal: React.FC = () => {
     }
   }, [isManagerChatOpen, activeThread?.customerNumber, activeThread?.messages.length]);
 
-  if (!isManagerChatOpen) return null;
+  if (!isManagerChatOpen || (!isOwnerBox && !isServiceBox)) return null;
 
   const totalUnread = directChatThreads.reduce((s, t) => s + (Number(t.unreadForManager) || 0), 0);
 

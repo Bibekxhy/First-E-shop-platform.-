@@ -15,20 +15,11 @@ const getOrderAudioElement = (): HTMLAudioElement | null => {
   if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
   if (!orderAudioEl) {
     orderAudioEl = new Audio(ORDER_PLACED_SOUND_URL);
-    orderAudioEl.preload = 'auto';
+    orderAudioEl.preload = 'none';
     orderAudioEl.volume = 1.0;
   }
   return orderAudioEl;
 };
-
-// Warm up the audio asset in the background in browser environments so first play is instant
-if (typeof window !== 'undefined' && typeof Audio !== 'undefined') {
-  try {
-    getOrderAudioElement();
-  } catch {
-    // Ignore in restricted environments
-  }
-}
 
 export const getSharedAudioContext = (): AudioContext | null => {
   if (typeof window === 'undefined') return null;

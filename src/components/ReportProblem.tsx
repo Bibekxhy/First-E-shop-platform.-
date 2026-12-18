@@ -4,7 +4,9 @@ import { Send, Loader2, User, X } from 'lucide-react';
 import { useSheetSwipeGesture } from '../hooks/useSheetSwipeGesture';
 import { SheetGrabHandle, SheetFullScreenButton } from './SheetGrabHandle';
 
-const token = (): string | null => { try { return sessionStorage.getItem('np_session_token'); } catch { return null; } };
+import { getClientSessionToken } from '../utils/authSessionToken';
+
+const token = (): string | null => getClientSessionToken();
 const MAX = 600;
 
 /** Customer side: a small form to tell the shop about a problem (3 lines of space, a Send button with an icon) + Center Screen Celebration Card pop-in/pop-out. */

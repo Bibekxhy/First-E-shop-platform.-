@@ -749,7 +749,10 @@ export const buildRepairAgents = (d: RepairDeps): RepairAgentDef[] => {
       id: 'hygiene', name: 'Shop Hygiene & Expiry Keeper', area: 'Expired sessions, presence, temporary chats and promo codes',
       job: 'Works 24/7. Keeps shop memory and lists tidy by pruning expired sessions, stale online presence, expired temporary chats/messages, and auto-deactivating expired promo codes.',
       everyMs: 5 * MIN, action: 'repair.hygiene',
-      runbook: ['No manual action usually needed; press "Fix everything" to run an immediate cleanup pass.'],
+      runbook: [
+        'No manual action is usually needed; press "Fix everything" in Operations Center to run an immediate cleanup pass.',
+        'If expired promos or sessions keep piling up, check server logs in Operations Center → Errors and restart the app.'
+      ],
       detect: () => {
         if (!d.hygiene) return { problem: false, note: 'Hygiene monitor ready.' };
         const s = d.hygiene.inspect();
@@ -807,7 +810,10 @@ export const buildRepairAgents = (d: RepairDeps): RepairAgentDef[] => {
       id: 'aihealth', name: 'AI & Chatbot Readiness Guard', area: 'Shop assistant cache and AI readiness',
       job: 'Works 24/7. Keeps the assistant reply cache valid by pruning stale or expired entries and repairing corrupt cache files automatically.',
       everyMs: 5 * MIN, action: 'repair.ai',
-      runbook: ['No manual action usually needed. If the assistant fails to reply, check AI API keys in Secrets.'],
+      runbook: [
+        'Press "Fix everything" in Operations Center to prune stale replies or rebuild a corrupt cache file.',
+        'If the assistant still fails to reply, verify your AI API keys in Secrets and check provider quota.'
+      ],
       detect: () => {
         if (!d.ai) return { problem: false, note: 'Assistant cache monitor ready.' };
         const s = d.ai.inspect();
@@ -826,7 +832,10 @@ export const buildRepairAgents = (d: RepairDeps): RepairAgentDef[] => {
       id: 'integrity', name: 'Order & Promo Integrity Guard', area: 'Customer/order record healing, lookup indexes, open-order pricing and data scans',
       job: 'Works 24/7. Automatically repairs mismatched order totals, duplicated line items, missing customer/order fields, and duplicate IDs, keeps customer indexes synchronized, and updates unaccepted open orders to active sale pricing.',
       everyMs: 3 * MIN, action: 'repair.integrity', special: true,
-      runbook: ['Open Operations Center → Database to inspect any flagged order or customer warning and run Auto-fix safe issues.'],
+      runbook: [
+        'Open Operations Center → Database to inspect any flagged order or customer warning and run Auto-fix safe issues.',
+        'If manual-review warnings remain, inspect the listed order or customer record directly before saving changes.'
+      ],
       detect: () => {
         if (!d.integrity) return { problem: false, note: 'Integrity guard ready.' };
         const s = d.integrity.inspect();

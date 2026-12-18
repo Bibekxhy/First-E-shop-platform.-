@@ -1,4 +1,6 @@
 import path from 'path';
+import net from 'node:net';
+import dns from 'node:dns';
 import * as wp from 'web-push';
 import { readJsonDurable, writeJsonDurable } from '../storage/durableStore.ts';
 import {
@@ -173,22 +175,112 @@ export function savePushStore(data: PushStoreData, skipRemoteSync = false): bool
   }
 }
 
+const PUSH_KEY_RE = /^[A-Za-z0-9\-_=]{6,256}$/;
+
+/** Returns true if an IPv4 or IPv6 address is loopback, private, link-local, CGNAT, ULA, or otherwise non-public. */
+export function isPrivateOrReservedIp(rawIp: string): boolean {
+  const ip = String(rawIp || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!ip) return true;
+  if (ip.startsWith('::ffff:')) {
+    return isPrivateOrReservedIp(ip.slice(7));
+  }
+  const v = net.isIP(ip);
+  if (v === 4) {
+    const parts = ip.split('.').map((n) => Number(n));
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true; // 0.0.0.0/8, 10.0.0.0/8, 127.0.0.0/8
+    if (a === 169 && b === 254) return true; // link-local / cloud metadata 169.254.0.0/16
+    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+    if (a === 192 && b === 168) return true; // 192.168.0.0/16
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+    if (a === 192 && b === 0 && parts[2] === 0) return true; // 192.0.0.0/24
+    if (a === 192 && b === 0 && parts[2] === 2) return true; // TEST-NET-1
+    if (a === 198 && (b === 18 || b === 19)) return true; // benchmark 198.18.0.0/15
+    if (a >= 224) return true; // multicast & reserved
+    return false;
+  }
+  if (v === 6) {
+    if (ip === '::' || ip === '::1') return true;
+    if (ip.startsWith('fc') || ip.startsWith('fd')) return true; // ULA fc00::/7
+    if (/^fe[89ab]/.test(ip)) return true; // link-local fe80::/10
+    if (ip.startsWith('ff')) return true; // multicast
+    return false;
+  }
+  return true;
+}
+
+/** Synchronous SSRF guard: Web Push endpoints must be public HTTPS URLs on port 443 without credentials or IP literals. */
+export function isSafePushEndpoint(rawUrl: unknown): boolean {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  if (parsed.username || parsed.password) return false;
+  if (parsed.port && parsed.port !== '443') return false;
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!host || !host.includes('.') || /\s/.test(host)) return false;
+  if (net.isIP(host) !== 0) return false;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.arpa') ||
+    host === 'metadata.google.internal'
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/** Validates Web Push subscription cryptographic keys (p256dh & auth). */
+export function isValidPushKeys(keys: any): boolean {
+  if (!keys || typeof keys !== 'object') return false;
+  const p256dh = typeof keys.p256dh === 'string' ? keys.p256dh.trim() : '';
+  const auth = typeof keys.auth === 'string' ? keys.auth.trim() : '';
+  return PUSH_KEY_RE.test(p256dh) && PUSH_KEY_RE.test(auth);
+}
+
+/** Async DNS check blocking DNS-rebinding or hostnames that resolve to private/loopback/metadata IP ranges. */
+export async function verifyPushEndpointDns(rawUrl: unknown): Promise<boolean> {
+  if (!isSafePushEndpoint(rawUrl)) return false;
+  try {
+    const parsed = new URL(String(rawUrl).trim());
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+    const records = await dns.promises.lookup(host, { all: true });
+    if (!Array.isArray(records) || records.length === 0) return false;
+    return records.every((rec) => rec?.address && !isPrivateOrReservedIp(rec.address));
+  } catch {
+    return false;
+  }
+}
+
 /** Register or update a device subscription for a customer. */
 export function addSubscription(customerNumber: string, subscription: any, userAgent?: string): boolean {
-  if (!customerNumber || !subscription || !subscription.endpoint || !subscription.keys) return false;
+  if (!customerNumber || !subscription || !isSafePushEndpoint(subscription.endpoint) || !isValidPushKeys(subscription.keys)) {
+    return false;
+  }
   const cNum = customerNumber.trim();
+  const cleanEndpoint = String(subscription.endpoint).trim();
   const store = getPushStore();
 
   const currentList = store.subscriptions[cNum] || [];
   // Dedupe by endpoint
-  const filtered = currentList.filter((s) => s.endpoint !== subscription.endpoint);
+  const filtered = currentList.filter((s) => s.endpoint !== cleanEndpoint);
 
   const newSub: PushSubscriptionData = {
-    endpoint: String(subscription.endpoint),
+    endpoint: cleanEndpoint,
     expirationTime: subscription.expirationTime || null,
     keys: {
-      p256dh: String(subscription.keys.p256dh || ''),
-      auth: String(subscription.keys.auth || '')
+      p256dh: String(subscription.keys.p256dh || '').trim(),
+      auth: String(subscription.keys.auth || '').trim()
     },
     addedAt: new Date().toISOString(),
     userAgent: userAgent ? String(userAgent).slice(0, 150) : undefined
@@ -280,8 +372,8 @@ export function formatMilestoneMessage(params: {
     title,
     body,
     tag,
-    icon: '/assets/logo-192.png',
-    badge: '/assets/notification-badge.png',
+    icon: '/assets/brand-icon-192.png',
+    badge: '/assets/notification-badge.png?v=4',
     url: '/'
   };
 }
@@ -367,6 +459,10 @@ export async function sendOrderTransitionPush(params: {
 
   await Promise.all(
     subscriptions.map(async (sub) => {
+      if (!isSafePushEndpoint(sub?.endpoint)) {
+        removeDeadEndpoint(sub?.endpoint);
+        return;
+      }
       try {
         await sender.sendNotification(sub, payloadStr);
         successCount++;
@@ -404,8 +500,8 @@ export async function sendCustomerDirectPush(params: {
     title,
     body,
     tag,
-    icon: '/assets/logo-192.png',
-    badge: '/assets/notification-badge.png',
+    icon: '/assets/brand-icon-192.png',
+    badge: '/assets/notification-badge.png?v=4',
     url: params.url || '/'
   };
   const sender = senderOverride || pushSender || webpush;
@@ -414,6 +510,10 @@ export async function sendCustomerDirectPush(params: {
 
   await Promise.all(
     subscriptions.map(async (sub) => {
+      if (!isSafePushEndpoint(sub?.endpoint)) {
+        removeDeadEndpoint(sub?.endpoint);
+        return;
+      }
       try {
         await sender.sendNotification(sub, payloadStr);
         successCount++;
@@ -482,8 +582,8 @@ export async function sendSaleBroadcastPush(params: {
     title: String(params.title || 'Category Sale Live').slice(0, 120),
     body: String(params.body || 'Check out the latest offers now.').slice(0, 240),
     tag: String(params.tag || `sale-${Date.now()}`).slice(0, 80),
-    icon: '/assets/logo-192.png',
-    badge: '/assets/notification-badge.png',
+    icon: '/assets/brand-icon-192.png',
+    badge: '/assets/notification-badge.png?v=4',
     url: params.url || '/?sale=1'
   };
   const sender = params.senderOverride || pushSender || webpush;
@@ -497,6 +597,11 @@ export async function sendSaleBroadcastPush(params: {
     const batch = targets.slice(i, i + BATCH_SIZE);
     await Promise.all(
       batch.map(async (sub) => {
+        if (!isSafePushEndpoint(sub?.endpoint)) {
+          removeDeadEndpoint(sub?.endpoint);
+          failed += 1;
+          return;
+        }
         try {
           await sender.sendNotification(sub, payloadStr);
           sent += 1;

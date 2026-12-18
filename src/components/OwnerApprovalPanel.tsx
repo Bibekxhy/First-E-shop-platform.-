@@ -23,6 +23,7 @@ export const OwnerApprovalPanel: React.FC<{
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [codeErr, setCodeErr] = useState('');
+  const [codeErrShakeTick, setCodeErrShakeTick] = useState(0);
   const done = useRef(false);
 
   useEffect(() => {
@@ -57,7 +58,10 @@ export const OwnerApprovalPanel: React.FC<{
     setBusy(true);
     const err = await onBackupCode(code);
     setBusy(false);
-    if (err) setCodeErr(err);
+    if (err) {
+      setCodeErr(err);
+      setCodeErrShakeTick((n) => n + 1);
+    }
   };
 
   const mm = Math.floor(secondsLeft / 60), ss = String(secondsLeft % 60).padStart(2, '0');
@@ -98,9 +102,30 @@ export const OwnerApprovalPanel: React.FC<{
       ) : (
         <form onSubmit={useCode} className="text-left space-y-2 border-t border-slate-200 dark:border-slate-800 pt-4">
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300"><KeyRound className="inline w-3.5 h-3.5 mr-1" />Backup code (from your paper)</label>
-          <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} inputMode="text" autoCapitalize="characters" autoComplete="off" maxLength={9} placeholder="XXXX-XXXX"
-            className="w-full px-3 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-base font-mono tracking-widest text-center" />
-          {codeErr && <p className="text-xs font-medium text-rose-600">{codeErr}</p>}
+          <input
+            key={`backup-code-input-${codeErr ? codeErrShakeTick : 0}`}
+            value={code}
+            onChange={(e) => {
+              setCode(e.target.value.toUpperCase());
+              if (codeErr) setCodeErr('');
+            }}
+            inputMode="text"
+            autoCapitalize="characters"
+            autoComplete="off"
+            maxLength={9}
+            placeholder="XXXX-XXXX"
+            aria-invalid={Boolean(codeErr)}
+            className={`w-full px-3 py-3 rounded-xl border bg-white dark:bg-slate-900 text-base font-mono tracking-widest text-center transition-colors ${
+              codeErr
+                ? 'np-owner-error-shake border-rose-400 dark:border-rose-500/80 ring-2 ring-rose-500/20'
+                : 'border-slate-300 dark:border-slate-700'
+            }`}
+          />
+          {codeErr && (
+            <p key={`backup-code-err-${codeErrShakeTick}`} role="alert" className="np-owner-error-shake text-xs font-medium text-rose-600 dark:text-rose-400">
+              {codeErr}
+            </p>
+          )}
           <button type="submit" disabled={busy || code.replace(/[^A-Za-z0-9]/g, '').length < 8} className="w-full py-3 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-50">{busy ? 'Checking…' : 'Sign in with this code'}</button>
         </form>
       )}

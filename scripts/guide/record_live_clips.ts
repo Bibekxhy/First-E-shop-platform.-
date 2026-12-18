@@ -1,48 +1,35 @@
 /**
- * Records authentic, live interactive video clips from the running app at http://localhost:3000
- * using headless Chromium over CDP (Page.startScreencast + live DOM cursor/ripple + real clicks,
- * typing, scrolling, swiping, and state changes — zero database mutation, zero real PII).
- *
- * Usage:
- *   npx tsx scripts/guide/record_live_clips.ts --group 1
- *   npx tsx scripts/guide/record_live_clips.ts --only welcome_mobile,auth_register_mobile --force
- *   npx tsx scripts/guide/record_live_clips.ts
+ * Customer Hub Walkthrough V3 — Live Dual-Browser + Solo Manager Recorder
+ * Records 100% live interactive footage directly from http://localhost:3000 via headless Chromium CDP:
+ *  - Customer Scenes (Ch 01–04, 06–07): Synchronized Desktop (1280x720) + Mobile (390x844)
+ *  - Manager Scene (Ch 05): SOLO Manager Orders Hub (1280x720 ONLY — no customer split screen)
+ * Includes real-time DOM Visual Pointer Engine (smooth cursor, glowing tap rings, spotlight box,
+ * directional pointer arrow + callout label) and shared in-memory API mock (zero DB mutation, zero real PII).
+ * All temporary files stay strictly inside /tmp/guide_v3_tmp.
  */
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { GUIDE_SCENES } from './storyboard.ts';
+import type { SceneAudioTimeline } from './generate_tts.ts';
 
 const CHROME_BIN =
   '/ms-playwright/chromium_headless_shell-1247/chrome-headless-shell-linux64/chrome-headless-shell';
 const BASE_URL = 'http://localhost:3000';
-const CDP_PORT = 9231;
-const CLIPS_DIR = path.resolve(process.cwd(), '.guide_tmp/clips');
-const SHOTS_DIR = path.resolve(process.cwd(), '.guide_tmp/shots');
+const DESKTOP_CDP_PORT = 9251;
+const MOBILE_CDP_PORT = 9252;
+const MANAGER_CDP_PORT = 9253;
+
+const TMP_ROOT = '/tmp/guide_v3_tmp';
+const CLIPS_DIR = path.join(TMP_ROOT, 'clips');
+const AUDIO_DIR = path.join(TMP_ROOT, 'audio');
+const SHOTS_DIR = path.join(TMP_ROOT, 'shots');
 const FPS = 30;
+const FADE_SEC = 0.3;
+const LEAD_SILENCE = 0.25;
+const TAIL_SILENCE = 0.35;
 
-// Exact clip durations synced to the 14-scene Nepali voiceover timeline (+0.35s xfade overlap on non-last scenes)
-export const SCENE_CLIP_DURATIONS = {
-  '01a_welcome': 17.77,
-  '01b_auth': 20.42,
-  '02a_home': 20.66,
-  '02b_search_categories': 22.12,
-  '03a_product_zoom': 18.77,
-  '03b_combo_sizes': 16.18,
-  '04a_order_modal': 24.32,
-  '04b_order_placed': 16.57,
-  '05a_manager_flow': 20.91,
-  '06a_my_orders': 20.73,
-  '06b_tracking_review': 15.49,
-  '07a_ai_assistant': 16.53,
-  '07b_menu_tools': 20.14,
-  '07c_closing': 15.14
-} as const;
-
-interface StoreSnapshot {
-  groups: any[];
-  settings: Record<string, any>;
-}
-
+// Strictly synthetic demo shopper (zero real customer PII)
 const DEMO_CUSTOMER = {
   customerNumber: 'NP-804215',
   username: 'aarav_sharma',
@@ -55,27 +42,39 @@ const DEMO_CUSTOMER = {
   municipality: 'Kathmandu Metropolitan City',
   wardNo: '10',
   place: 'New Baneshwor',
-  createdAt: new Date(Date.now() - 86400_000 * 5).toISOString()
+  createdAt: new Date(Date.now() - 86400_000 * 7).toISOString()
 };
 
-function loadSanitizedLiveStore(): StoreSnapshot {
+interface SanitizedStore {
+  groups: any[];
+  settings: Record<string, any>;
+}
+
+function loadSanitizedLiveStore(): SanitizedStore {
   const raw = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'data/store.json'), 'utf8'));
   const s = raw.settings || {};
-  // Preserve storefront visuals & categories while strictly excluding all credentials, emails, and private numbers
+  // Strip any private owner/manager credentials, recovery emails, or personal phones
   const safeSettings: Record<string, any> = {
     shopName: s.shopName || 'Trend Ware Nepal',
     shopNameColor: s.shopNameColor,
     logoUrl: s.logoUrl,
     curvedTitle: s.curvedTitle,
-    location: s.location || 'Kathmandu, Nepal',
+    location: s.location || 'New Road, Kathmandu, Nepal',
     tagline: s.tagline || '',
     shopAddress: s.shopAddress || 'New Road, Kathmandu, Nepal',
+    phone: '9800000000',
+    whatsapp: '9800000000',
+    whatsappNumber: '',
+    email: 'support@trendwarenepal.demo',
+    tiktokFb: '@trendwarenepal',
+    defaultDeliveryPhone: '9801122334',
+    deliveryDriverPhones: ['9801122334'],
     deliveryFee: Number(s.deliveryFee) || Number(s.deliveryCharge) || 150,
     deliveryCharge: Number(s.deliveryCharge) || Number(s.deliveryFee) || 150,
     freeDeliveryAbove: s.freeDeliveryAbove,
-    deliveryInfo: s.deliveryInfo || 'Fast Cash on Delivery across 77 districts of Nepal.',
+    deliveryInfo: s.deliveryInfo || 'Fast Cash on Delivery across all 77 districts of Nepal.',
     returnPolicy: s.returnPolicy || 'Easy size exchange within 3 days of delivery.',
-    privacyNotice: s.privacyNotice || 'Your contact and delivery details are used solely to deliver your order.',
+    privacyNotice: s.privacyNotice || 'Your contact and delivery details are used solely to deliver your order safely.',
     homeTheme: s.homeTheme || 'desert',
     pageDecor: s.pageDecor,
     hideChatbot: false,
@@ -90,13 +89,75 @@ function loadSanitizedLiveStore(): StoreSnapshot {
     cardOrderButtonColor: s.cardOrderButtonColor,
     cardOrderButtonText: s.cardOrderButtonText,
     cardPriceColor: s.cardPriceColor,
-    cardTextColor: s.cardTextColor,
-    whatsappNumber: ''
+    cardTextColor: s.cardTextColor
   };
   return {
     groups: Array.isArray(raw.groups) ? raw.groups : [],
     settings: safeSettings
   };
+}
+
+function pickSampleProducts(store: SanitizedStore): any[] {
+  const all: any[] = [];
+  for (const g of store.groups) {
+    for (const it of g.items || []) {
+      if (it && !it.isOutOfStock) all.push(it);
+    }
+  }
+  return all;
+}
+
+function buildInitialDemoOrders(store: SanitizedStore) {
+  const items = pickSampleProducts(store);
+  const first = items[0] || { id: 'demo-1', name: 'Classic Cotton Shirt', price: 1850, imageUrl: '' };
+  const second = items[1] || first;
+  const now = Date.now();
+  const fee = Number(store.settings.deliveryFee) || 150;
+
+  return [
+    {
+      id: 'ord-v3-done',
+      orderNumber: 204,
+      orderToken: 'TW-204B',
+      customerNumber: DEMO_CUSTOMER.customerNumber,
+      customerName: DEMO_CUSTOMER.name,
+      phone: DEMO_CUSTOMER.phone,
+      district: DEMO_CUSTOMER.district,
+      municipality: DEMO_CUSTOMER.municipality,
+      wardNo: DEMO_CUSTOMER.wardNo,
+      place: DEMO_CUSTOMER.place,
+      status: 'completed',
+      createdAt: new Date(now - 10 * 3600_000).toISOString(),
+      acceptedAt: new Date(now - 9 * 3600_000).toISOString(),
+      packingAt: new Date(now - 8 * 3600_000).toISOString(),
+      outForDeliveryAt: new Date(now - 6 * 3600_000).toISOString(),
+      deliveredAt: new Date(now - 4 * 3600_000).toISOString(),
+      completedAt: new Date(now - 4 * 3600_000).toISOString(),
+      updatedAt: new Date(now - 4 * 3600_000).toISOString(),
+      subtotalPrice: Number(second.price) || 2100,
+      totalPrice: Number(second.price) || 2100,
+      deliveryCharge: fee,
+      items: [
+        {
+          productId: second.id,
+          name: second.name,
+          imageUrl: second.imageUrl || second.images?.[0] || '',
+          price: Number(second.price) || 2100,
+          quantity: 1,
+          selectedSize: 'L',
+          category: second.category || 'men',
+          token: 'TW-204B'
+        }
+      ]
+    }
+  ];
+}
+
+interface MockState {
+  customerRole: 'guest' | 'customer';
+  orders: any[];
+  ov: number;
+  directThreads: Record<string, any[]>;
 }
 
 class CDPClient {
@@ -151,7 +212,7 @@ class CDPClient {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function waitForChrome(port: number): Promise<string> {
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 45; i++) {
     try {
       const res = await fetch(`http://127.0.0.1:${port}/json/list`);
       if (res.ok) {
@@ -164,7 +225,7 @@ async function waitForChrome(port: number): Promise<string> {
     }
     await sleep(250);
   }
-  throw new Error('Timed out waiting for headless Chromium CDP');
+  throw new Error(`Timed out waiting for Chromium CDP on port ${port}`);
 }
 
 async function connectCDP(wsUrl: string): Promise<CDPClient> {
@@ -176,643 +237,543 @@ async function connectCDP(wsUrl: string): Promise<CDPClient> {
   return new CDPClient(ws);
 }
 
-interface CaptureState {
-  role: 'guest' | 'customer' | 'service';
-  orders: any[];
-  ov: number;
-}
-
-function buildDemoOrder(
-  store: StoreSnapshot,
-  status: 'pending' | 'accepted' | 'out_for_delivery' | 'completed',
-  idSuffix: string,
-  token: string,
-  extra: Record<string, any> = {}
-) {
-  let targetItem: any = null;
-  for (const g of store.groups) {
-    for (const it of g.items || []) {
-      if (String(it.name || '').toLowerCase().includes('multi venus')) {
-        targetItem = it;
-        break;
-      }
-    }
-    if (targetItem) break;
-  }
-  if (!targetItem) {
-    targetItem = store.groups[0]?.items?.[0] || {
-      id: 'demo-item',
-      name: 'Multi Venus shirts',
-      price: 2000,
-      image: ''
-    };
-  }
-  const now = Date.now();
-  const createdAt = new Date(now - (status === 'completed' ? 86400_000 : 1200_000)).toISOString();
-  const unitPrice = Number(targetItem.price) || 2000;
-  const deliveryFee = Number(store.settings.deliveryFee) || Number(store.settings.deliveryCharge) || 150;
-  return {
-    id: `ord-guide-${idSuffix}`,
-    orderNumber: token,
-    token,
-    customerNumber: DEMO_CUSTOMER.customerNumber,
-    customerName: DEMO_CUSTOMER.name,
-    customerPhone: DEMO_CUSTOMER.phone,
-    district: DEMO_CUSTOMER.district,
-    municipality: DEMO_CUSTOMER.municipality,
-    wardNo: DEMO_CUSTOMER.wardNo,
-    place: DEMO_CUSTOMER.place,
-    status,
-    createdAt,
-    updatedAt: new Date(now).toISOString(),
-    acceptedAt: status !== 'pending' ? new Date(now - 900_000).toISOString() : undefined,
-    packedAt:
-      status === 'accepted' || status === 'out_for_delivery' || status === 'completed'
-        ? new Date(now - 600_000).toISOString()
-        : undefined,
-    outForDeliveryAt: status === 'out_for_delivery' || status === 'completed' ? new Date(now - 300_000).toISOString() : undefined,
-    completedAt: status === 'completed' ? new Date(now - 60_000).toISOString() : undefined,
-    totalAmount: unitPrice,
-    deliveryCharge: deliveryFee,
-    items: [
-      {
-        productId: targetItem.id,
-        name: targetItem.name,
-        image: targetItem.images?.[0] || targetItem.image || '',
-        price: unitPrice,
-        originalPrice: unitPrice,
-        quantity: 1,
-        size: 'L'
-      }
-    ],
-    ...extra
-  };
-}
-
-// Browser-side helper library injected into every loaded page for silky cursor glides, tap ripples, smooth scrolls & typing
-const CURSOR_HELPER_SCRIPT = `
+/**
+ * Dynamic Visual Pointer Engine injected into live Chromium views:
+ *  - Smooth animated cursor
+ *  - Glowing emerald tap rings on every click/tap
+ *  - Animated Spotlight Bounding Box hugging each target control
+ *  - Crisp directional Pointer Arrow + concise feature label pointing right at the target
+ */
+const VISUAL_POINTER_SCRIPT = `
 (() => {
-  if (window.__guideUI) return;
+  if (window.__guidePointerReady) return;
+  window.__guidePointerReady = true;
 
   const style = document.createElement('style');
-  style.id = '__guide_cursor_style';
   style.textContent = \`
     #__guide_cursor {
-      position: fixed;
-      top: 0;
-      left: 0;
-      width: 28px;
-      height: 28px;
-      margin-left: -14px;
-      margin-top: -14px;
+      position: fixed; top: 0; left: 0;
+      width: 26px; height: 26px;
+      margin-left: -13px; margin-top: -13px;
       border-radius: 9999px;
-      background: rgba(16, 185, 129, 0.34);
-      border: 2.5px solid #ffffff;
-      box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.52), 0 6px 18px rgba(0, 0, 0, 0.32);
+      background: rgba(16, 185, 129, 0.32);
+      border: 2.5px solid #10b981;
+      box-shadow: 0 0 0 5px rgba(16, 185, 129, 0.2), 0 4px 16px rgba(0,0,0,0.32);
       pointer-events: none;
       z-index: 2147483647;
+      transform: translate3d(-120px, -120px, 0) scale(1);
+      transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
       opacity: 0;
-      transform: translate3d(-100px, -100px, 0) scale(1);
-      transition: opacity 0.22s ease, transform 0.1s ease;
     }
     #__guide_cursor.pressing {
+      transform: var(--pos) scale(0.72);
       background: rgba(16, 185, 129, 0.65);
     }
     .__guide_ripple {
       position: fixed;
-      width: 44px;
-      height: 44px;
-      margin-left: -22px;
-      margin-top: -22px;
+      width: 24px; height: 24px;
+      margin-left: -12px; margin-top: -12px;
       border-radius: 9999px;
       border: 3px solid #10b981;
-      background: rgba(16, 185, 129, 0.25);
+      background: rgba(16, 185, 129, 0.24);
+      box-shadow: 0 0 18px rgba(16, 185, 129, 0.55);
       pointer-events: none;
       z-index: 2147483646;
-      animation: __guide_ripple_anim 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      animation: __guideRippleAnim 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
     }
-    @keyframes __guide_ripple_anim {
-      0% { transform: scale(0.45); opacity: 0.95; }
-      100% { transform: scale(2.25); opacity: 0; }
+    @keyframes __guideRippleAnim {
+      0% { transform: scale(0.55); opacity: 1; }
+      100% { transform: scale(3.0); opacity: 0; }
+    }
+    #__guide_spotlight {
+      position: fixed;
+      border-radius: 12px;
+      border: 2.5px solid #10b981;
+      background: rgba(16, 185, 129, 0.09);
+      box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.22), 0 0 26px rgba(16, 185, 129, 0.45);
+      pointer-events: none;
+      z-index: 2147483644;
+      transition: left 200ms ease, top 200ms ease, width 200ms ease, height 200ms ease, opacity 160ms ease;
+      opacity: 0;
+    }
+    #__guide_callout {
+      position: fixed;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 9px;
+      background: rgba(15, 23, 42, 0.94);
+      border: 1.5px solid rgba(52, 211, 153, 0.85);
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42), 0 0 14px rgba(16, 185, 129, 0.3);
+      pointer-events: none;
+      z-index: 2147483645;
+      transition: left 200ms ease, top 200ms ease, opacity 160ms ease, transform 200ms ease;
+      opacity: 0;
+    }
+    #__guide_callout .__arrow_dot {
+      width: 7px; height: 7px; border-radius: 9999px;
+      background: #34d399;
+      box-shadow: 0 0 8px #34d399;
+      flex-shrink: 0;
+    }
+    #__guide_callout::after {
+      content: '';
+      position: absolute;
+      width: 10px; height: 10px;
+      background: rgba(15, 23, 42, 0.94);
+      border-right: 1.5px solid rgba(52, 211, 153, 0.85);
+      border-bottom: 1.5px solid rgba(52, 211, 153, 0.85);
+      transform: rotate(45deg);
+    }
+    #__guide_callout.pos-top::after {
+      left: 50%; margin-left: -5px; bottom: -6px;
+    }
+    #__guide_callout.pos-bottom::after {
+      left: 50%; margin-left: -5px; top: -6px; transform: rotate(225deg);
+    }
+    #__guide_hb {
+      position: fixed; right: 0; bottom: 0;
+      width: 2px; height: 2px;
+      background: #10b981;
+      pointer-events: none;
+      z-index: 2147483640;
+      animation: __guideHbAnim 1s linear infinite;
+      will-change: opacity, transform;
+    }
+    @keyframes __guideHbAnim {
+      0% { opacity: 0.01; transform: translate3d(0,0,0); }
+      50% { opacity: 0.03; transform: translate3d(0,0,0); }
+      100% { opacity: 0.01; transform: translate3d(0,0,0); }
     }
   \`;
   document.head.appendChild(style);
 
-  const cursor = document.createElement('div');
-  cursor.id = '__guide_cursor';
-  document.body.appendChild(cursor);
+  const hb = document.createElement('div');
+  hb.id = '__guide_hb';
+  document.body.appendChild(hb);
 
-  let curX = Math.round(window.innerWidth * 0.5);
-  let curY = Math.round(window.innerHeight * 0.5);
+  const spotlight = document.createElement('div');
+  spotlight.id = '__guide_spotlight';
+  document.body.appendChild(spotlight);
 
-  const setPos = (x, y, scale = 1) => {
-    curX = x;
-    curY = y;
-    cursor.style.opacity = '1';
-    cursor.style.transform = \`translate3d(\${x.toFixed(1)}px, \${y.toFixed(1)}px, 0) scale(\${scale})\`;
+  const callout = document.createElement('div');
+  callout.id = '__guide_callout';
+  callout.innerHTML = '<span class="__arrow_dot"></span><span class="__label"></span>';
+  document.body.appendChild(callout);
+
+  const dot = document.createElement('div');
+  dot.id = '__guide_cursor';
+  document.body.appendChild(dot);
+
+  window.__guideMoveTo = (x, y) => {
+    dot.style.opacity = '1';
+    const t = 'translate3d(' + Math.round(x) + 'px,' + Math.round(y) + 'px,0)';
+    dot.style.setProperty('--pos', t);
+    dot.style.transform = t + ' scale(1)';
   };
 
-  const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
-
-  const moveTo = (tx, ty, durationMs = 550) =>
-    new Promise((resolve) => {
-      const sx = curX;
-      const sy = curY;
-      const start = performance.now();
-      cursor.style.opacity = '1';
-      const step = (now) => {
-        const p = Math.min(1, (now - start) / Math.max(60, durationMs));
-        const e = easeInOutCubic(p);
-        setPos(sx + (tx - sx) * e, sy + (ty - sy) * e, 1);
-        if (p < 1) requestAnimationFrame(step);
-        else resolve();
-      };
-      requestAnimationFrame(step);
-    });
-
-  const hide = () => {
-    cursor.style.opacity = '0';
-  };
-
-  const rippleAt = (x, y) => {
+  window.__guideTapAt = (x, y) => {
+    window.__guideMoveTo(x, y);
+    dot.classList.add('pressing');
     const r = document.createElement('div');
     r.className = '__guide_ripple';
-    r.style.left = x + 'px';
-    r.style.top = y + 'px';
+    r.style.left = Math.round(x) + 'px';
+    r.style.top = Math.round(y) + 'px';
     document.body.appendChild(r);
+    setTimeout(() => dot.classList.remove('pressing'), 150);
     setTimeout(() => r.remove(), 560);
   };
 
-  const tapAt = async (x, y, moveMs = 520) => {
-    await moveTo(x, y, moveMs);
-    cursor.classList.add('pressing');
-    setPos(x, y, 0.78);
-    rippleAt(x, y);
-    await new Promise((r) => setTimeout(r, 140));
-    cursor.classList.remove('pressing');
-    setPos(x, y, 1);
-    await new Promise((r) => setTimeout(r, 90));
-  };
-
-  const tapEl = async (el, moveMs = 560, doClick = true) => {
-    if (!el) return false;
-    const rect0 = el.getBoundingClientRect();
-    if (rect0.top < 12 || rect0.bottom > window.innerHeight - 12) {
-      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      await new Promise((r) => setTimeout(r, 380));
+  window.__guideSpotlight = (rect, label) => {
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      spotlight.style.opacity = '0';
+      callout.style.opacity = '0';
+      return;
     }
-    const r = el.getBoundingClientRect();
-    if (!r.width || !r.height) return false;
-    const cx = Math.max(12, Math.min(window.innerWidth - 12, r.left + r.width / 2));
-    const cy = Math.max(12, Math.min(window.innerHeight - 12, r.top + r.height / 2));
-    await tapAt(cx, cy, moveMs);
-    if (doClick) {
-      el.click();
+    const pad = 5;
+    const sx = Math.max(2, rect.left - pad);
+    const sy = Math.max(2, rect.top - pad);
+    const sw = Math.min(window.innerWidth - sx - 2, rect.width + pad * 2);
+    const sh = Math.min(window.innerHeight - sy - 2, rect.height + pad * 2);
+    spotlight.style.left = Math.round(sx) + 'px';
+    spotlight.style.top = Math.round(sy) + 'px';
+    spotlight.style.width = Math.round(sw) + 'px';
+    spotlight.style.height = Math.round(sh) + 'px';
+    spotlight.style.opacity = '1';
+
+    if (label) {
+      callout.querySelector('.__label').textContent = label;
+      callout.style.opacity = '1';
+      const cw = callout.offsetWidth || 120;
+      const ch = callout.offsetHeight || 28;
+      const cx = Math.min(window.innerWidth - cw - 8, Math.max(8, rect.left + rect.width / 2 - cw / 2));
+      const placeAbove = sy > ch + 18;
+      const cy = placeAbove ? sy - ch - 12 : Math.min(window.innerHeight - ch - 8, sy + sh + 12);
+      callout.className = placeAbove ? 'pos-top' : 'pos-bottom';
+      callout.style.left = Math.round(cx) + 'px';
+      callout.style.top = Math.round(cy) + 'px';
+    } else {
+      callout.style.opacity = '0';
     }
-    return true;
   };
 
-  const smoothScrollWindow = (targetY, durationMs = 1100) =>
-    new Promise((resolve) => {
-      const startY = window.scrollY;
-      const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-      const destY = Math.max(0, Math.min(maxY, targetY));
-      const start = performance.now();
-      const step = (now) => {
-        const p = Math.min(1, (now - start) / Math.max(80, durationMs));
-        window.scrollTo(0, startY + (destY - startY) * easeInOutCubic(p));
-        if (p < 1) requestAnimationFrame(step);
-        else resolve();
-      };
-      requestAnimationFrame(step);
-    });
-
-  const smoothScrollEl = (el, targetTop, durationMs = 1000) =>
-    new Promise((resolve) => {
-      if (!el) return resolve();
-      const startTop = el.scrollTop;
-      const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
-      const destTop = Math.max(0, Math.min(maxTop, targetTop));
-      const start = performance.now();
-      const step = (now) => {
-        const p = Math.min(1, (now - start) / Math.max(80, durationMs));
-        el.scrollTop = startTop + (destTop - startTop) * easeInOutCubic(p);
-        if (p < 1) requestAnimationFrame(step);
-        else resolve();
-      };
-      requestAnimationFrame(step);
-    });
-
-  const typeInto = async (el, text, charMs = 55) => {
-    if (!el) return false;
-    await tapEl(el, 480, true);
-    el.focus();
-    const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
-    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-    let cur = '';
-    for (const ch of text) {
-      cur += ch;
-      if (setter) setter.call(el, cur);
-      else el.value = cur;
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, charMs));
-    }
-    return true;
+  window.__guideClearSpotlight = () => {
+    spotlight.style.opacity = '0';
+    callout.style.opacity = '0';
   };
-
-  const clearInput = async (el) => {
-    if (!el) return;
-    const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
-    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-    if (setter) setter.call(el, '');
-    else el.value = '';
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-  };
-
-  window.__guideUI = {
-    setPos,
-    moveTo,
-    hide,
-    rippleAt,
-    tapAt,
-    tapEl,
-    smoothScrollWindow,
-    smoothScrollEl,
-    typeInto,
-    clearInput
+  window.__guideHideCursor = () => {
+    dot.style.opacity = '0';
+    window.__guideClearSpotlight();
   };
 })();
 `;
 
-function parseArgs(): { group?: number; only?: Set<string>; force: boolean } {
-  const argv = process.argv.slice(2);
-  let group: number | undefined;
-  let only: Set<string> | undefined;
-  let force = false;
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--group' && argv[i + 1]) {
-      group = Number(argv[++i]);
-    } else if (argv[i] === '--only' && argv[i + 1]) {
-      only = new Set(argv[++i].split(',').map((s) => s.trim()).filter(Boolean));
-    } else if (argv[i] === '--force') {
-      force = true;
-    }
-  }
-  return { group, only, force };
+async function evalJs(cdp: CDPClient, expr: string): Promise<any> {
+  const res = await cdp.send('Runtime.evaluate', {
+    expression: expr,
+    returnByValue: true,
+    awaitPromise: true
+  });
+  return res?.result?.value;
 }
 
-async function run(): Promise<void> {
-  const args = parseArgs();
-  fs.mkdirSync(CLIPS_DIR, { recursive: true });
-  fs.mkdirSync(SHOTS_DIR, { recursive: true });
+async function ensurePointer(cdp: CDPClient): Promise<void> {
+  await evalJs(cdp, VISUAL_POINTER_SCRIPT);
+}
 
-  const store = loadSanitizedLiveStore();
-  console.log(`[live-rec] Loaded sanitized live store "${store.settings.shopName}" (${store.groups.length} groups)`);
+async function clearSpotlight(cdp: CDPClient): Promise<void> {
+  await evalJs(cdp, `window.__guideClearSpotlight && window.__guideClearSpotlight()`);
+}
 
-  const state: CaptureState = {
-    role: 'guest',
-    orders: [],
-    ov: 10
-  };
-
-  const shouldRecord = (clipName: string, clipGroup: number): boolean => {
-    if (args.only && !args.only.has(clipName)) return false;
-    if (args.group && clipGroup !== args.group) return false;
-    const outMp4 = path.join(CLIPS_DIR, `${clipName}.mp4`);
-    if (!args.force && fs.existsSync(outMp4) && fs.statSync(outMp4).size > 20_000) {
-      console.log(`[live-rec] Skipping cached ${clipName}.mp4`);
-      return false;
-    }
-    return true;
-  };
-
-  const chrome: ChildProcess = spawn(
-    CHROME_BIN,
-    [
-      `--remote-debugging-port=${CDP_PORT}`,
-      '--no-sandbox',
-      '--disable-gpu',
-      '--disable-dev-shm-usage',
-      '--window-size=1280,720',
-      'about:blank'
-    ],
-    { stdio: ['ignore', 'ignore', 'pipe'] }
+async function spotlightEl(cdp: CDPClient, finderJs: string, label: string, holdMs = 450): Promise<boolean> {
+  await ensurePointer(cdp);
+  const rect = await evalJs(
+    cdp,
+    `(() => {
+      const el = (${finderJs});
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) return null;
+      return { left: r.left, top: r.top, width: r.width, height: r.height };
+    })()`
   );
+  if (!rect) return false;
+  await evalJs(cdp, `window.__guideSpotlight(${JSON.stringify(rect)}, ${JSON.stringify(label)})`);
+  await evalJs(cdp, `window.__guideMoveTo(${rect.left + rect.width / 2}, ${rect.top + rect.height / 2})`);
+  await sleep(holdMs);
+  return true;
+}
 
-  let cdp: CDPClient | null = null;
-  try {
-    const wsUrl = await waitForChrome(CDP_PORT);
-    cdp = await connectCDP(wsUrl);
+async function findAndClick(
+  cdp: CDPClient,
+  finderJs: string,
+  label = '',
+  pauseAfterMs = 480,
+  scrollIntoView = true
+): Promise<boolean> {
+  await ensurePointer(cdp);
+  const rect = await evalJs(
+    cdp,
+    `(() => {
+      const el = (${finderJs});
+      if (!el) return null;
+      ${scrollIntoView ? "el.scrollIntoView({ behavior: 'instant', block: 'center' });" : ''}
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) return null;
+      return { left: r.left, top: r.top, width: r.width, height: r.height };
+    })()`
+  );
+  if (!rect) return false;
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  if (label) {
+    await evalJs(cdp, `window.__guideSpotlight(${JSON.stringify(rect)}, ${JSON.stringify(label)})`);
+  } else {
+    await evalJs(cdp, `window.__guideSpotlight(${JSON.stringify(rect)}, '')`);
+  }
+  await evalJs(cdp, `window.__guideMoveTo(${cx}, ${cy})`);
+  await sleep(260);
+  await evalJs(cdp, `window.__guideTapAt(${cx}, ${cy})`);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: cx, y: cy });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: cx, y: cy, button: 'left', clickCount: 1 });
+  await sleep(60);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: cx, y: cy, button: 'left', clickCount: 1 });
+  await sleep(pauseAfterMs);
+  await clearSpotlight(cdp);
+  return true;
+}
 
-    await cdp.send('Page.enable');
-    await cdp.send('Runtime.enable');
-    await cdp.send('Network.enable');
-    await cdp.send('Fetch.enable', {
-      patterns: [
-        { urlPattern: `${BASE_URL}/api/auth/session*` },
-        { urlPattern: `${BASE_URL}/api/sync*` },
-        { urlPattern: `${BASE_URL}/api/orders*` },
-        { urlPattern: `${BASE_URL}/api/presence/*` },
-        { urlPattern: `${BASE_URL}/api/chat*` },
-        { urlPattern: `${BASE_URL}/api/feedback*` }
-      ]
-    });
+async function typeSlowly(cdp: CDPClient, text: string, charDelayMs = 34): Promise<void> {
+  for (const ch of text) {
+    await cdp.send('Input.insertText', { text: ch });
+    await sleep(charDelayMs);
+  }
+}
 
-    cdp.on('Fetch.requestPaused', async (ev) => {
-      const url: string = ev.request.url;
-      const method: string = ev.request.method;
-      const respondJson = async (bodyObj: any, status = 200) => {
-        const jsonStr = JSON.stringify(bodyObj);
-        try {
-          await cdp!.send('Fetch.fulfillRequest', {
-            requestId: ev.requestId,
-            responseCode: status,
-            responseHeaders: [
-              { name: 'Content-Type', value: 'application/json; charset=utf-8' },
-              { name: 'Cache-Control', value: 'no-store' }
-            ],
-            body: Buffer.from(jsonStr, 'utf8').toString('base64')
-          });
-        } catch {
-          /* canceled */
-        }
+async function clearAndType(
+  cdp: CDPClient,
+  finderJs: string,
+  text: string,
+  label = '',
+  charDelayMs = 34
+): Promise<boolean> {
+  const clicked = await findAndClick(cdp, finderJs, label, 100);
+  if (!clicked) return false;
+  await evalJs(
+    cdp,
+    `(() => {
+      const el = (${finderJs});
+      if (!el) return;
+      el.focus();
+      const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      if (setter) setter.call(el, '');
+      else el.value = '';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`
+  );
+  await sleep(60);
+  await typeSlowly(cdp, text, charDelayMs);
+  return true;
+}
+
+async function smoothScroll(cdp: CDPClient, targetY: number, durationMs = 580): Promise<void> {
+  await evalJs(
+    cdp,
+    `new Promise((resolve) => {
+      const startY = window.scrollY;
+      const diff = (${targetY}) - startY;
+      const t0 = performance.now();
+      const step = (now) => {
+        const p = Math.min(1, (now - t0) / ${durationMs});
+        const ease = 1 - Math.pow(1 - p, 3);
+        window.scrollTo(0, startY + diff * ease);
+        if (p < 1) requestAnimationFrame(step);
+        else resolve(true);
+      };
+      requestAnimationFrame(step);
+    })`
+  );
+}
+
+async function smoothScrollContainer(
+  cdp: CDPClient,
+  selectorJs: string,
+  targetTop: number,
+  durationMs = 550
+): Promise<void> {
+  await evalJs(
+    cdp,
+    `new Promise((resolve) => {
+      const el = (${selectorJs});
+      if (!el) return resolve(false);
+      const startY = el.scrollTop;
+      const diff = (${targetTop}) - startY;
+      const t0 = performance.now();
+      const step = (now) => {
+        const p = Math.min(1, (now - t0) / ${durationMs});
+        const ease = 1 - Math.pow(1 - p, 3);
+        el.scrollTop = startY + diff * ease;
+        if (p < 1) requestAnimationFrame(step);
+        else resolve(true);
+      };
+      requestAnimationFrame(step);
+    })`
+  );
+}
+
+interface BeatMark {
+  id: string;
+  rawStartMs: number;
+  rawEndMs: number;
+  targetStartSec: number;
+  targetEndSec: number;
+}
+
+interface ScreencastRecorder {
+  captureNow: (forcedTs?: number) => Promise<void>;
+  stopAndEncode: (
+    outMp4: string,
+    targetSec: number,
+    beatMarks: BeatMark[],
+    saveFrameAtIndex?: { path: string; ratio: number }
+  ) => Promise<{ frames: number }>;
+}
+
+async function startLiveRecording(cdp: CDPClient, tag: string, maxW: number, maxH: number): Promise<ScreencastRecorder> {
+  const framesDir = path.join(TMP_ROOT, `frames_${tag}_${Date.now()}`);
+  fs.mkdirSync(framesDir, { recursive: true });
+  const frames: Array<{ file: string; ts: number }> = [];
+  const pendingWrites: Promise<void>[] = [];
+  let idx = 0;
+
+  const captureNow = async (forcedTs?: number) => {
+    try {
+      const shot = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 86 });
+      if (shot?.data) {
+        const file = path.join(framesDir, `f_${String(idx++).padStart(5, '0')}.jpg`);
+        const ts = forcedTs ?? Date.now();
+        frames.push({ file, ts });
+        pendingWrites.push(fs.promises.writeFile(file, Buffer.from(shot.data, 'base64')).catch(() => {}));
+      }
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const unsub = cdp.on('Page.screencastFrame', (params: any) => {
+    // Ack IMMEDIATELY before disk I/O so Chromium's compositor keeps streaming smoothly at full 30fps!
+    void cdp.send('Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => {});
+    try {
+      const file = path.join(framesDir, `f_${String(idx++).padStart(5, '0')}.jpg`);
+      const ts = params?.metadata?.timestamp ? Math.round(params.metadata.timestamp * 1000) : Date.now();
+      frames.push({ file, ts: Date.now() });
+      void ts;
+      pendingWrites.push(fs.promises.writeFile(file, Buffer.from(params.data, 'base64')).catch(() => {}));
+    } catch {
+      /* ignore */
+    }
+  });
+
+  await cdp.send('Page.startScreencast', {
+    format: 'jpeg',
+    quality: 84,
+    maxWidth: maxW,
+    maxHeight: maxH,
+    everyNthFrame: 1
+  });
+
+  // Wait briefly for the first live screencast frame (consistent resolution with the stream)
+  await sleep(120);
+  if (frames.length === 0) await captureNow();
+
+  return {
+    captureNow,
+    stopAndEncode: async (
+      outMp4: string,
+      targetSec: number,
+      beatMarks: BeatMark[],
+      saveFrameAtIndex?: { path: string; ratio: number }
+    ) => {
+      try {
+        await cdp.send('Page.stopScreencast');
+      } catch {
+        /* ignore */
+      }
+      unsub();
+      await Promise.all(pendingWrites);
+
+      if (frames.length === 0) {
+        await captureNow();
+        await Promise.all(pendingWrites);
+      }
+      if (frames.length === 0) throw new Error(`No frames captured for ${tag}`);
+      frames.sort((a, b) => a.ts - b.ts);
+
+      if (saveFrameAtIndex) {
+        fs.mkdirSync(path.dirname(saveFrameAtIndex.path), { recursive: true });
+        const pickIdx = Math.min(frames.length - 1, Math.max(0, Math.floor(frames.length * saveFrameAtIndex.ratio)));
+        fs.copyFileSync(frames[pickIdx].file, saveFrameAtIndex.path);
+      }
+
+      const lines: string[] = ['ffconcat version 1.0'];
+      let lastEmittedFile = frames[0].file;
+
+      const emitFrame = (filePath: string, durSec: number) => {
+        if (durSec < 0.008) return;
+        lines.push(`file '${filePath.replace(/'/g, "'\\''")}'`);
+        lines.push(`duration ${durSec.toFixed(4)}`);
+        lastEmittedFile = filePath;
       };
 
-      if (url.includes('/api/auth/session')) {
-        if (state.role === 'guest') return respondJson({ ok: true, authenticated: false });
-        if (state.role === 'customer') {
-          return respondJson({
-            ok: true,
-            authenticated: true,
-            role: 'customer',
-            user: DEMO_CUSTOMER,
-            customer: DEMO_CUSTOMER,
-            session: {
-              role: 'customer',
-              userId: DEMO_CUSTOMER.customerNumber,
-              username: DEMO_CUSTOMER.username,
-              customerNumber: DEMO_CUSTOMER.customerNumber,
-              expiresAt: Date.now() + 3600_000
-            }
-          });
+      const findLatestBefore = (tsMs: number): string => {
+        let best = frames[0].file;
+        for (const f of frames) {
+          if (f.ts <= tsMs) best = f.file;
+          else break;
         }
-        return respondJson({
-          ok: true,
-          authenticated: true,
-          role: 'service',
-          user: { id: 'manager' },
-          customer: null,
-          session: {
-            role: 'service',
-            userId: 'manager',
-            username: 'manager',
-            expiresAt: Date.now() + 3600_000
+        return best;
+      };
+
+      const firstBeatStart = beatMarks.length > 0 ? beatMarks[0].targetStartSec : 0;
+      if (firstBeatStart > 0.01) emitFrame(frames[0].file, firstBeatStart);
+
+      for (let b = 0; b < beatMarks.length; b++) {
+        const bm = beatMarks[b];
+        const segDur = Math.max(0.05, bm.targetEndSec - bm.targetStartSec);
+        const rawSpan = Math.max(100, bm.rawEndMs - bm.rawStartMs);
+        const scale = segDur / (rawSpan / 1000);
+
+        const segFrames = frames.filter((f) => f.ts >= bm.rawStartMs && f.ts <= bm.rawEndMs);
+        const startAnchorFile = findLatestBefore(bm.rawStartMs);
+
+        if (segFrames.length === 0) {
+          emitFrame(startAnchorFile, segDur);
+          continue;
+        }
+
+        let emittedInBeat = 0;
+        if (segFrames[0].ts > bm.rawStartMs + 20) {
+          const leadGap = Math.max(0.012, ((segFrames[0].ts - bm.rawStartMs) / 1000) * scale);
+          emitFrame(startAnchorFile, leadGap);
+          emittedInBeat += leadGap;
+        }
+
+        for (let i = 0; i < segFrames.length; i++) {
+          const cur = segFrames[i];
+          const nextTs = i + 1 < segFrames.length ? Math.max(cur.ts + 12, segFrames[i + 1].ts) : bm.rawEndMs;
+          const rawStep = Math.max(0.012, (nextTs - cur.ts) / 1000);
+          let stepDur = Math.max(0.012, rawStep * scale);
+          if (i === segFrames.length - 1 || emittedInBeat + stepDur > segDur - 0.012) {
+            stepDur = Math.max(0.012, segDur - emittedInBeat);
           }
-        });
-      }
-
-      if (url.includes('/api/sync/ticket') || url.includes('/api/sync/stream')) {
-        return respondJson({ ok: false, disabled: true }, 200);
-      }
-
-      if (url.includes('/api/sync')) {
-        const authenticated = state.role !== 'guest';
-        const role = state.role === 'service' ? 'service' : 'customer';
-        return respondJson({
-          role,
-          authenticated,
-          gv: 100,
-          sv: 100,
-          ov: authenticated ? state.ov : -1,
-          mv: authenticated ? 1 : -1,
-          cv: authenticated ? 1 : -1,
-          settings: store.settings,
-          groups: store.groups,
-          ...(authenticated ? { orders: state.orders, messages: [] } : {})
-        });
-      }
-
-      if (url.includes('/api/orders') && method === 'POST') {
-        let parsed: any = {};
-        try {
-          parsed = JSON.parse(ev.request.postData || '{}');
-        } catch {
-          /* ignore */
+          emitFrame(cur.file, stepDur);
+          emittedInBeat += stepDur;
+          if (emittedInBeat >= segDur - 0.004) break;
         }
-        const incoming = Array.isArray(parsed.orders) ? parsed.orders : [];
-        const assigned = incoming.map((o: any, idx: number) => ({
-          ...o,
-          id: o.id || `ord-live-${Date.now()}-${idx}`,
-          token: o.token || 'TW-108',
-          status: o.status || 'pending',
-          createdAt: o.createdAt || new Date().toISOString()
-        }));
-        if (assigned.length > 0) {
-          state.orders = [...assigned, ...state.orders.filter((x) => !assigned.some((a: any) => a.id === x.id))];
-          state.ov++;
+
+        if (emittedInBeat < segDur - 0.01) {
+          emitFrame(segFrames[segFrames.length - 1].file, segDur - emittedInBeat);
         }
-        return respondJson({
-          ok: true,
-          ov: state.ov,
-          orders: state.orders,
-          assignedTokens: assigned.reduce((acc: any, o: any) => {
-            acc[o.id] = o.token;
-            return acc;
-          }, {})
-        });
-      }
 
-      if (url.includes('/api/presence/')) return respondJson({ ok: true });
-      if (url.includes('/api/feedback')) return respondJson({ ok: true, reviews: [], summary: {} });
-
-      if (url.includes('/api/chat') && method === 'POST') {
-        return respondJson({
-          ok: true,
-          reply:
-            'नमस्ते! **Multi Venus shirts** अहिले स्टकमा छ (मूल्य रु. 2,000, साइज S–XXL)। काठमाडौं उपत्यका भित्र १–२ दिनमै Cash on Delivery उपलब्ध छ। अर्डर गर्न प्रोडक्टको हरियो **Order** बटनमा थिच्नुहोस्!'
-        });
-      }
-
-      try {
-        await cdp!.send('Fetch.continueRequest', { requestId: ev.requestId });
-      } catch {
-        /* ignore */
-      }
-    });
-
-    const evalJs = async <T = any>(expression: string): Promise<T> => {
-      const res = await cdp!.send('Runtime.evaluate', {
-        expression,
-        awaitPromise: true,
-        returnByValue: true
-      });
-      if (res.exceptionDetails) {
-        throw new Error(`Eval error: ${JSON.stringify(res.exceptionDetails)}`);
-      }
-      return res.result?.value as T;
-    };
-
-    const setViewport = async (width: number, height: number, scale: number, mobile: boolean) => {
-      await cdp!.send('Emulation.setDeviceMetricsOverride', {
-        width,
-        height,
-        deviceScaleFactor: scale,
-        mobile
-      });
-    };
-
-    const loadApp = async (
-      role: CaptureState['role'],
-      opts: {
-        width: number;
-        height: number;
-        scale: number;
-        mobile: boolean;
-        portal?: 'customer' | 'service';
-        screen?: 'welcome' | 'store';
-      }
-    ) => {
-      state.role = role;
-      await setViewport(opts.width, opts.height, opts.scale, opts.mobile);
-      await cdp!.send('Page.navigate', { url: BASE_URL });
-      await sleep(750);
-      await evalJs(`(() => {
-        localStorage.setItem('np_theme', 'light');
-        localStorage.setItem('np_cols_view_v1', '${opts.mobile ? '2' : '4'}');
-        localStorage.setItem('np_cols_mobile_v1', '2');
-        localStorage.setItem('np_cols_desktop_v1', '4');
-        document.documentElement.classList.remove('dark');
-        sessionStorage.clear();
-        localStorage.setItem('np_active_portal_v1', '${opts.portal || 'customer'}');
-        localStorage.setItem('np_screen_v1', '${opts.screen || 'welcome'}');
-      })()`);
-      await cdp!.send('Page.reload', { ignoreCache: true });
-      await sleep(700);
-      const wantCustomerHeader = role === 'customer' && (opts.screen || 'welcome') === 'store';
-      const wantServiceHub = role === 'service';
-      for (let i = 0; i < 36; i++) {
-        const ready = await evalJs<boolean>(`(() => {
-          const root = document.getElementById('root');
-          if (!root || root.innerText.trim().length < 15) return false;
-          if (${wantCustomerHeader} && !document.querySelector('[data-testid="header-cart-button"]')) return false;
-          if (${wantServiceHub} && !/Manager Hub|Orders Hub/i.test(root.innerText)) return false;
-          const imgs = Array.from(document.querySelectorAll('img'));
-          return imgs.every(im => im.complete);
-        })()`);
-        if (ready) break;
-        await sleep(250);
-      }
-      await sleep(450);
-      await evalJs(CURSOR_HELPER_SCRIPT);
-    };
-
-    const saveShot = async (name: string) => {
-      const { data } = await cdp!.send('Page.captureScreenshot', { format: 'png' });
-      fs.writeFileSync(path.join(SHOTS_DIR, `${name}.png`), Buffer.from(data, 'base64'));
-    };
-
-    /**
-     * Records a genuine live interactive browser video clip via CDP Page.startScreencast,
-     * converting exact frame timestamps via ffconcat into a smooth 30fps MP4 of exact targetDurationSec.
-     */
-    const recordClip = async (
-      clipName: string,
-      targetDurationSec: number,
-      actionFn: () => Promise<void>
-    ): Promise<void> => {
-      const framesDir = path.join(CLIPS_DIR, `_frames_${clipName}`);
-      fs.rmSync(framesDir, { recursive: true, force: true });
-      fs.mkdirSync(framesDir, { recursive: true });
-
-      const frames: Array<{ file: string; tMs: number }> = [];
-      let frameIdx = 0;
-      const startMs = Date.now();
-      let active = true;
-
-      // Guarantee crisp frame 0 right away
-      const initCap = await cdp!.send('Page.captureScreenshot', { format: 'jpeg', quality: 92 });
-      const f0 = path.join(framesDir, `f_${String(frameIdx++).padStart(5, '0')}.jpg`);
-      fs.writeFileSync(f0, Buffer.from(initCap.data, 'base64'));
-      frames.push({ file: f0, tMs: 0 });
-
-      const unsub = cdp!.on('Page.screencastFrame', async (ev) => {
-        try {
-          await cdp!.send('Page.screencastFrameAck', { sessionId: ev.sessionId });
-        } catch {
-          /* ignore */
+        if (b + 1 < beatMarks.length) {
+          const gapSec = beatMarks[b + 1].targetStartSec - bm.targetEndSec;
+          if (gapSec > 0.01) {
+            emitFrame(segFrames[segFrames.length - 1].file, gapSec);
+          }
         }
-        if (!active) return;
-        const fp = path.join(framesDir, `f_${String(frameIdx++).padStart(5, '0')}.jpg`);
-        fs.writeFileSync(fp, Buffer.from(ev.data, 'base64'));
-        frames.push({ file: fp, tMs: Math.max(1, Date.now() - startMs) });
-      });
-
-      await cdp!.send('Page.startScreencast', {
-        format: 'jpeg',
-        quality: 92,
-        everyNthFrame: 1
-      });
-
-      try {
-        await actionFn();
-      } catch (err) {
-        console.warn(`[live-rec] Non-fatal action warning in ${clipName}:`, (err as Error).message);
       }
 
-      // Capture final steady frame and stop screencast
-      await sleep(250);
-      const endCap = await cdp!.send('Page.captureScreenshot', { format: 'jpeg', quality: 92 });
-      const endMs = Math.max(frames[frames.length - 1].tMs + 100, Date.now() - startMs);
-      const fLast = path.join(framesDir, `f_${String(frameIdx++).padStart(5, '0')}.jpg`);
-      fs.writeFileSync(fLast, Buffer.from(endCap.data, 'base64'));
-      frames.push({ file: fLast, tMs: endMs });
+      const lastBeatEnd = beatMarks.length > 0 ? beatMarks[beatMarks.length - 1].targetEndSec : 0;
+      const tailHold = Math.max(0.05, targetSec - lastBeatEnd + 0.3);
+      emitFrame(lastEmittedFile, tailHold);
+      lines.push(`file '${lastEmittedFile.replace(/'/g, "'\\''")}'`);
 
-      active = false;
-      unsub();
-      try {
-        await cdp!.send('Page.stopScreencast');
-      } catch {
-        /* ignore */
-      }
+      const concatPath = path.join(framesDir, 'list.ffconcat');
+      fs.writeFileSync(concatPath, lines.join('\n'), 'utf8');
 
-      const rawDurSec = Math.max(1.0, endMs / 1000);
-      // Pace live interactions smoothly across the spoken window (gentle stretch up to 1.65x so motion stays alive)
-      const timeScale =
-        rawDurSec > targetDurationSec - 0.2
-          ? (targetDurationSec - 0.15) / rawDurSec
-          : Math.min(1.65, Math.max(1.0, (targetDurationSec - 0.7) / rawDurSec));
-
-      const concatLines: string[] = ['ffconcat version 1.0'];
-      let accumulated = 0;
-      for (let i = 0; i < frames.length; i++) {
-        const curT = (frames[i].tMs / 1000) * timeScale;
-        const nextT = i < frames.length - 1 ? (frames[i + 1].tMs / 1000) * timeScale : targetDurationSec;
-        const dur = Math.max(0.02, nextT - curT);
-        concatLines.push(`file '${frames[i].file.replace(/'/g, "'\\''")}'`);
-        concatLines.push(`duration ${dur.toFixed(4)}`);
-        accumulated += dur;
-      }
-      // Repeat last file per ffconcat spec so final duration is respected
-      concatLines.push(`file '${frames[frames.length - 1].file.replace(/'/g, "'\\''")}'`);
-
-      const ffconcatPath = path.join(framesDir, 'list.ffconcat');
-      fs.writeFileSync(ffconcatPath, concatLines.join('\n'), 'utf8');
-
-      const outMp4 = path.join(CLIPS_DIR, `${clipName}.mp4`);
+      const effectiveFps = (frames.length / Math.max(1, targetSec)).toFixed(1);
       execFileSync(
         'ffmpeg',
         [
           '-y',
           '-f', 'concat',
           '-safe', '0',
-          '-i', ffconcatPath,
-          '-vf', `fps=${FPS},scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p`,
-          '-t', targetDurationSec.toFixed(3),
+          '-i', concatPath,
+          '-vf', `fps=${FPS},scale=${maxW}:${maxH}:force_original_aspect_ratio=decrease,pad=ceil(iw/2)*2:ceil(ih/2)*2`,
+          '-vsync', 'cfr',
+          '-r', String(FPS),
+          '-t', targetSec.toFixed(3),
           '-c:v', 'libx264',
-          '-preset', 'fast',
-          '-crf', '19',
+          '-preset', 'veryfast',
+          '-crf', '18',
           '-pix_fmt', 'yuv420p',
           '-an',
           outMp4
@@ -821,723 +782,1076 @@ async function run(): Promise<void> {
       );
 
       fs.rmSync(framesDir, { recursive: true, force: true });
-      console.log(
-        `[live-rec] Recorded ${clipName}.mp4 (${frames.length} live frames, raw ${rawDurSec.toFixed(1)}s -> ${targetDurationSec.toFixed(2)}s)`
-      );
+      console.log(`[cust-rec-v3]   ${tag}: ${frames.length} real frames (~${effectiveFps} fps)`);
+      return { frames: frames.length };
+    }
+  };
+}
+
+async function attachApiIntercept(
+  cdp: CDPClient,
+  store: SanitizedStore,
+  state: MockState,
+  sessionMode: 'customer' | 'service'
+): Promise<void> {
+  await cdp.send('Page.enable');
+  await cdp.send('Runtime.enable');
+  await cdp.send('Network.enable');
+  await cdp.send('Fetch.enable', {
+    patterns: [
+      { urlPattern: `${BASE_URL}/api/auth/session*` },
+      { urlPattern: `${BASE_URL}/api/sync*` },
+      { urlPattern: `${BASE_URL}/api/orders*` },
+      { urlPattern: `${BASE_URL}/api/promos*` },
+      { urlPattern: `${BASE_URL}/api/presence/*` },
+      { urlPattern: `${BASE_URL}/api/chat*` },
+      { urlPattern: `${BASE_URL}/api/direct-chat*` },
+      { urlPattern: `${BASE_URL}/api/feedback*` },
+      { urlPattern: `${BASE_URL}/api/chatbot*` },
+      { urlPattern: `${BASE_URL}/api/customer/*` },
+      { urlPattern: `${BASE_URL}/api/customers/*` },
+      { urlPattern: `${BASE_URL}/api/ai*` }
+    ]
+  });
+
+  const sampleItems = pickSampleProducts(store);
+
+  cdp.on('Fetch.requestPaused', async (ev) => {
+    const url: string = ev.request.url;
+    const method: string = ev.request.method;
+    const respondJson = async (bodyObj: any, status = 200) => {
+      const jsonStr = JSON.stringify(bodyObj);
+      try {
+        await cdp.send('Fetch.fulfillRequest', {
+          requestId: ev.requestId,
+          responseCode: status,
+          responseHeaders: [
+            { name: 'Content-Type', value: 'application/json; charset=utf-8' },
+            { name: 'Cache-Control', value: 'no-store' }
+          ],
+          body: Buffer.from(jsonStr, 'utf8').toString('base64')
+        });
+      } catch {
+        /* canceled */
+      }
     };
 
-    // ===================== GROUP 1: CH 1 & CH 2 =====================
-
-    if (shouldRecord('welcome_desktop', 1)) {
-      await loadApp('guest', { width: 1280, height: 720, scale: 1, mobile: false, screen: 'welcome' });
-      await recordClip('welcome_desktop', SCENE_CLIP_DURATIONS['01a_welcome'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 700));
-          const menuBtn = document.querySelector('button[aria-label*="menu" i], button[aria-label*="info" i]');
-          if (menuBtn) {
-            await window.__guideUI.tapEl(menuBtn, 750, true);
-            await new Promise(r => setTimeout(r, 2000));
-            const closeBtn = Array.from(document.querySelectorAll('button[aria-label*="close" i]')).pop();
-            if (closeBtn) await window.__guideUI.tapEl(closeBtn, 600, true);
+    if (url.includes('/api/auth/session')) {
+      if (sessionMode === 'service') {
+        return respondJson({
+          ok: true,
+          authenticated: true,
+          role: 'service',
+          session: {
+            role: 'service',
+            userId: 'manager_demo',
+            expiresAt: Date.now() + 3600_000
           }
-          await new Promise(r => setTimeout(r, 500));
-          await window.__guideUI.smoothScrollWindow(360, 1400);
-          await new Promise(r => setTimeout(r, 600));
-          await window.__guideUI.smoothScrollWindow(0, 1000);
-          const signInBtn = Array.from(document.querySelectorAll('button')).find(b => /sign in|enter/i.test(b.innerText || ''));
-          if (signInBtn) await window.__guideUI.tapEl(signInBtn, 900, false);
-          await new Promise(r => setTimeout(r, 1200));
-        })()`);
+        });
+      }
+      if (state.customerRole === 'guest') return respondJson({ ok: true, authenticated: false });
+      return respondJson({
+        ok: true,
+        authenticated: true,
+        role: 'customer',
+        user: DEMO_CUSTOMER,
+        customer: DEMO_CUSTOMER,
+        session: {
+          role: 'customer',
+          userId: DEMO_CUSTOMER.customerNumber,
+          username: DEMO_CUSTOMER.username,
+          customerNumber: DEMO_CUSTOMER.customerNumber,
+          expiresAt: Date.now() + 3600_000
+        }
       });
     }
 
-    if (shouldRecord('welcome_mobile', 1)) {
-      await loadApp('guest', { width: 390, height: 844, scale: 1.5, mobile: true, screen: 'welcome' });
-      await recordClip('welcome_mobile', SCENE_CLIP_DURATIONS['01a_welcome'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 750));
-          const menuBtn = document.querySelector('button[aria-label*="menu" i], button[aria-label*="info" i]');
-          if (menuBtn) {
-            await window.__guideUI.tapEl(menuBtn, 700, true);
-            await new Promise(r => setTimeout(r, 1800));
-            const closeBtn = Array.from(document.querySelectorAll('button[aria-label*="close" i]')).pop();
-            if (closeBtn) await window.__guideUI.tapEl(closeBtn, 600, true);
-          }
-          await new Promise(r => setTimeout(r, 500));
-          await window.__guideUI.smoothScrollWindow(420, 1500);
-          await new Promise(r => setTimeout(r, 600));
-          await window.__guideUI.smoothScrollWindow(0, 1100);
-          const signInBtn = Array.from(document.querySelectorAll('button')).find(b => /sign in|enter/i.test(b.innerText || ''));
-          if (signInBtn) {
-            await window.__guideUI.tapEl(signInBtn, 850, true);
-            await new Promise(r => setTimeout(r, 1500));
-          }
-        })()`);
+    if (url.includes('/api/sync/ticket') || url.includes('/api/sync/stream')) {
+      return respondJson({ ok: false, disabled: true }, 200);
+    }
+
+    if (url.includes('/api/sync')) {
+      const isService = sessionMode === 'service';
+      const authenticated = isService || state.customerRole === 'customer';
+      const visibleOrders = isService
+        ? state.orders
+        : state.orders.filter((o) => o.customerNumber === DEMO_CUSTOMER.customerNumber);
+      return respondJson({
+        role: isService ? 'service' : 'customer',
+        authenticated,
+        gv: 300,
+        sv: 300,
+        ov: authenticated ? state.ov : -1,
+        mv: authenticated ? 1 : -1,
+        cv: authenticated ? 1 : -1,
+        k: 'demo-k-v3',
+        settings: store.settings,
+        groups: store.groups,
+        ...(authenticated ? { orders: visibleOrders, messages: [] } : {})
       });
     }
 
-    if (shouldRecord('auth_login_mobile', 1)) {
-      await loadApp('guest', { width: 390, height: 844, scale: 1.5, mobile: true, screen: 'welcome' });
-      await evalJs(`Array.from(document.querySelectorAll('button')).find(b => /sign in|enter/i.test(b.innerText || ''))?.click()`);
-      await sleep(600);
-      await recordClip('auth_login_mobile', SCENE_CLIP_DURATIONS['01b_auth'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 700));
-          const idInput = document.querySelector('input[autocomplete="username"], form input[type="text"]');
-          if (idInput) await window.__guideUI.typeInto(idInput, '9800001234', 100);
-          await new Promise(r => setTimeout(r, 500));
-          const pwInput = document.querySelector('input[type="password"]');
-          if (pwInput) await window.__guideUI.typeInto(pwInput, '4829', 130);
-          await new Promise(r => setTimeout(r, 650));
-          const signInBtn = document.querySelector('form button[type="submit"]');
-          if (signInBtn) await window.__guideUI.tapEl(signInBtn, 750, false);
-          await new Promise(r => setTimeout(r, 1800));
-        })()`);
+    if (url.includes('/api/promos/validate') || url.includes('/api/promos/check')) {
+      let body: any = {};
+      try {
+        body = JSON.parse(ev.request.postData || '{}');
+      } catch {
+        /* ignore */
+      }
+      const subtotal = Number(body.subtotal) || 2000;
+      const discountAmount = Math.round(subtotal * 0.1);
+      return respondJson({
+        ok: true,
+        valid: true,
+        code: (body.code || 'WELCOME10').toUpperCase(),
+        type: 'percent',
+        value: 10,
+        discountAmount,
+        freeDelivery: false,
+        description: '10% Shopper Welcome Discount'
       });
     }
 
-    if (shouldRecord('auth_register_mobile', 1)) {
-      await loadApp('guest', { width: 390, height: 844, scale: 1.5, mobile: true, screen: 'welcome' });
-      await evalJs(`Array.from(document.querySelectorAll('button')).find(b => /sign in|enter/i.test(b.innerText || ''))?.click()`);
-      await sleep(600);
-      await recordClip('auth_register_mobile', SCENE_CLIP_DURATIONS['01b_auth'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 600));
-          const createBtn = Array.from(document.querySelectorAll('button')).find(b => /create account/i.test(b.innerText || ''));
-          if (createBtn) await window.__guideUI.tapEl(createBtn, 680, true);
-          await new Promise(r => setTimeout(r, 650));
-          const inputs = Array.from(document.querySelectorAll('form input'));
-          if (inputs[0]) await window.__guideUI.typeInto(inputs[0], 'Aarav Sharma', 75);
-          if (inputs[1]) await window.__guideUI.typeInto(inputs[1], '9800001234', 75);
-          await new Promise(r => setTimeout(r, 450));
-          const scroller = Array.from(document.querySelectorAll('.overflow-y-auto')).find(el => el.scrollHeight > el.clientHeight + 40);
-          if (scroller) {
-            await window.__guideUI.smoothScrollEl(scroller, scroller.scrollHeight * 0.52, 1200);
-            await new Promise(r => setTimeout(r, 650));
-            await window.__guideUI.smoothScrollEl(scroller, scroller.scrollHeight, 1200);
+    if (url.includes('/api/orders') && (method === 'POST' || method === 'PUT' || method === 'PATCH')) {
+      let parsed: any = {};
+      try {
+        parsed = JSON.parse(ev.request.postData || '{}');
+      } catch {
+        /* ignore */
+      }
+      const incoming = Array.isArray(parsed.orders) ? parsed.orders : parsed.order ? [parsed.order] : [];
+      if (incoming.length > 0) {
+        const assigned: any[] = [];
+        for (let i = 0; i < incoming.length; i++) {
+          const inc = incoming[i];
+          const existIdx = state.orders.findIndex((o) => o.id === inc.id);
+          if (existIdx >= 0) {
+            state.orders[existIdx] = { ...state.orders[existIdx], ...inc, updatedAt: new Date().toISOString() };
+            assigned.push(state.orders[existIdx]);
+          } else {
+            const newOrd = {
+              ...inc,
+              id: inc.id || `ord-v3-209`,
+              orderNumber: 209,
+              orderToken: 'TW-209A',
+              customerNumber: inc.customerNumber || DEMO_CUSTOMER.customerNumber,
+              customerName: inc.customerName || DEMO_CUSTOMER.name,
+              phone: inc.phone || DEMO_CUSTOMER.phone,
+              district: inc.district || DEMO_CUSTOMER.district,
+              municipality: inc.municipality || DEMO_CUSTOMER.municipality,
+              wardNo: inc.wardNo || DEMO_CUSTOMER.wardNo,
+              place: inc.place || DEMO_CUSTOMER.place,
+              status: inc.status || 'pending',
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString()
+            };
+            // Replace any previous #209 (so dual desktop+mobile placement keeps a single crisp #209)
+            state.orders = [newOrd, ...state.orders.filter((o) => o.orderNumber !== 209)];
+            assigned.push(newOrd);
           }
-          await new Promise(r => setTimeout(r, 550));
-          // Highlight the new "Select Gmail from your phone" button!
-          const gmailBtn = document.querySelector('[data-testid="google-gmail-picker"] button');
-          if (gmailBtn) {
-            await window.__guideUI.tapEl(gmailBtn, 750, false);
-            await new Promise(r => setTimeout(r, 950));
-            const r = gmailBtn.getBoundingClientRect();
-            window.__guideUI.rippleAt(r.left + r.width / 2, r.top + r.height / 2);
-          }
-          await new Promise(r => setTimeout(r, 1500));
-        })()`);
+        }
+        state.ov++;
+        return respondJson({
+          ok: true,
+          ov: state.ov,
+          orders: state.orders,
+          order: assigned[0],
+          assignedTokens: assigned.reduce((acc: any, o: any) => {
+            acc[o.id] = o.orderToken;
+            return acc;
+          }, {})
+        });
+      }
+      return respondJson({ ok: true, ov: state.ov, orders: state.orders });
+    }
+
+    if (url.includes('/api/direct-chat') || url.includes('/api/chat/messages') || url.includes('/api/chat/thread')) {
+      if (method === 'POST') {
+        let body: any = {};
+        try {
+          body = JSON.parse(ev.request.postData || '{}');
+        } catch {
+          /* ignore */
+        }
+        const box = body.recipient === 'owner' || body.box === 'owner' ? 'owner' : 'manager';
+        const msg = {
+          id: `dm-${Date.now()}`,
+          sender: 'customer',
+          text: body.text || 'When will order #209 arrive?',
+          createdAt: new Date().toISOString()
+        };
+        const reply = {
+          id: `dm-rep-${Date.now() + 1}`,
+          sender: box,
+          text: 'Namaste Aarav! Order #209 is Accepted and being packed for Kathmandu delivery today.',
+          createdAt: new Date(Date.now() + 1000).toISOString()
+        };
+        state.directThreads[box] = [...(state.directThreads[box] || []), msg, reply];
+        return respondJson({ ok: true, message: msg, messages: state.directThreads[box] });
+      }
+      return respondJson({
+        ok: true,
+        owner: state.directThreads.owner || [],
+        manager: state.directThreads.manager || [],
+        messages: state.directThreads.manager || [],
+        unreadOwner: 0,
+        unreadManager: 0
       });
     }
 
-    if (shouldRecord('home_desktop', 1)) {
-      state.orders = [];
-      await loadApp('customer', { width: 1280, height: 720, scale: 1, mobile: false, portal: 'customer', screen: 'store' });
-      await saveShot('home_desktop');
-      await recordClip('home_desktop', SCENE_CLIP_DURATIONS['02a_home'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 900));
-          await window.__guideUI.moveTo(140, 42, 600);
-          await window.__guideUI.moveTo(1160, 42, 1100);
-          await new Promise(r => setTimeout(r, 600));
-          await window.__guideUI.smoothScrollWindow(680, 2400);
-          await new Promise(r => setTimeout(r, 900));
-          await window.__guideUI.smoothScrollWindow(0, 1800);
-          await new Promise(r => setTimeout(r, 900));
-        })()`);
+    if (url.includes('/api/chatbot') || url.includes('/api/chat')) {
+      const topItem = sampleItems[0];
+      return respondJson({
+        ok: true,
+        reply: topItem
+          ? `नमस्ते! ${topItem.name} अहिले Rs. ${Number(topItem.price || 1850).toLocaleString()} मा उपलब्ध छ। साइज M र L रेडी स्टकमा छ!`
+          : 'नमस्ते! हाम्रा नयाँ कलेक्सनहरू रेडी स्टकमा छन्।',
+        cards: topItem
+          ? [
+              {
+                id: topItem.id,
+                name: topItem.name,
+                price: Number(topItem.price) || 1850,
+                imageUrl: topItem.imageUrl || topItem.images?.[0] || '',
+                category: topItem.category || 'men',
+                sizes: topItem.sizes || ['M', 'L', 'XL']
+              }
+            ]
+          : []
       });
     }
 
-    if (shouldRecord('home_mobile', 1)) {
-      state.orders = [];
-      await loadApp('customer', { width: 390, height: 844, scale: 1.5, mobile: true, portal: 'customer', screen: 'store' });
-      await saveShot('home_mobile');
-      await recordClip('home_mobile', SCENE_CLIP_DURATIONS['02a_home'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 700));
-          const menuBtn = document.querySelector('button[aria-label*="menu" i]') || document.querySelector('header button');
-          if (menuBtn) await window.__guideUI.tapEl(menuBtn, 600, false);
-          await new Promise(r => setTimeout(r, 500));
-          const bagBtn = document.querySelector('[data-testid="header-cart-button"]');
-          if (bagBtn) await window.__guideUI.tapEl(bagBtn, 750, false);
-          await new Promise(r => setTimeout(r, 500));
-          const gridBtn = Array.from(document.querySelectorAll('header button')).find(b => /grid|column|layout/i.test(b.getAttribute('aria-label') || b.getAttribute('title') || ''));
-          if (gridBtn) {
-            await window.__guideUI.tapEl(gridBtn, 600, true);
-            await new Promise(r => setTimeout(r, 1100));
-            await window.__guideUI.tapEl(gridBtn, 400, true);
-            await new Promise(r => setTimeout(r, 600));
+    if (url.includes('/api/feedback')) {
+      if (method === 'POST') return respondJson({ ok: true });
+      return respondJson({
+        ok: true,
+        summary: { avg: 4.9, count: 16, stars: [0, 0, 0, 2, 14] },
+        canReview: false,
+        reviews: [
+          {
+            id: 'rev-1',
+            name: 'Sujan K.',
+            verified: true,
+            rating: 5,
+            comment: 'Super fabric quality and fast Cash on Delivery in Kathmandu!',
+            createdAt: new Date(Date.now() - 86400_000 * 2).toISOString()
+          },
+          {
+            id: 'rev-2',
+            name: 'Pratiksha M.',
+            verified: true,
+            rating: 5,
+            comment: 'True to size chart and very neat stitching. Loved it!',
+            createdAt: new Date(Date.now() - 86400_000 * 4).toISOString()
           }
-          await window.__guideUI.smoothScrollWindow(760, 2500);
-          await new Promise(r => setTimeout(r, 900));
-          await window.__guideUI.smoothScrollWindow(0, 1800);
-          await new Promise(r => setTimeout(r, 700));
-        })()`);
+        ]
       });
     }
 
-    // ===================== GROUP 2: CH 2B & CH 3 =====================
-
-    if (shouldRecord('filters_desktop', 2)) {
-      state.orders = [];
-      await loadApp('customer', { width: 1280, height: 720, scale: 1, mobile: false, portal: 'customer', screen: 'store' });
-      await recordClip('filters_desktop', SCENE_CLIP_DURATIONS['02b_search_categories'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 800));
-          const filterBtn = Array.from(document.querySelectorAll('button')).find(b => /filter/i.test(b.innerText || b.getAttribute('aria-label') || ''));
-          if (filterBtn) {
-            await window.__guideUI.tapEl(filterBtn, 750, true);
-            await new Promise(r => setTimeout(r, 1400));
-            const sortOpt = Array.from(document.querySelectorAll('button')).find(b => /low to high|price/i.test(b.innerText || ''));
-            if (sortOpt) {
-              await window.__guideUI.tapEl(sortOpt, 700, true);
-              await new Promise(r => setTimeout(r, 1400));
-            }
-            const applyBtn = Array.from(document.querySelectorAll('button')).find(b => /apply|show|done/i.test(b.innerText || ''));
-            if (applyBtn) {
-              await window.__guideUI.tapEl(applyBtn, 650, true);
-              await new Promise(r => setTimeout(r, 1200));
-            }
-          }
-          await window.__guideUI.smoothScrollWindow(480, 1800);
-          await new Promise(r => setTimeout(r, 1200));
-        })()`);
-      });
+    if (url.includes('/api/customer') || url.includes('/api/customers')) {
+      return respondJson({ ok: true, devices: [{ id: 'dev-1', label: 'Current Browser', current: true, lastSeen: new Date().toISOString() }], customer: DEMO_CUSTOMER });
     }
 
-    if (shouldRecord('search_cat_mobile', 2)) {
-      state.orders = [];
-      await loadApp('customer', { width: 390, height: 844, scale: 1.5, mobile: true, portal: 'customer', screen: 'store' });
-      await recordClip('search_cat_mobile', SCENE_CLIP_DURATIONS['02b_search_categories'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 600));
-          const searchInput = document.querySelector('input[type="search"], input[placeholder*="search" i]');
-          if (searchInput) {
-            await window.__guideUI.typeInto(searchInput, 'shirt', 110);
-            await new Promise(r => setTimeout(r, 1500));
-            await window.__guideUI.clearInput(searchInput);
-            await new Promise(r => setTimeout(r, 700));
-          }
-          // Tap through categories visibly
-          const catNames = ['men', 'footwear', 'combo'];
-          for (const cn of catNames) {
-            const btn = Array.from(document.querySelectorAll('button')).find(b => {
-              const txt = (b.innerText || '').trim().toLowerCase();
-              const r = b.getBoundingClientRect();
-              return r.width > 20 && r.height > 20 && r.top > 40 && r.top < 420 && txt.includes(cn);
-            });
-            if (btn) {
-              await window.__guideUI.tapEl(btn, 680, true);
-              await new Promise(r => setTimeout(r, 1400));
-            }
-          }
-          const filterBtn = Array.from(document.querySelectorAll('button')).find(b => /filter/i.test(b.innerText || b.getAttribute('aria-label') || ''));
-          if (filterBtn) {
-            await window.__guideUI.tapEl(filterBtn, 680, true);
-            await new Promise(r => setTimeout(r, 1500));
-          }
-        })()`);
-      });
+    if (url.includes('/api/presence')) {
+      return respondJson({ ok: true, online: 14 });
     }
 
-    if (shouldRecord('product_card_mobile', 2)) {
-      state.orders = [];
-      await loadApp('customer', { width: 390, height: 844, scale: 1.5, mobile: true, portal: 'customer', screen: 'store' });
-      await recordClip('product_card_mobile', SCENE_CLIP_DURATIONS['03a_product_zoom'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 700));
-          await window.__guideUI.smoothScrollWindow(520, 1600);
-          await new Promise(r => setTimeout(r, 600));
-          const favBtn = Array.from(document.querySelectorAll('button[aria-label*="fav" i], button[title*="fav" i]')).find(b => {
-            const r = b.getBoundingClientRect();
-            return r.top >= 80 && r.top <= 700 && r.width > 0;
-          });
-          if (favBtn) {
-            await window.__guideUI.tapEl(favBtn, 750, true);
-            await new Promise(r => setTimeout(r, 1400));
-          }
-          const prodImg = Array.from(document.querySelectorAll('main img')).find(im => {
-            const r = im.getBoundingClientRect();
-            return r.width >= 100 && r.height >= 100 && r.top >= 140 && r.top <= 650;
-          });
-          if (prodImg) {
-            const clickable = prodImg.closest('button, [role="button"]') || prodImg;
-            await window.__guideUI.tapEl(clickable, 780, false);
-            await new Promise(r => setTimeout(r, 1200));
-          }
-        })()`);
-      });
-    }
-
-    if (shouldRecord('product_zoom_mobile', 2)) {
-      state.orders = [];
-      await loadApp('customer', { width: 390, height: 844, scale: 1.5, mobile: true, portal: 'customer', screen: 'store' });
-      await evalJs(`window.scrollTo(0, 480)`);
-      await sleep(450);
-      await recordClip('product_zoom_mobile', SCENE_CLIP_DURATIONS['03a_product_zoom'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 600));
-          const prodImg = Array.from(document.querySelectorAll('main img')).find(im => {
-            const r = im.getBoundingClientRect();
-            return r.width >= 100 && r.height >= 100 && r.top >= 120 && r.top <= 680;
-          });
-          if (prodImg) {
-            const clickable = prodImg.closest('button, [role="button"]') || prodImg;
-            await window.__guideUI.tapEl(clickable, 700, true);
-            await new Promise(r => setTimeout(r, 1500));
-          }
-          // Tap next photo or zoom controls if present
-          const nextBtn = Array.from(document.querySelectorAll('button[aria-label*="next" i], button[title*="next" i]')).pop();
-          if (nextBtn) {
-            await window.__guideUI.tapEl(nextBtn, 680, true);
-            await new Promise(r => setTimeout(r, 1300));
-          }
-          // Glide across zoomed garment to showcase fabric details
-          await window.__guideUI.moveTo(195, 360, 700);
-          await window.__guideUI.tapAt(195, 360, 400);
-          await new Promise(r => setTimeout(r, 1500));
-          await window.__guideUI.moveTo(230, 460, 900);
-          await new Promise(r => setTimeout(r, 1200));
-        })()`);
-      });
-    }
-
-    if (shouldRecord('combo_desktop', 2)) {
-      state.orders = [];
-      await loadApp('customer', { width: 1280, height: 720, scale: 1, mobile: false, portal: 'customer', screen: 'store' });
-      await recordClip('combo_desktop', SCENE_CLIP_DURATIONS['03b_combo_sizes'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 600));
-          const comboBtn = Array.from(document.querySelectorAll('button')).find(b => /combo/i.test(b.innerText || ''));
-          if (comboBtn) {
-            await window.__guideUI.tapEl(comboBtn, 720, true);
-            await new Promise(r => setTimeout(r, 1300));
-          }
-          await window.__guideUI.smoothScrollWindow(520, 2200);
-          await new Promise(r => setTimeout(r, 1200));
-          await window.__guideUI.smoothScrollWindow(0, 1500);
-          await new Promise(r => setTimeout(r, 800));
-        })()`);
-      });
-    }
-
-    if (shouldRecord('size_guide_mobile', 2)) {
-      state.orders = [];
-      await loadApp('customer', { width: 390, height: 844, scale: 1.5, mobile: true, portal: 'customer', screen: 'store' });
-      await evalJs(`window.scrollTo(0, 420)`);
-      await sleep(400);
-      await recordClip('size_guide_mobile', SCENE_CLIP_DURATIONS['03b_combo_sizes'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 600));
-          const orderBtn = Array.from(document.querySelectorAll('main button')).find(b => /^order$/i.test((b.innerText || '').trim()) && b.getBoundingClientRect().top > 60 && b.getBoundingClientRect().top < 780)
-            || Array.from(document.querySelectorAll('main button')).find(b => /^order$/i.test((b.innerText || '').trim()));
-          if (orderBtn) {
-            await window.__guideUI.tapEl(orderBtn, 700, true);
-            await new Promise(r => setTimeout(r, 1100));
-          }
-          const sgBtn = Array.from(document.querySelectorAll('button')).find(b => /size guide/i.test(b.innerText || ''));
-          if (sgBtn) {
-            await window.__guideUI.tapEl(sgBtn, 750, true);
-            await new Promise(r => setTimeout(r, 1300));
-            const scroller = Array.from(document.querySelectorAll('.overflow-y-auto')).pop();
-            if (scroller && scroller.scrollHeight > scroller.clientHeight + 20) {
-              await window.__guideUI.smoothScrollEl(scroller, scroller.scrollHeight, 1400);
-              await new Promise(r => setTimeout(r, 900));
-              await window.__guideUI.smoothScrollEl(scroller, 0, 1000);
-            }
-          }
-          await new Promise(r => setTimeout(r, 1200));
-        })()`);
-      });
-    }
-
-    // ===================== GROUP 3: CH 4 & CH 5 =====================
-
-    if (shouldRecord('order_modal_mobile', 3)) {
-      state.orders = [];
-      await loadApp('customer', { width: 390, height: 844, scale: 1.5, mobile: true, portal: 'customer', screen: 'store' });
-      await evalJs(`window.scrollTo(0, 420)`);
-      await sleep(400);
-      await recordClip('order_modal_mobile', SCENE_CLIP_DURATIONS['04a_order_modal'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 700));
-          const orderBtn = Array.from(document.querySelectorAll('main button')).find(b => /^order$/i.test((b.innerText || '').trim()) && b.getBoundingClientRect().top > 60 && b.getBoundingClientRect().top < 780)
-            || Array.from(document.querySelectorAll('main button')).find(b => /^order$/i.test((b.innerText || '').trim()));
-          if (orderBtn) {
-            await window.__guideUI.tapEl(orderBtn, 750, true);
-            await new Promise(r => setTimeout(r, 1100));
-          }
-          // Pick size L (or M)
-          const sizeBtn = Array.from(document.querySelectorAll('button')).find(b => /^(L|M|XL)$/i.test((b.innerText || '').trim()));
-          if (sizeBtn) {
-            await window.__guideUI.tapEl(sizeBtn, 680, true);
-            await new Promise(r => setTimeout(r, 900));
-          }
-          // Increase quantity (+)
-          const plusBtn = Array.from(document.querySelectorAll('button')).find(b => (b.innerText || '').trim() === '+');
-          if (plusBtn) {
-            await window.__guideUI.tapEl(plusBtn, 620, true);
-            await new Promise(r => setTimeout(r, 900));
-          }
-          // Smooth scroll modal down to Promo Code, GPS pin, and COD breakdown
-          const scroller = Array.from(document.querySelectorAll('.overflow-y-auto')).find(el => el.scrollHeight > el.clientHeight + 40 && el.getBoundingClientRect().height > 300);
-          if (scroller) {
-            await window.__guideUI.smoothScrollEl(scroller, scroller.scrollHeight * 0.55, 1400);
-            await new Promise(r => setTimeout(r, 1100));
-            await window.__guideUI.smoothScrollEl(scroller, scroller.scrollHeight, 1400);
-          }
-          await new Promise(r => setTimeout(r, 1200));
-          const confirmBtn = Array.from(document.querySelectorAll('button')).find(b => /confirm order/i.test(b.innerText || ''));
-          if (confirmBtn) await window.__guideUI.tapEl(confirmBtn, 750, false);
-          await new Promise(r => setTimeout(r, 1400));
-        })()`);
-      });
-    }
-
-    if (shouldRecord('order_placed_desktop', 3)) {
-      state.orders = [];
-      await loadApp('customer', { width: 1280, height: 720, scale: 1, mobile: false, portal: 'customer', screen: 'store' });
-      await evalJs(`Array.from(document.querySelectorAll('main button')).find(b => /^order$/i.test((b.innerText || '').trim()))?.click()`);
-      await sleep(550);
-      await recordClip('order_placed_desktop', SCENE_CLIP_DURATIONS['04b_order_placed'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 800));
-          const confirmBtn = Array.from(document.querySelectorAll('button')).find(b => /confirm order/i.test(b.innerText || ''));
-          if (confirmBtn) {
-            await window.__guideUI.tapEl(confirmBtn, 800, true);
-            await new Promise(r => setTimeout(r, 2800));
-          }
-          await window.__guideUI.hide();
-          await new Promise(r => setTimeout(r, 1800));
-        })()`);
-      });
-    }
-
-    if (shouldRecord('order_placed_mobile', 3)) {
-      state.orders = [];
-      await loadApp('customer', { width: 390, height: 844, scale: 1.5, mobile: true, portal: 'customer', screen: 'store' });
-      await evalJs(`Array.from(document.querySelectorAll('main button')).find(b => /^order$/i.test((b.innerText || '').trim()))?.click()`);
-      await sleep(550);
-      await recordClip('order_placed_mobile', SCENE_CLIP_DURATIONS['04b_order_placed'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 700));
-          const confirmBtn = Array.from(document.querySelectorAll('button')).find(b => /confirm order/i.test(b.innerText || ''));
-          if (confirmBtn) {
-            await window.__guideUI.tapEl(confirmBtn, 750, true);
-            await new Promise(r => setTimeout(r, 3200));
-          }
-          const doneBtn = Array.from(document.querySelectorAll('button')).find(b => /continue|done|close|ok/i.test(b.innerText || ''));
-          if (doneBtn) {
-            await window.__guideUI.tapEl(doneBtn, 700, true);
-            await new Promise(r => setTimeout(r, 900));
-            const bagBtn = document.querySelector('[data-testid="header-cart-button"]');
-            if (bagBtn) {
-              await window.__guideUI.tapEl(bagBtn, 750, false);
-              await new Promise(r => setTimeout(r, 900));
-            }
-          }
-        })()`);
-      });
-    }
-
-    if (shouldRecord('manager_flow_desktop', 3)) {
-      // ONLY our single sanitized demo order ("Aarav Sharma · TW-108") is in state.orders!
-      state.orders = [buildDemoOrder(store, 'pending', 'mgr1', 'TW-108')];
-      state.ov++;
-      await loadApp('service', { width: 1280, height: 720, scale: 1, mobile: false, portal: 'service', screen: 'store' });
-      await recordClip('manager_flow_desktop', SCENE_CLIP_DURATIONS['05a_manager_flow'], async () => {
-        await evalJs(`(async () => {
-          const clickConfirmDialog = async () => {
-            await new Promise(r => setTimeout(r, 550));
-            const dlg = document.querySelector('[role="dialog"]');
-            if (!dlg) return;
-            const btns = Array.from(dlg.querySelectorAll('button'));
-            const confirmBtn = btns.find(b => !/cancel|close/i.test((b.innerText || '').trim()) && b.getBoundingClientRect().width > 50);
-            if (confirmBtn) {
-              await window.__guideUI.tapEl(confirmBtn, 620, true);
-              await new Promise(r => setTimeout(r, 1200));
-            }
-          };
-
-          await new Promise(r => setTimeout(r, 1100));
-          // Click Accept on the live Pending demo order card (NOT the Accepted tab!)
-          const acceptBtn = Array.from(document.querySelectorAll('button')).find(b => {
-            const t = (b.innerText || '').trim();
-            const r = b.getBoundingClientRect();
-            return /^accept(\s+all.*)?$/i.test(t) && r.top > 220;
-          });
-          if (acceptBtn) {
-            await window.__guideUI.tapEl(acceptBtn, 850, true);
-            await clickConfirmDialog();
-          }
-          // Switch to Accepted tab to show live Accepted order card
-          const acceptedTab = Array.from(document.querySelectorAll('button')).find(b => /^accepted/i.test((b.innerText || '').trim()) && b.getBoundingClientRect().top < 240);
-          if (acceptedTab) {
-            await window.__guideUI.tapEl(acceptedTab, 720, true);
-            await new Promise(r => setTimeout(r, 1400));
-          }
-          // Click Start Packing if available
-          const packBtn = Array.from(document.querySelectorAll('button')).find(b => /pack/i.test((b.innerText || '').trim()) && b.getBoundingClientRect().top > 220);
-          if (packBtn) {
-            await window.__guideUI.tapEl(packBtn, 750, true);
-            await clickConfirmDialog();
-          }
-          // Click On the Way / Dispatch if available
-          const dispatchBtn = Array.from(document.querySelectorAll('button')).find(b => /on the way|dispatch|out for delivery|send/i.test((b.innerText || '').trim()) && b.getBoundingClientRect().top > 220);
-          if (dispatchBtn) {
-            await window.__guideUI.tapEl(dispatchBtn, 750, true);
-            await clickConfirmDialog();
-          }
-          await new Promise(r => setTimeout(r, 1400));
-        })()`);
-      });
-    }
-
-    // ===================== GROUP 4: CH 6 & CH 7 =====================
-
-    if (shouldRecord('my_orders_desktop', 4)) {
-      state.orders = [
-        buildDemoOrder(store, 'accepted', 'c1', 'TW-108'),
-        buildDemoOrder(store, 'pending', 'c2', 'TW-109'),
-        buildDemoOrder(store, 'completed', 'c3', 'TW-104')
-      ];
-      state.ov++;
-      await loadApp('customer', { width: 1280, height: 720, scale: 1, mobile: false, portal: 'customer', screen: 'store' });
-      await recordClip('my_orders_desktop', SCENE_CLIP_DURATIONS['06a_my_orders'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 700));
-          const bagBtn = document.querySelector('[data-testid="header-cart-button"]');
-          if (bagBtn) {
-            await window.__guideUI.tapEl(bagBtn, 750, true);
-            await new Promise(r => setTimeout(r, 1400));
-          }
-          for (const tabText of ['pending', 'delivered', 'all']) {
-            const tab = Array.from(document.querySelectorAll('button')).find(b => (b.innerText || '').toLowerCase().includes(tabText) && b.getBoundingClientRect().height < 52);
-            if (tab) {
-              await window.__guideUI.tapEl(tab, 680, true);
-              await new Promise(r => setTimeout(r, 1400));
-            }
-          }
-        })()`);
-      });
-    }
-
-    if (shouldRecord('my_orders_progress_mobile', 4)) {
-      state.orders = [
-        buildDemoOrder(store, 'accepted', 'c1', 'TW-108'),
-        buildDemoOrder(store, 'pending', 'c2', 'TW-109'),
-        buildDemoOrder(store, 'completed', 'c3', 'TW-104')
-      ];
-      state.ov++;
-      await loadApp('customer', { width: 390, height: 844, scale: 1.5, mobile: true, portal: 'customer', screen: 'store' });
-      await recordClip('my_orders_progress_mobile', SCENE_CLIP_DURATIONS['06a_my_orders'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 600));
-          const bagBtn = document.querySelector('[data-testid="header-cart-button"]');
-          if (bagBtn) {
-            await window.__guideUI.tapEl(bagBtn, 700, true);
-            await new Promise(r => setTimeout(r, 1200));
-          }
-          const scroller = Array.from(document.querySelectorAll('.overflow-y-auto')).find(el => el.scrollHeight > el.clientHeight + 40 && el.getBoundingClientRect().height > 300);
-          if (scroller) {
-            await window.__guideUI.smoothScrollEl(scroller, 260, 1400);
-            await new Promise(r => setTimeout(r, 1100));
-          }
-          const pendTab = Array.from(document.querySelectorAll('button')).find(b => /pending/i.test(b.innerText || '') && b.getBoundingClientRect().height < 48);
-          if (pendTab) {
-            await window.__guideUI.tapEl(pendTab, 650, true);
-            await new Promise(r => setTimeout(r, 1300));
-          }
-          const cancelBtn = Array.from(document.querySelectorAll('button')).find(b => /cancel/i.test(b.innerText || '') && b.getBoundingClientRect().top > 180);
-          if (cancelBtn) {
-            await window.__guideUI.tapEl(cancelBtn, 700, false);
-            await new Promise(r => setTimeout(r, 1200));
-          }
-        })()`);
-      });
-    }
-
-    if (shouldRecord('my_orders_tracking_mobile', 4)) {
-      state.orders = [buildDemoOrder(store, 'out_for_delivery', 'c4', 'TW-108')];
-      state.ov++;
-      await loadApp('customer', { width: 390, height: 844, scale: 1.5, mobile: true, portal: 'customer', screen: 'store' });
-      await evalJs(`document.querySelector('[data-testid="header-cart-button"]')?.click()`);
-      await sleep(650);
-      await recordClip('my_orders_tracking_mobile', SCENE_CLIP_DURATIONS['06b_tracking_review'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 800));
-          const scroller = Array.from(document.querySelectorAll('.overflow-y-auto')).find(el => el.scrollHeight > el.clientHeight + 30 && el.getBoundingClientRect().height > 300);
-          if (scroller) {
-            await window.__guideUI.smoothScrollEl(scroller, scroller.scrollHeight, 1600);
-            await new Promise(r => setTimeout(r, 1200));
-            await window.__guideUI.smoothScrollEl(scroller, 0, 1200);
-          }
-          const locBtn = Array.from(document.querySelectorAll('button')).find(b => /location|pin|track|call/i.test(b.innerText || ''));
-          if (locBtn) await window.__guideUI.tapEl(locBtn, 700, false);
-          await new Promise(r => setTimeout(r, 1400));
-        })()`);
-      });
-    }
-
-    if (shouldRecord('my_orders_completed_mobile', 4)) {
-      state.orders = [buildDemoOrder(store, 'completed', 'c5', 'TW-104')];
-      state.ov++;
-      await loadApp('customer', { width: 390, height: 844, scale: 1.5, mobile: true, portal: 'customer', screen: 'store' });
-      await evalJs(`document.querySelector('[data-testid="header-cart-button"]')?.click()`);
-      await sleep(600);
-      await recordClip('my_orders_completed_mobile', SCENE_CLIP_DURATIONS['06b_tracking_review'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 600));
-          const delTab = Array.from(document.querySelectorAll('button')).find(b => /delivered|completed/i.test(b.innerText || '') && b.getBoundingClientRect().height < 48);
-          if (delTab) {
-            await window.__guideUI.tapEl(delTab, 650, true);
-            await new Promise(r => setTimeout(r, 900));
-          }
-          const scroller = Array.from(document.querySelectorAll('.overflow-y-auto')).find(el => el.scrollHeight > el.clientHeight + 30 && el.getBoundingClientRect().height > 300);
-          if (scroller) {
-            await window.__guideUI.smoothScrollEl(scroller, scroller.scrollHeight, 1300);
-            await new Promise(r => setTimeout(r, 800));
-          }
-          const rateBtn = Array.from(document.querySelectorAll('button')).find(b => /rate|review|star/i.test(b.innerText || b.getAttribute('aria-label') || ''));
-          if (rateBtn) {
-            await window.__guideUI.tapEl(rateBtn, 720, true);
-            await new Promise(r => setTimeout(r, 1600));
-          }
-        })()`);
-      });
-    }
-
-    if (shouldRecord('ai_chat_mobile', 4)) {
-      state.orders = [buildDemoOrder(store, 'accepted', 'c1', 'TW-108')];
-      state.ov++;
-      await loadApp('customer', { width: 390, height: 844, scale: 1.5, mobile: true, portal: 'customer', screen: 'store' });
-      await recordClip('ai_chat_mobile', SCENE_CLIP_DURATIONS['07a_ai_assistant'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 700));
-          const chatBtn = document.querySelector('button[aria-label*="assistant" i], button[aria-label*="chat" i], button[title*="assistant" i]')
-            || Array.from(document.querySelectorAll('button')).find(b => {
-              const r = b.getBoundingClientRect();
-              return r.bottom > window.innerHeight - 105 && r.right > window.innerWidth - 105 && r.width >= 44 && r.width <= 76;
-            });
-          if (chatBtn) {
-            await window.__guideUI.tapEl(chatBtn, 750, true);
-            await new Promise(r => setTimeout(r, 900));
-          }
-          const input = document.querySelector('input[placeholder*="ask" i], input[placeholder*="type" i], input[placeholder*="message" i], textarea');
-          if (input) {
-            await window.__guideUI.typeInto(input, 'Multi Venus shirts ko price ra delivery kati ho?', 55);
-            await new Promise(r => setTimeout(r, 400));
-          }
-          const sendBtn = document.querySelector('button[type="submit"], button[aria-label*="send" i]');
-          if (sendBtn) {
-            await window.__guideUI.tapEl(sendBtn, 550, true);
-            await new Promise(r => setTimeout(r, 2400));
-          }
-        })()`);
-      });
-    }
-
-    if (shouldRecord('menu_drawer_desktop', 4)) {
-      state.orders = [buildDemoOrder(store, 'accepted', 'c1', 'TW-108')];
-      state.ov++;
-      await loadApp('customer', { width: 1280, height: 720, scale: 1, mobile: false, portal: 'customer', screen: 'store' });
-      await recordClip('menu_drawer_desktop', SCENE_CLIP_DURATIONS['07b_menu_tools'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 700));
-          const menuBtn = document.querySelector('button[aria-label*="menu" i]') || document.querySelector('header button');
-          if (menuBtn) {
-            await window.__guideUI.tapEl(menuBtn, 700, true);
-            await new Promise(r => setTimeout(r, 1100));
-          }
-          const drawerScroll = Array.from(document.querySelectorAll('.overflow-y-auto')).find(el => el.getBoundingClientRect().left < 100 && el.scrollHeight > el.clientHeight + 20);
-          if (drawerScroll) {
-            await window.__guideUI.smoothScrollEl(drawerScroll, drawerScroll.scrollHeight, 2200);
-            await new Promise(r => setTimeout(r, 1000));
-            await window.__guideUI.smoothScrollEl(drawerScroll, 0, 1500);
-          }
-          const guideBtn = document.querySelector('[data-testid="menu-guide-video-btn"]');
-          if (guideBtn) await window.__guideUI.tapEl(guideBtn, 750, false);
-          await new Promise(r => setTimeout(r, 1200));
-        })()`);
-      });
-    }
-
-    if (shouldRecord('menu_drawer_mobile', 4)) {
-      state.orders = [buildDemoOrder(store, 'accepted', 'c1', 'TW-108')];
-      state.ov++;
-      await loadApp('customer', { width: 390, height: 844, scale: 1.5, mobile: true, portal: 'customer', screen: 'store' });
-      await recordClip('menu_drawer_mobile', SCENE_CLIP_DURATIONS['07b_menu_tools'], async () => {
-        await evalJs(`(async () => {
-          await new Promise(r => setTimeout(r, 600));
-          const menuBtn = document.querySelector('button[aria-label*="menu" i]') || document.querySelector('header button');
-          if (menuBtn) {
-            await window.__guideUI.tapEl(menuBtn, 680, true);
-            await new Promise(r => setTimeout(r, 900));
-          }
-          const drawerScroll = Array.from(document.querySelectorAll('.overflow-y-auto')).find(el => el.getBoundingClientRect().left < 80 && el.scrollHeight > el.clientHeight + 20);
-          if (drawerScroll) {
-            await window.__guideUI.smoothScrollEl(drawerScroll, drawerScroll.scrollHeight * 0.6, 1400);
-            await new Promise(r => setTimeout(r, 800));
-          }
-          // Toggle Dark Mode live and switch back to Light Mode so viewers see it in action!
-          const themeBtn = Array.from(document.querySelectorAll('button')).find(b => /dark mode|light mode|theme/i.test(b.innerText || ''));
-          if (themeBtn) {
-            await window.__guideUI.tapEl(themeBtn, 650, true);
-            await new Promise(r => setTimeout(r, 1500));
-            await window.__guideUI.tapEl(themeBtn, 450, true);
-            await new Promise(r => setTimeout(r, 800));
-          }
-          const guideBtn = document.querySelector('[data-testid="menu-guide-video-btn"]');
-          if (guideBtn) {
-            await window.__guideUI.tapEl(guideBtn, 720, false);
-            await new Promise(r => setTimeout(r, 1200));
-          }
-        })()`);
-      });
-    }
-
-    if (shouldRecord('closing_desktop', 4)) {
-      state.orders = [];
-      await loadApp('customer', { width: 1280, height: 720, scale: 1, mobile: false, portal: 'customer', screen: 'store' });
-      await recordClip('closing_desktop', SCENE_CLIP_DURATIONS['07c_closing'], async () => {
-        await evalJs(`(async () => {
-          window.__guideUI.hide();
-          await new Promise(r => setTimeout(r, 600));
-          await window.__guideUI.smoothScrollWindow(820, 4200);
-          await new Promise(r => setTimeout(r, 900));
-          await window.__guideUI.smoothScrollWindow(0, 3200);
-          await new Promise(r => setTimeout(r, 800));
-        })()`);
-      });
-    }
-
-    if (shouldRecord('closing_mobile', 4)) {
-      state.orders = [];
-      await loadApp('customer', { width: 390, height: 844, scale: 1.5, mobile: true, portal: 'customer', screen: 'store' });
-      await recordClip('closing_mobile', SCENE_CLIP_DURATIONS['07c_closing'], async () => {
-        await evalJs(`(async () => {
-          window.__guideUI.hide();
-          await new Promise(r => setTimeout(r, 600));
-          await window.__guideUI.smoothScrollWindow(900, 4200);
-          await new Promise(r => setTimeout(r, 900));
-          await window.__guideUI.smoothScrollWindow(0, 3200);
-          await new Promise(r => setTimeout(r, 800));
-        })()`);
-      });
-    }
-
-    console.log('[live-rec] Group complete!');
-  } finally {
-    if (cdp) cdp.close();
     try {
-      chrome.kill('SIGKILL');
+      await cdp.send('Fetch.continueRequest', { requestId: ev.requestId });
     } catch {
       /* ignore */
+    }
+  });
+}
+
+const preloadScriptIds = new WeakMap<CDPClient, string>();
+
+async function openFreshPage(
+  cdp: CDPClient,
+  width: number,
+  height: number,
+  isMobile: boolean,
+  portal: 'customer' | 'service' = 'customer',
+  screen: 'welcome' | 'store' = 'store',
+  seedOrders: any[] | null = null
+): Promise<void> {
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width,
+    height,
+    deviceScaleFactor: isMobile ? 2 : 1,
+    mobile: isMobile,
+    screenWidth: width,
+    screenHeight: height
+  });
+
+  const prevId = preloadScriptIds.get(cdp);
+  if (prevId) {
+    try {
+      await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: prevId });
+    } catch {
+      /* ignore */
+    }
+  }
+
+  // Pre-seed clean localStorage/sessionStorage before navigation so Customer Hub or Solo Manager Hub opens immediately
+  const preloadRes = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `
+      try {
+        localStorage.removeItem('np_store_theme_v1');
+        localStorage.removeItem('np_theme');
+        localStorage.removeItem('np_chatbot_docked');
+        localStorage.setItem('np_active_portal_v1', ${JSON.stringify(portal)});
+        if (${JSON.stringify(screen === 'store')}) {
+          localStorage.setItem('np_screen_v1', 'store');
+          if (${JSON.stringify(Array.isArray(seedOrders))}) {
+            localStorage.setItem('np_store_orders_v1', ${JSON.stringify(JSON.stringify(seedOrders || []))});
+          }
+          if (${JSON.stringify(portal === 'service')}) {
+            sessionStorage.setItem('np_session_token', 'demo-mgr-v3');
+            localStorage.removeItem('np_current_customer_v1');
+            localStorage.setItem('np_view_mgr_status', '"all"');
+            localStorage.setItem('np_view_mgr_q', '""');
+            localStorage.setItem('np_mgr_cols_v1', '2');
+          } else {
+            sessionStorage.setItem('np_session_token', 'demo-cust-v3');
+            localStorage.setItem('np_current_customer_v1', ${JSON.stringify(JSON.stringify(DEMO_CUSTOMER))});
+            localStorage.setItem('np_cols_view_v1', ${JSON.stringify(isMobile ? '2' : '4')});
+            localStorage.setItem('np_cols_mobile_v1', '2');
+          }
+        } else {
+          localStorage.removeItem('np_screen_v1');
+          localStorage.removeItem('np_current_customer_v1');
+          localStorage.removeItem('np_store_orders_v1');
+          sessionStorage.removeItem('np_session_token');
+        }
+      } catch {}
+    `
+  });
+  if (preloadRes?.identifier) {
+    preloadScriptIds.set(cdp, preloadRes.identifier);
+  }
+
+  await cdp.send('Page.navigate', { url: `${BASE_URL}/` });
+  await sleep(1850);
+  await evalJs(cdp, `document.documentElement.classList.remove('dark');`);
+  await ensurePointer(cdp);
+}
+
+async function runBeatLockedSplitScene(
+  sceneId: string,
+  timeline: SceneAudioTimeline,
+  isLast: boolean,
+  deskCdp: CDPClient,
+  mobCdp: CDPClient,
+  beatRunner: (beatIdx: number) => Promise<void>,
+  posterSave?: { deskPath: string; mobPath: string }
+): Promise<void> {
+  const spokenWindowDur = timeline.totalSpeechSec + LEAD_SILENCE + TAIL_SILENCE;
+  const targetClipDur = isLast ? spokenWindowDur : spokenWindowDur + FADE_SEC;
+
+  const deskOut = path.join(CLIPS_DIR, `${sceneId}_desktop.mp4`);
+  const mobOut = path.join(CLIPS_DIR, `${sceneId}_mobile.mp4`);
+
+  // Right-size screencast dimensions to ~1.1x final render size so CDP streams smooth ~25-30fps!
+  const deskRec = await startLiveRecording(deskCdp, `${sceneId}_desk`, 920, 518);
+  const mobRec = await startLiveRecording(mobCdp, `${sceneId}_mob`, 360, 778);
+
+  const beatMarks: BeatMark[] = [];
+  for (let b = 0; b < timeline.beats.length; b++) {
+    const bt = timeline.beats[b];
+    const targetBeatMs = Math.round(Math.max(400, (bt.endSec - bt.startSec) * 1000));
+    const rawStartMs = Date.now();
+    await beatRunner(b);
+    // Natural real-time beat pacing: keep raw span near ~90% of spoken beat duration so video never time-stretch stutters!
+    const elapsedMs = Date.now() - rawStartMs;
+    const padMs = Math.round(targetBeatMs * 0.88 - elapsedMs);
+    if (padMs > 80) await sleep(padMs);
+    const rawEndMs = Date.now();
+
+    beatMarks.push({
+      id: bt.id,
+      rawStartMs,
+      rawEndMs: Math.max(rawStartMs + 120, rawEndMs),
+      targetStartSec: LEAD_SILENCE + bt.startSec,
+      targetEndSec: LEAD_SILENCE + bt.endSec
+    });
+  }
+
+  await Promise.all([
+    deskRec.stopAndEncode(
+      deskOut,
+      targetClipDur,
+      beatMarks,
+      posterSave ? { path: posterSave.deskPath, ratio: 0.18 } : undefined
+    ),
+    mobRec.stopAndEncode(
+      mobOut,
+      targetClipDur,
+      beatMarks,
+      posterSave ? { path: posterSave.mobPath, ratio: 0.18 } : undefined
+    )
+  ]);
+
+  console.log(`[cust-rec-v3] Recorded smooth split scene ${sceneId} (${targetClipDur.toFixed(2)}s)`);
+}
+
+async function runBeatLockedSoloManagerScene(
+  sceneId: string,
+  timeline: SceneAudioTimeline,
+  mgrCdp: CDPClient,
+  beatRunner: (beatIdx: number) => Promise<void>
+): Promise<void> {
+  const spokenWindowDur = timeline.totalSpeechSec + LEAD_SILENCE + TAIL_SILENCE;
+  const targetClipDur = spokenWindowDur + FADE_SEC;
+  const mgrOut = path.join(CLIPS_DIR, `${sceneId}_manager.mp4`);
+
+  const mgrRec = await startLiveRecording(mgrCdp, `${sceneId}_mgr`, 1080, 608);
+
+  const beatMarks: BeatMark[] = [];
+  for (let b = 0; b < timeline.beats.length; b++) {
+    const bt = timeline.beats[b];
+    const targetBeatMs = Math.round(Math.max(400, (bt.endSec - bt.startSec) * 1000));
+    const rawStartMs = Date.now();
+    await beatRunner(b);
+    const elapsedMs = Date.now() - rawStartMs;
+    const padMs = Math.round(targetBeatMs * 0.88 - elapsedMs);
+    if (padMs > 80) await sleep(padMs);
+    const rawEndMs = Date.now();
+
+    beatMarks.push({
+      id: bt.id,
+      rawStartMs,
+      rawEndMs: Math.max(rawStartMs + 120, rawEndMs),
+      targetStartSec: LEAD_SILENCE + bt.startSec,
+      targetEndSec: LEAD_SILENCE + bt.endSec
+    });
+  }
+
+  await mgrRec.stopAndEncode(mgrOut, targetClipDur, beatMarks);
+  console.log(`[cust-rec-v3] Recorded smooth SOLO Manager scene ${sceneId} (${targetClipDur.toFixed(2)}s)`);
+}
+
+async function run(): Promise<void> {
+  fs.mkdirSync(CLIPS_DIR, { recursive: true });
+  fs.mkdirSync(SHOTS_DIR, { recursive: true });
+
+  const beatsPath = path.join(AUDIO_DIR, 'beats_timeline.json');
+  if (!fs.existsSync(beatsPath)) {
+    throw new Error(`Missing ${beatsPath} — run generate_tts.ts first.`);
+  }
+  const beatsMap = JSON.parse(fs.readFileSync(beatsPath, 'utf8')) as Record<string, SceneAudioTimeline>;
+
+  const store = loadSanitizedLiveStore();
+  console.log(`[cust-rec-v3] Loaded sanitized live store "${store.settings.shopName}" (${store.groups.length} groups)`);
+
+  const state: MockState = {
+    customerRole: 'guest',
+    orders: buildInitialDemoOrders(store),
+    ov: 300,
+    directThreads: {
+      owner: [
+        {
+          id: 'dm-init-o',
+          sender: 'owner',
+          text: 'Namaste Aarav! Welcome to Trend Ware Nepal. Reach out anytime!',
+          createdAt: new Date(Date.now() - 3600_000 * 6).toISOString()
+        }
+      ],
+      manager: [
+        {
+          id: 'dm-init-m',
+          sender: 'manager',
+          text: 'Hello Aarav! Let us know if you have any delivery or size questions.',
+          createdAt: new Date(Date.now() - 3600_000).toISOString()
+        }
+      ]
+    }
+  };
+
+  const spawnChrome = (port: number, w: number, h: number, tag: string): ChildProcess => {
+    const profileDir = path.join(TMP_ROOT, `prof_${tag}_${Date.now()}`);
+    fs.mkdirSync(profileDir, { recursive: true });
+    return spawn(
+      CHROME_BIN,
+      [
+        `--remote-debugging-port=${port}`,
+        `--user-data-dir=${profileDir}`,
+        '--no-sandbox',
+        '--disable-gpu',
+        '--disable-dev-shm-usage',
+        `--window-size=${w},${h}`,
+        'about:blank'
+      ],
+      { stdio: ['ignore', 'ignore', 'pipe'] }
+    );
+  };
+
+  const deskChrome = spawnChrome(DESKTOP_CDP_PORT, 1280, 720, 'desk');
+  const mobChrome = spawnChrome(MOBILE_CDP_PORT, 390, 844, 'mob');
+  const mgrChrome = spawnChrome(MANAGER_CDP_PORT, 1280, 720, 'mgr');
+
+  let deskCdp: CDPClient | null = null;
+  let mobCdp: CDPClient | null = null;
+  let mgrCdp: CDPClient | null = null;
+
+  try {
+    const [deskWs, mobWs, mgrWs] = await Promise.all([
+      waitForChrome(DESKTOP_CDP_PORT),
+      waitForChrome(MOBILE_CDP_PORT),
+      waitForChrome(MANAGER_CDP_PORT)
+    ]);
+    [deskCdp, mobCdp, mgrCdp] = await Promise.all([connectCDP(deskWs), connectCDP(mobWs), connectCDP(mgrWs)]);
+    await Promise.all([
+      attachApiIntercept(deskCdp, store, state, 'customer'),
+      attachApiIntercept(mobCdp, store, state, 'customer'),
+      attachApiIntercept(mgrCdp, store, state, 'service')
+    ]);
+
+    const scenes = GUIDE_SCENES;
+
+    // ===== SCENE 01: HOMEPAGE, SIGN IN & REGISTER (SPLIT) =====
+    state.customerRole = 'guest';
+    await Promise.all([
+      openFreshPage(deskCdp, 1280, 720, false, 'customer', 'welcome'),
+      openFreshPage(mobCdp, 390, 844, true, 'customer', 'welcome')
+    ]);
+    await runBeatLockedSplitScene(
+      scenes[0].id,
+      beatsMap[scenes[0].id],
+      false,
+      deskCdp,
+      mobCdp,
+      async (b) => {
+        if (b === 0) {
+          await Promise.all([smoothScroll(deskCdp!, 240, 620), smoothScroll(mobCdp!, 200, 620)]);
+          await sleep(300);
+          await Promise.all([smoothScroll(deskCdp!, 0, 500), smoothScroll(mobCdp!, 0, 500)]);
+          const signInFinder = `Array.from(document.querySelectorAll('button')).find(b => /sign in|login/i.test(b.textContent || ''))`;
+          await Promise.all([
+            spotlightEl(deskCdp!, signInFinder, 'Sign In', 420),
+            spotlightEl(mobCdp!, signInFinder, 'Sign In', 420)
+          ]);
+        } else if (b === 1) {
+          const signInFinder = `Array.from(document.querySelectorAll('button')).find(b => /sign in|login/i.test(b.textContent || ''))`;
+          await Promise.all([
+            findAndClick(deskCdp!, signInFinder, 'Sign In', 420, false),
+            findAndClick(mobCdp!, signInFinder, 'Sign In', 420, false)
+          ]);
+          const idInput = `document.querySelector('input[placeholder*="mobile" i], input[placeholder*="email" i]')`;
+          await Promise.all([
+            clearAndType(deskCdp!, idInput, '9800001234', 'Mobile or Email', 28),
+            clearAndType(mobCdp!, idInput, '9800001234', 'Mobile or Email', 28)
+          ]);
+          const pinInput = `document.querySelector('input[type="password"], input[placeholder*="pin" i]')`;
+          await Promise.all([
+            clearAndType(deskCdp!, pinInput, '1234', '4-Digit PIN', 40),
+            clearAndType(mobCdp!, pinInput, '1234', '4-Digit PIN', 40)
+          ]);
+          await sleep(280);
+        } else {
+          const createTab = `Array.from(document.querySelectorAll('button')).find(b => /create account|register|sign up/i.test(b.textContent || ''))`;
+          await Promise.all([
+            findAndClick(deskCdp!, createTab, 'Create Account', 420, false),
+            findAndClick(mobCdp!, createTab, 'Create Account', 420, false)
+          ]);
+          const nameInput = `document.querySelector('input[placeholder*="Full name" i], input[placeholder*="name" i]')`;
+          await Promise.all([
+            clearAndType(deskCdp!, nameInput, 'Aarav Sharma', 'Full Name', 26),
+            clearAndType(mobCdp!, nameInput, 'Aarav Sharma', 'Full Name', 26)
+          ]);
+          await Promise.all([
+            smoothScrollContainer(deskCdp!, `document.querySelector('[role="dialog"] .overflow-y-auto, .overflow-y-auto')`, 320, 550),
+            smoothScrollContainer(mobCdp!, `document.querySelector('[role="dialog"] .overflow-y-auto, .overflow-y-auto')`, 360, 550)
+          ]);
+          const backSignIn = `Array.from(document.querySelectorAll('button')).find(b => /already have an account|back to sign in/i.test(b.textContent || ''))`;
+          await Promise.all([
+            spotlightEl(deskCdp!, backSignIn, 'Back to Sign In', 420),
+            spotlightEl(mobCdp!, backSignIn, 'Back to Sign In', 420)
+          ]);
+        }
+      }
+    );
+
+    // ===== SCENE 02: STOREFRONT, SEARCH, FILTERS & 1-4 GRID (SPLIT) =====
+    state.customerRole = 'customer';
+    await Promise.all([
+      openFreshPage(deskCdp, 1280, 720, false, 'customer', 'store'),
+      openFreshPage(mobCdp, 390, 844, true, 'customer', 'store')
+    ]);
+    await sleep(450);
+    await runBeatLockedSplitScene(
+      scenes[1].id,
+      beatsMap[scenes[1].id],
+      false,
+      deskCdp,
+      mobCdp,
+      async (b) => {
+        if (b === 0) {
+          await Promise.all([
+            spotlightEl(deskCdp!, `document.querySelector('[data-testid="cust-header-message-box-btn"]')`, 'Message Box', 360),
+            spotlightEl(mobCdp!, `document.querySelector('[data-testid="cust-header-message-box-btn"]')`, 'Message Box', 360)
+          ]);
+          await Promise.all([
+            findAndClick(deskCdp!, `document.querySelector('[data-testid="cust-cols-btn-3"]')`, '3-Col Grid', 400, false),
+            findAndClick(mobCdp!, `document.querySelector('[data-testid="cust-cols-btn-3"]')`, '3-Col Grid', 400, false)
+          ]);
+          await Promise.all([smoothScroll(deskCdp!, 220, 500), smoothScroll(mobCdp!, 240, 500)]);
+          await Promise.all([
+            findAndClick(deskCdp!, `document.querySelector('[data-testid="cust-cols-btn-2"]')`, '2-Col Grid', 380, false),
+            findAndClick(mobCdp!, `document.querySelector('[data-testid="cust-cols-btn-2"]')`, '2-Col Grid', 380, false)
+          ]);
+        } else if (b === 1) {
+          await Promise.all([smoothScroll(deskCdp!, 0, 380), smoothScroll(mobCdp!, 0, 380)]);
+          const searchFinder = `document.querySelector('input[placeholder*="Search" i]')`;
+          await Promise.all([
+            clearAndType(deskCdp!, searchFinder, 'shirt', 'Live Search', 42),
+            clearAndType(mobCdp!, searchFinder, 'shirt', 'Live Search', 42)
+          ]);
+          const voiceBtn = `document.querySelector('button[aria-label*="voice" i], button[title*="voice" i]')`;
+          await Promise.all([
+            spotlightEl(deskCdp!, voiceBtn, 'Voice Search', 380),
+            spotlightEl(mobCdp!, voiceBtn, 'Voice Search', 380)
+          ]);
+          const clearFinder = `document.querySelector('button[aria-label*="Clear" i]')`;
+          await Promise.all([
+            findAndClick(deskCdp!, clearFinder, 'Clear', 300, false),
+            findAndClick(mobCdp!, clearFinder, 'Clear', 300, false)
+          ]);
+        } else {
+          const filterFinder = `Array.from(document.querySelectorAll('button')).find(b => /filter/i.test(b.textContent || '') || /filter/i.test(b.getAttribute('aria-label') || ''))`;
+          await Promise.all([
+            findAndClick(deskCdp!, filterFinder, 'Filters', 550, false),
+            findAndClick(mobCdp!, filterFinder, 'Filters', 550, false)
+          ]);
+          await sleep(450);
+          await Promise.all([
+            deskCdp!.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' }),
+            mobCdp!.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' })
+          ]);
+          await sleep(250);
+        }
+      },
+      {
+        deskPath: path.join(SHOTS_DIR, 'poster_v3_desktop.jpg'),
+        mobPath: path.join(SHOTS_DIR, 'poster_v3_mobile.jpg')
+      }
+    );
+
+    // ===== SCENE 03: FULL-SCREEN VIEW, ZOOM, WISHLIST & BACK BUTTON (SPLIT) =====
+    await Promise.all([
+      openFreshPage(deskCdp, 1280, 720, false, 'customer', 'store'),
+      openFreshPage(mobCdp, 390, 844, true, 'customer', 'store')
+    ]);
+    await Promise.all([smoothScroll(deskCdp, 260, 320), smoothScroll(mobCdp, 260, 320)]);
+    await runBeatLockedSplitScene(
+      scenes[2].id,
+      beatsMap[scenes[2].id],
+      false,
+      deskCdp,
+      mobCdp,
+      async (b) => {
+        if (b === 0) {
+          const fullBtnFinder = `document.querySelector('[data-testid="customer-product-grid"] [data-product-card-id] img') || document.querySelector('[data-testid="customer-product-grid"] img')`;
+          await Promise.all([
+            findAndClick(deskCdp!, fullBtnFinder, 'Open Gallery', 520, true),
+            findAndClick(mobCdp!, fullBtnFinder, 'Open Gallery', 520, true)
+          ]);
+          const expandBtn = `document.querySelector('[data-testid="zoom-modal-full-view-btn"]')`;
+          await Promise.all([
+            findAndClick(deskCdp!, expandBtn, 'Full-Screen View', 620, false),
+            findAndClick(mobCdp!, expandBtn, 'Full-Screen View', 620, false)
+          ]);
+        } else if (b === 1) {
+          await Promise.all([
+            findAndClick(deskCdp!, `document.querySelector('[data-testid="product-full-view-modal"] button[aria-label="Zoom in"]')`, 'Zoom In', 450, false),
+            findAndClick(mobCdp!, `document.querySelector('[data-testid="product-full-view-modal"] button[aria-label="Zoom in"]')`, 'Zoom In', 450, false)
+          ]);
+          await Promise.all([
+            findAndClick(deskCdp!, `document.querySelector('[data-testid="product-full-view-modal"] button[aria-label="Reset zoom"]')`, 'Reset Zoom', 350, false),
+            findAndClick(mobCdp!, `document.querySelector('[data-testid="product-full-view-modal"] button[aria-label="Reset zoom"]')`, 'Reset Zoom', 350, false)
+          ]);
+          await Promise.all([
+            smoothScrollContainer(deskCdp!, `document.querySelector('[data-testid="product-full-view-modal"] .overflow-y-auto')`, 260, 520),
+            smoothScrollContainer(mobCdp!, `document.querySelector('[data-testid="product-full-view-modal"] .overflow-y-auto')`, 320, 520)
+          ]);
+          await sleep(250);
+        } else {
+          await Promise.all([
+            findAndClick(deskCdp!, `document.querySelector('[data-testid="full-view-fav-btn"]')`, 'Save Wishlist', 520, false),
+            findAndClick(mobCdp!, `document.querySelector('[data-testid="full-view-fav-btn"]')`, 'Save Wishlist', 520, false)
+          ]);
+          const backBtn = `document.querySelector('[data-testid="full-view-back-btn"]') || document.querySelector('[data-testid="full-view-close-btn"]')`;
+          await Promise.all([
+            findAndClick(deskCdp!, backBtn, 'Back Button', 480, false),
+            findAndClick(mobCdp!, backBtn, 'Back Button', 480, false)
+          ]);
+        }
+      }
+    );
+
+    // ===== SCENE 04: CUSTOMER PLACES LIVE ORDER #209 (SPLIT) =====
+    await Promise.all([
+      openFreshPage(deskCdp, 1280, 720, false, 'customer'),
+      openFreshPage(mobCdp, 390, 844, true, 'customer')
+    ]);
+    await Promise.all([smoothScroll(deskCdp, 260, 320), smoothScroll(mobCdp, 260, 320)]);
+    await runBeatLockedSplitScene(
+      scenes[3].id,
+      beatsMap[scenes[3].id],
+      false,
+      deskCdp,
+      mobCdp,
+      async (b) => {
+        if (b === 0) {
+          const orderBtnFinder = `Array.from(document.querySelectorAll('[data-testid="customer-product-grid"] button')).find(b => /order/i.test((b.textContent || '').trim()) && !b.disabled)`;
+          await Promise.all([
+            findAndClick(deskCdp!, orderBtnFinder, 'Order Now', 520, true),
+            findAndClick(mobCdp!, orderBtnFinder, 'Order Now', 520, true)
+          ]);
+          const sizeBtn = `document.querySelector('[aria-label="Select your size"] button')`;
+          await Promise.all([
+            findAndClick(deskCdp!, sizeBtn, 'Select Size', 340, false),
+            findAndClick(mobCdp!, sizeBtn, 'Select Size', 340, false)
+          ]);
+          const incQty = `document.querySelector('button[aria-label="Increase quantity"]')`;
+          await Promise.all([
+            findAndClick(deskCdp!, incQty, 'Quantity', 340, false),
+            findAndClick(mobCdp!, incQty, 'Quantity', 340, false)
+          ]);
+        } else if (b === 1) {
+          const promoToggle = `document.querySelector('[data-testid="checkout-promo-toggle"]')`;
+          await Promise.all([
+            findAndClick(deskCdp!, promoToggle, 'Promo Code', 280, true),
+            findAndClick(mobCdp!, promoToggle, 'Promo Code', 280, true)
+          ]);
+          const promoInput = `document.querySelector('[data-testid="checkout-promo-input"]')`;
+          await Promise.all([
+            clearAndType(deskCdp!, promoInput, 'WELCOME10', 'WELCOME10', 30),
+            clearAndType(mobCdp!, promoInput, 'WELCOME10', 'WELCOME10', 30)
+          ]);
+          const promoApply = `document.querySelector('[data-testid="checkout-promo-apply"]')`;
+          await Promise.all([
+            findAndClick(deskCdp!, promoApply, 'Apply Promo', 460, false),
+            findAndClick(mobCdp!, promoApply, 'Apply Promo', 460, false)
+          ]);
+          await Promise.all([
+            spotlightEl(deskCdp!, `document.querySelector('[data-testid="checkout-address-preview"]')`, 'Saved Address', 400),
+            spotlightEl(mobCdp!, `document.querySelector('[data-testid="checkout-address-preview"]')`, 'Saved Address', 400)
+          ]);
+        } else {
+          const confirmBtn = `document.querySelector('[data-testid="confirm-order-btn"]')`;
+          await Promise.all([
+            findAndClick(deskCdp!, confirmBtn, 'Confirm Order', 850, true),
+            findAndClick(mobCdp!, confirmBtn, 'Confirm Order', 850, true)
+          ]);
+          await sleep(450);
+        }
+      }
+    );
+
+    // Ensure Order #209 (plus 1 clean extra demo pending order for a rich grid) exists in shared MockState
+    const sampleItemsList = pickSampleProducts(store);
+    const sample1 = sampleItemsList[0] || { id: 'demo-1', name: 'Classic Cotton Shirt', price: 888, imageUrl: '' };
+    const sample2 = sampleItemsList[3] || sampleItemsList[1] || sample1;
+    if (!state.orders.some((o) => o.orderNumber === 209)) {
+      state.orders.unshift({
+        id: 'ord-v3-209',
+        orderNumber: 209,
+        orderToken: 'TW-209A',
+        customerNumber: DEMO_CUSTOMER.customerNumber,
+        customerName: DEMO_CUSTOMER.name,
+        phone: DEMO_CUSTOMER.phone,
+        district: DEMO_CUSTOMER.district,
+        municipality: DEMO_CUSTOMER.municipality,
+        wardNo: DEMO_CUSTOMER.wardNo,
+        place: DEMO_CUSTOMER.place,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        subtotalPrice: (Number(sample1.price) || 888) * 2,
+        totalPrice: (Number(sample1.price) || 888) * 2,
+        deliveryCharge: Number(store.settings.deliveryFee) || 150,
+        items: [
+          {
+            productId: sample1.id,
+            name: sample1.name,
+            imageUrl: sample1.imageUrl || sample1.images?.[0] || '',
+            price: Number(sample1.price) || 888,
+            quantity: 2,
+            selectedSize: 'M',
+            category: sample1.category || 'men',
+            token: 'TW-209A'
+          }
+        ]
+      });
+    } else {
+      state.orders = state.orders.map((o) =>
+        o.orderNumber === 209 ? { ...o, status: 'pending', updatedAt: new Date().toISOString() } : o
+      );
+    }
+    if (!state.orders.some((o) => o.orderNumber === 208)) {
+      state.orders.push({
+        id: 'ord-v3-208',
+        orderNumber: 208,
+        orderToken: 'TW-208C',
+        customerNumber: 'NP-905112',
+        customerName: 'Sita Gurung',
+        phone: '9800005678',
+        district: 'Lalitpur',
+        municipality: 'Lalitpur Metropolitan City',
+        wardNo: '3',
+        place: 'Jawalakhel',
+        status: 'pending',
+        createdAt: new Date(Date.now() - 18 * 60_000).toISOString(),
+        updatedAt: new Date(Date.now() - 18 * 60_000).toISOString(),
+        subtotalPrice: Number(sample2.price) || 1500,
+        totalPrice: Number(sample2.price) || 1500,
+        deliveryCharge: Number(store.settings.deliveryFee) || 150,
+        items: [
+          {
+            productId: sample2.id,
+            name: sample2.name,
+            imageUrl: sample2.imageUrl || sample2.images?.[0] || '',
+            price: Number(sample2.price) || 1500,
+            quantity: 1,
+            selectedSize: 'Free Size',
+            category: sample2.category || 'accessories',
+            token: 'TW-208C'
+          }
+        ]
+      });
+    }
+    state.ov++;
+
+    // ===== SCENE 05: SOLO MANAGER VIEWS & CONFIRMS ORDER #209 (MANAGER ONLY!) =====
+    await openFreshPage(mgrCdp, 1280, 720, false, 'service', 'store', state.orders);
+    await sleep(600);
+    const mgrCheck = await evalJs(mgrCdp, `({ hasGrid: Boolean(document.querySelector('[data-testid="mgr-orders-grid"]')), cards: document.querySelectorAll('[data-testid^="mgr-batch-card-"]').length })`);
+    console.log('[cust-rec-v3] Solo Manager Orders Hub ready:', JSON.stringify(mgrCheck));
+    await runBeatLockedSoloManagerScene(scenes[4].id, beatsMap[scenes[4].id], mgrCdp, async (b) => {
+      if (b === 0) {
+        const orderCardFinder = `Array.from(document.querySelectorAll('[data-testid^="mgr-batch-card-"]')).find(el => /#?209|Aarav/i.test(el.textContent || '')) || document.querySelector('[data-testid="mgr-batch-card-0"]')`;
+        await spotlightEl(mgrCdp!, orderCardFinder, 'New Order #209', 900);
+      } else if (b === 1) {
+        const orderCardFinder = `Array.from(document.querySelectorAll('[data-testid^="mgr-batch-card-"]')).find(el => /#?209|Aarav/i.test(el.textContent || '')) || document.querySelector('[data-testid="mgr-batch-card-0"]')`;
+        await findAndClick(mgrCdp!, orderCardFinder, 'Open Order #209', 650, true);
+        await spotlightEl(mgrCdp!, `document.querySelector('[data-testid="mgr-order-total"]')`, 'Verify COD Total', 650);
+      } else {
+        const acceptBtn = `Array.from(document.querySelectorAll('button')).find(b => /^accept(\\s+all\\s*\\(\\d+\\))?$/i.test((b.textContent || '').trim()) && b.offsetParent !== null)`;
+        const clickedAccept = await findAndClick(mgrCdp!, acceptBtn, 'Accept Order', 520, true);
+        const confirmAcceptBtn = `Array.from(document.querySelectorAll('[role="dialog"][aria-label="Confirm"] button')).find(b => /yes, accept/i.test((b.textContent || '').trim()))`;
+        const clickedConfirm = await findAndClick(mgrCdp!, confirmAcceptBtn, 'Yes, Accept', 750, false);
+        console.log('[cust-rec-v3] Solo Manager Accept clicks:', { clickedAccept, clickedConfirm });
+        await sleep(550);
+      }
+    });
+
+    // Guarantee Order #209 reflects accepted status in shared state for Customer Bag sync
+    state.orders = state.orders.map((o) =>
+      o.orderNumber === 209
+        ? { ...o, status: 'accepted', acceptedAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
+        : o
+    );
+    state.ov++;
+    const custVisibleOrders = state.orders.filter((o) => o.customerNumber === DEMO_CUSTOMER.customerNumber);
+
+    // ===== SCENE 06: LIVE BAG TRACKING, REVIEWS, MESSAGE BOX & AI ASSISTANT (SPLIT) =====
+    await Promise.all([
+      openFreshPage(deskCdp, 1280, 720, false, 'customer', 'store', custVisibleOrders),
+      openFreshPage(mobCdp, 390, 844, true, 'customer', 'store', custVisibleOrders)
+    ]);
+    await runBeatLockedSplitScene(
+      scenes[5].id,
+      beatsMap[scenes[5].id],
+      false,
+      deskCdp,
+      mobCdp,
+      async (b) => {
+        if (b === 0) {
+          const bagBtn = `document.querySelector('[data-testid="header-cart-button"]')`;
+          await Promise.all([
+            findAndClick(deskCdp!, bagBtn, 'Orders Bag', 650, false),
+            findAndClick(mobCdp!, bagBtn, 'Orders Bag', 650, false)
+          ]);
+          const doneTab = `Array.from(document.querySelectorAll('[aria-label="My Bag and Orders"] button')).find(b => /completed|delivered/i.test(b.textContent || ''))`;
+          await Promise.all([
+            findAndClick(deskCdp!, doneTab, 'Completed & Rate', 480, false),
+            findAndClick(mobCdp!, doneTab, 'Completed & Rate', 480, false)
+          ]);
+          const rateBtn = `document.querySelector('[data-testid="order-item-rate"]')`;
+          await Promise.all([
+            spotlightEl(deskCdp!, rateBtn, 'Rate Product', 380),
+            spotlightEl(mobCdp!, rateBtn, 'Rate Product', 380)
+          ]);
+          await Promise.all([
+            deskCdp!.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' }),
+            mobCdp!.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' })
+          ]);
+          await sleep(250);
+        } else if (b === 1) {
+          const msgBtn = `document.querySelector('[data-testid="cust-header-message-box-btn"]')`;
+          await Promise.all([
+            findAndClick(deskCdp!, msgBtn, 'Message Box', 520, false),
+            findAndClick(mobCdp!, msgBtn, 'Message Box', 520, false)
+          ]);
+          const mgrTab = `document.querySelector('[data-testid="customer-chat-profile-manager"]')`;
+          await Promise.all([
+            findAndClick(deskCdp!, mgrTab, 'Manager Chat', 360, false),
+            findAndClick(mobCdp!, mgrTab, 'Manager Chat', 360, false)
+          ]);
+          const dmInput = `document.querySelector('[data-testid="customer-chat-input"]')`;
+          await Promise.all([
+            clearAndType(deskCdp!, dmInput, 'When will #209 arrive?', 'Type Message', 26),
+            clearAndType(mobCdp!, dmInput, 'When will #209 arrive?', 'Type Message', 26)
+          ]);
+          const dmSend = `document.querySelector('[data-testid="customer-chat-send"]')`;
+          await Promise.all([
+            findAndClick(deskCdp!, dmSend, 'Send', 620, false),
+            findAndClick(mobCdp!, dmSend, 'Send', 620, false)
+          ]);
+          const closeDm = `document.querySelector('button[aria-label="Close message box"]')`;
+          await Promise.all([
+            findAndClick(deskCdp!, closeDm, '', 260, false),
+            findAndClick(mobCdp!, closeDm, '', 260, false)
+          ]);
+        } else {
+          const aiBar = `document.querySelector('button[aria-label*="AI shopping assistant"]') || document.querySelector('[data-testid="chatbot-floating-bar"]')`;
+          await Promise.all([
+            findAndClick(deskCdp!, aiBar, 'Ask AI', 520, false),
+            findAndClick(mobCdp!, aiBar, 'Ask AI', 520, false)
+          ]);
+          const aiInput = `document.querySelector('[aria-label="AI shopping assistant"] input, [aria-label="AI shopping assistant"] textarea')`;
+          await Promise.all([
+            clearAndType(deskCdp!, aiInput, 'Best shirt under Rs 2500?', 'Ask in EN/NE', 24),
+            clearAndType(mobCdp!, aiInput, 'Best shirt under Rs 2500?', 'Ask in EN/NE', 24)
+          ]);
+          const aiSend = `document.querySelector('[aria-label="AI shopping assistant"] button[aria-label="Send message"]')`;
+          await Promise.all([
+            findAndClick(deskCdp!, aiSend, 'Send', 720, false),
+            findAndClick(mobCdp!, aiSend, 'Send', 720, false)
+          ]);
+          const minAi = `document.querySelector('button[aria-label="Minimize chat"]')`;
+          await Promise.all([
+            findAndClick(deskCdp!, minAi, 'Minimize', 350, false),
+            findAndClick(mobCdp!, minAi, 'Minimize', 350, false)
+          ]);
+          // Live swipe-right gesture on Mobile to tuck floating Ask AI bar into screen edge!
+          const barRect = await evalJs(
+            mobCdp!,
+            `(() => {
+              const el = document.querySelector('[data-testid="chatbot-floating-bar"]');
+              if (!el) return null;
+              const r = el.getBoundingClientRect();
+              return { left: r.left, top: r.top, width: r.width, height: r.height };
+            })()`
+          );
+          if (barRect) {
+            await evalJs(mobCdp!, `window.__guideSpotlight(${JSON.stringify(barRect)}, 'Swipe Right to Hide')`);
+            const sx = barRect.left + barRect.width * 0.35;
+            const sy = barRect.top + barRect.height / 2;
+            await evalJs(mobCdp!, `window.__guideMoveTo(${sx}, ${sy})`);
+            await mobCdp!.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: sx, y: sy, button: 'left', clickCount: 1 });
+            for (let step = 1; step <= 8; step++) {
+              const nx = sx + step * 18;
+              await mobCdp!.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: nx, y: sy, buttons: 1 });
+              await evalJs(mobCdp!, `window.__guideMoveTo(${nx}, ${sy})`);
+              await sleep(25);
+            }
+            await mobCdp!.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: sx + 144, y: sy, button: 'left', clickCount: 1 });
+            await clearSpotlight(mobCdp!);
+            await sleep(450);
+          }
+        }
+      }
+    );
+
+    // ===== SCENE 07: ACCOUNT SECTION, SLIDE MENU & THEME (SPLIT) =====
+    await Promise.all([
+      openFreshPage(deskCdp, 1280, 720, false, 'customer', 'store'),
+      openFreshPage(mobCdp, 390, 844, true, 'customer', 'store')
+    ]);
+    await runBeatLockedSplitScene(
+      scenes[6].id,
+      beatsMap[scenes[6].id],
+      true,
+      deskCdp,
+      mobCdp,
+      async (b) => {
+        if (b === 0) {
+          const acctBtn = `document.querySelector('button[aria-label="Customer Profile"]')`;
+          await Promise.all([
+            findAndClick(deskCdp!, acctBtn, 'Account', 520, false),
+            findAndClick(mobCdp!, acctBtn, 'Account', 520, false)
+          ]);
+          const editTab = `Array.from(document.querySelectorAll('[aria-label="Profile sections"] button, button')).find(b => /^edit(\\s+details)?$/i.test((b.textContent || '').trim()))`;
+          await Promise.all([
+            findAndClick(deskCdp!, editTab, 'Edit Details', 420, false),
+            findAndClick(mobCdp!, editTab, 'Edit Details', 420, false)
+          ]);
+          const secTab = `Array.from(document.querySelectorAll('[aria-label="Profile sections"] button, button')).find(b => /^security$/i.test((b.textContent || '').trim()))`;
+          await Promise.all([
+            findAndClick(deskCdp!, secTab, 'Security', 460, false),
+            findAndClick(mobCdp!, secTab, 'Security', 460, false)
+          ]);
+          const closeProf = `document.querySelector('button[aria-label="Close Profile"]')`;
+          await Promise.all([
+            findAndClick(deskCdp!, closeProf, '', 260, false),
+            findAndClick(mobCdp!, closeProf, '', 260, false)
+          ]);
+        } else if (b === 1) {
+          const menuBtn = `document.querySelector('button[aria-label="Open Navigation Menu"]')`;
+          await Promise.all([
+            findAndClick(deskCdp!, menuBtn, 'Slide Menu', 560, false),
+            findAndClick(mobCdp!, menuBtn, 'Slide Menu', 560, false)
+          ]);
+          const policyBtn = `Array.from(document.querySelectorAll('[aria-label="Navigation Drawer"] button, aside button')).find(b => /policies|delivery & returns/i.test(b.textContent || ''))`;
+          await Promise.all([
+            findAndClick(deskCdp!, policyBtn, 'Shop Policies', 520, true),
+            findAndClick(mobCdp!, policyBtn, 'Shop Policies', 520, true)
+          ]);
+          const backMenu = `Array.from(document.querySelectorAll('[aria-label="Navigation Drawer"] button, aside button')).find(b => /back to menu/i.test(b.textContent || ''))`;
+          await Promise.all([
+            findAndClick(deskCdp!, backMenu, 'Back to Menu', 450, false),
+            findAndClick(mobCdp!, backMenu, 'Back to Menu', 450, false)
+          ]);
+        } else {
+          const darkBtn = `document.querySelector('button[aria-label="Switch to dark mode"]') || Array.from(document.querySelectorAll('[aria-label="Navigation Drawer"] button')).find(b => /^dark$/i.test((b.textContent || '').trim()))`;
+          await Promise.all([
+            findAndClick(deskCdp!, darkBtn, 'Dark Mode', 620, false),
+            findAndClick(mobCdp!, darkBtn, 'Dark Mode', 620, false)
+          ]);
+          const lightBtn = `document.querySelector('button[aria-label="Switch to light mode"]') || Array.from(document.querySelectorAll('[aria-label="Navigation Drawer"] button')).find(b => /^light$/i.test((b.textContent || '').trim()))`;
+          await Promise.all([
+            findAndClick(deskCdp!, lightBtn, 'Light Mode', 420, false),
+            findAndClick(mobCdp!, lightBtn, 'Light Mode', 420, false)
+          ]);
+          const closeMenu = `document.querySelector('button[aria-label="Close Menu"]')`;
+          await Promise.all([
+            findAndClick(deskCdp!, closeMenu, '', 320, false),
+            findAndClick(mobCdp!, closeMenu, '', 320, false)
+          ]);
+          await Promise.all([smoothScroll(deskCdp!, 280, 680), smoothScroll(mobCdp!, 280, 680)]);
+          await sleep(300);
+        }
+      }
+    );
+
+    console.log('[cust-rec-v3] ALL 7 live scenes (6 Customer Split + 1 Solo Manager) recorded cleanly!');
+  } finally {
+    deskCdp?.close();
+    mobCdp?.close();
+    mgrCdp?.close();
+    for (const proc of [deskChrome, mobChrome, mgrChrome]) {
+      try {
+        proc.kill('SIGKILL');
+      } catch {
+        /* ignore */
+      }
     }
   }
 }
 
 run().catch((err) => {
-  console.error('[live-rec] Fatal error:', err);
+  console.error('[cust-rec-v3] Fatal error:', err);
   process.exit(1);
 });

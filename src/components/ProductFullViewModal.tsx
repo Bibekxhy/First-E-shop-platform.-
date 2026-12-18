@@ -23,6 +23,7 @@ import {
   Check
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
+import { getClientSessionToken } from '../utils/authSessionToken';
 import type { ProductItem } from '../types/store';
 import { defaultSizesFor, getCategoryById, itemCategoryId } from '../data/categories';
 import { allAnglesOfProduct } from '../utils/sides';
@@ -37,6 +38,7 @@ import { HeartBurst } from './HeartBurst';
 import { LazyProductImage } from './LazyProductImage';
 import { usePinchZoom } from '../hooks/usePinchZoom';
 import { useDialogA11y } from '../hooks/useDialogA11y';
+import { consumeModalOriginStyle } from '../utils/craftMotion';
 
 interface InlineReview {
   id: string;
@@ -92,9 +94,10 @@ const AVATAR_BG = [
   'bg-teal-500'
 ];
 
-const avatarOf = (name: string) => {
+const avatarOf = (name?: string | null) => {
+  const safe = String(name || '');
   let h = 0;
-  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  for (const ch of safe) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return AVATAR_BG[h % AVATAR_BG.length];
 };
 
@@ -107,13 +110,7 @@ const formatDateShort = (iso: string) => {
     : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 };
 
-const getSessionToken = (): string | null => {
-  try {
-    return sessionStorage.getItem('np_session_token');
-  } catch {
-    return null;
-  }
-};
+const getSessionToken = (): string | null => getClientSessionToken();
 
 export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
   item,
@@ -137,7 +134,8 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
   onSwitchProduct,
   onClose
 }) => {
-  const { settings, currentCustomer, isCustomerAuthenticated, groups, getEffectivePrice, getPriceInfo, isOwnerLoggedIn } = useStore();
+  const { settings, currentCustomer, isCustomerAuthenticated, groups, getEffectivePrice, getPriceInfo, isOwnerLoggedIn, activePortal, currentScreen } = useStore();
+  const isActiveOwner = currentScreen === 'store' && activePortal === 'owner' && isOwnerLoggedIn;
   const canShowFavourite = showFavourite !== undefined ? showFavourite : isCustomerAuthenticated;
 
   const frames = useMemo(() => {
@@ -163,11 +161,14 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
   }, [frames, initialImageIndex, initialFrameIndexProp]);
 
   const [frameIdx, setFrameIdx] = useState<number>(initialFrameIndex);
+  const mainScrollRef = useRef<HTMLDivElement | null>(null);
   const detailsScrollRef = useRef<HTMLDivElement | null>(null);
   const reviewsSectionRef = useRef<HTMLDivElement | null>(null);
 
   const [favBurstKey, setFavBurstKey] = useState<number>(0);
   const [shareNote, setShareNote] = useState<string | null>(null);
+  const [sizePopTick, setSizePopTick] = useState<number>(0);
+  const [originStyle] = useState<React.CSSProperties | undefined>(() => consumeModalOriginStyle());
 
   const [feedback, setFeedback] = useState<InlineFeedbackState>({
     loading: true,
@@ -212,12 +213,36 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
     resetZoom(true);
   }, [resetZoom]);
 
+  const scrollFullViewToTop = useCallback(() => {
+    const scrollEl = (el: HTMLDivElement | null) => {
+      if (!el) return;
+      try {
+        el.scrollTo({ top: 0, behavior: 'smooth' });
+      } catch {
+        el.scrollTop = 0;
+      }
+    };
+    scrollEl(mainScrollRef.current);
+    scrollEl(detailsScrollRef.current);
+  }, []);
+
+  const handleSelectRelatedProduct = useCallback(
+    (target: ProductItem) => {
+      onSwitchProduct(target);
+      scrollFullViewToTop();
+      if (typeof window !== 'undefined') {
+        window.requestAnimationFrame(() => scrollFullViewToTop());
+      }
+    },
+    [onSwitchProduct, scrollFullViewToTop]
+  );
+
   // Reset gallery & scroll when switching product
   useEffect(() => {
     setFrameIdx(initialFrameIndex);
     resetZoom(false);
-    detailsScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [item.id, initialFrameIndex, resetZoom]);
+    scrollFullViewToTop();
+  }, [item.id, initialFrameIndex, resetZoom, scrollFullViewToTop]);
 
   // Coordinated body scroll lock
   useEffect(() => {
@@ -282,7 +307,7 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
       /* keep summary fallback */
     }
     setFeedback((prev) => ({ ...prev, loading: false }));
-  }, [item.id, canRate]);
+  }, [item.id, canRate, isCustomerAuthenticated, currentCustomer?.customerNumber]);
 
   useEffect(() => {
     void loadReviews();
@@ -375,7 +400,8 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={`Full product details for ${item.name}`}
-      className="fixed inset-0 z-[58] bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200 focus:outline-none"
+      style={originStyle}
+      className="np-modal-origin-in fixed inset-0 z-[58] bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col overflow-hidden focus:outline-none"
     >
       {/* Top Full-Screen Navigation Bar */}
       <header className="shrink-0 h-12 sm:h-14 px-2.5 sm:px-5 border-b border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md flex items-center justify-between gap-2 z-20">
@@ -398,7 +424,7 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
                 <span className="truncate">{item.subcategory}</span>
               </>
             )}
-            {isOwnerLoggedIn && item.code && (
+            {isActiveOwner && item.code && (
               <span className="hidden sm:inline font-mono text-[11px] text-slate-400 dark:text-slate-500 ml-1">
                 #{item.code}
               </span>
@@ -453,7 +479,10 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
       </header>
 
       {/* Main Split Content (Mobile: balanced posture with gallery + contiguous purchase controls; Desktop: 2-column split) */}
-      <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[1.08fr_0.92fr] overflow-y-auto lg:overflow-hidden">
+      <div
+        ref={mainScrollRef}
+        className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[1.08fr_0.92fr] overflow-y-auto lg:overflow-hidden"
+      >
         {/* LEFT COLUMN: Interactive Pinch-Zoomable Full-Resolution Product Gallery */}
         <section
           aria-label="Product photos"
@@ -711,7 +740,7 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
                   )}
                 </button>
 
-                {isOwnerLoggedIn && item.code && (
+                {isActiveOwner && item.code && (
                   <span className="font-mono text-slate-500 dark:text-slate-400">
                     Code: <strong className="text-slate-700 dark:text-slate-200">{item.code}</strong>
                   </span>
@@ -797,14 +826,24 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
                     <button
                       key={sz}
                       type="button"
-                      onClick={() => onSelectSize(item.id, sz)}
+                      onClick={() => {
+                        onSelectSize(item.id, sz);
+                        setSizePopTick((t) => t + 1);
+                      }}
                       aria-pressed={selected}
-                      className={`min-w-[42px] h-9 sm:h-10 px-3 sm:px-3.5 rounded-xl text-xs font-bold border transition-all cursor-pointer inline-flex items-center justify-center gap-1 ${
+                      className={`relative min-w-[42px] h-9 sm:h-10 px-3 sm:px-3.5 rounded-xl text-xs font-bold border transition-all cursor-pointer inline-flex items-center justify-center gap-1 ${
                         selected
-                          ? 'bg-[#1d6eed] border-[#1d6eed] text-white shadow-sm'
+                          ? 'bg-[#1d6eed] border-[#1d6eed] text-white shadow-sm np-size-chip-pop'
                           : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:border-[#1d6eed] dark:hover:border-blue-400'
                       }`}
                     >
+                      {selected && sizePopTick > 0 && (
+                        <span
+                          key={`fv-sz-ring-${sz}-${sizePopTick}`}
+                          aria-hidden="true"
+                          className="np-size-ink-ring text-[#1d6eed]"
+                        />
+                      )}
                       {selected && <Check size={12} strokeWidth={3} />}
                       <span>{sz}</span>
                     </button>
@@ -885,7 +924,7 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
                   <dd className="font-bold text-slate-800 dark:text-slate-200 mt-0.5">{item.subcategory}</dd>
                 </div>
               )}
-              {isOwnerLoggedIn && item.code && (
+              {isActiveOwner && item.code && (
                 <div className="py-1.5 border-b border-slate-100 dark:border-slate-800/80">
                   <dt className="text-slate-400 dark:text-slate-500 font-medium">Product Code</dt>
                   <dd className="font-mono font-bold text-slate-800 dark:text-slate-200 mt-0.5">{item.code}</dd>
@@ -1035,7 +1074,7 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
                     <button
                       key={variant.id}
                       type="button"
-                      onClick={() => onSwitchProduct(variant)}
+                      onClick={() => handleSelectRelatedProduct(variant)}
                       className="w-28 sm:w-32 shrink-0 text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-[#1d6eed] dark:hover:border-blue-400 p-1.5 transition-colors cursor-pointer group"
                     >
                       <div className="aspect-square rounded-lg bg-slate-100 dark:bg-slate-800 overflow-hidden mb-1.5 flex items-center justify-center">
@@ -1081,7 +1120,7 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
                     <button
                       key={rel.id}
                       type="button"
-                      onClick={() => onSwitchProduct(rel)}
+                      onClick={() => handleSelectRelatedProduct(rel)}
                       className="text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-[#1d6eed] dark:hover:border-blue-400 p-2 transition-colors cursor-pointer group"
                     >
                       <div className="aspect-square rounded-lg bg-slate-100 dark:bg-slate-800 overflow-hidden mb-1.5 flex items-center justify-center">

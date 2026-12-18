@@ -148,18 +148,45 @@ export const computePrice = (
   return { price, original: base, savings, percentOff: onSale && base > 0 ? Math.round((1 - price / base) * 100) : 0, onSale, fromCategorySale };
 };
 
-/** Effective pieces remaining for low-stock urgency display (product stockQty or sale lowStockMap). */
-export const effectiveLowStockCount = (
-  product: { id?: string; stockQty?: number; isOutOfStock?: boolean } | undefined | null,
-  sale?: CategorySale | null
+/** Live remaining stock limit for a product (0 = out of stock, null = unlimited).
+ *  When a category sale ends, items that still had >0 sale stock return to unlimited normal stock,
+ *  while items that already reached 0 (isOutOfStock) stay out of stock until manually restocked. */
+export const effectiveStockLimit = (
+  product: { id?: string; stockQty?: number; isOutOfStock?: boolean; saleStockManaged?: boolean } | undefined | null,
+  sale?: CategorySale | null,
+  now: number = Date.now()
 ): number | null => {
-  if (!product || product.isOutOfStock) return null;
-  const fromProd = typeof product.stockQty === 'number' && Number.isFinite(product.stockQty) ? Math.floor(product.stockQty) : null;
-  const fromMap = product.id && sale?.lowStockMap && typeof sale.lowStockMap[product.id] === 'number'
-    ? Math.floor(sale.lowStockMap[product.id])
-    : null;
-  const val = fromMap !== null && fromMap > 0 ? fromMap : (fromProd !== null && fromProd > 0 ? fromProd : null);
-  return val !== null && val >= 1 && val <= 3 ? val : null;
+  if (!product) return null;
+  if (product.isOutOfStock) return 0;
+  const saleLive = categorySaleLive(sale, now);
+  const fromMap =
+    product.id && sale?.lowStockMap && typeof sale.lowStockMap[product.id] === 'number' && Number.isFinite(sale.lowStockMap[product.id])
+      ? Math.floor(sale.lowStockMap[product.id])
+      : null;
+  const fromProd =
+    typeof product.stockQty === 'number' && Number.isFinite(product.stockQty)
+      ? Math.floor(product.stockQty)
+      : null;
+
+  if (saleLive) {
+    if (fromMap !== null && fromMap > 0) return fromMap;
+    if (fromProd !== null && fromProd > 0) return fromProd;
+    return null;
+  }
+
+  // Sale is not live: if stock was only a sale limit, treat as normal unlimited stock
+  if (fromMap !== null || product.saleStockManaged) return null;
+  return fromProd !== null && fromProd > 0 ? fromProd : null;
+};
+
+/** Effective pieces remaining for low-stock urgency display (1..10 left). */
+export const effectiveLowStockCount = (
+  product: { id?: string; stockQty?: number; isOutOfStock?: boolean; saleStockManaged?: boolean } | undefined | null,
+  sale?: CategorySale | null,
+  now: number = Date.now()
+): number | null => {
+  const limit = effectiveStockLimit(product, sale, now);
+  return limit !== null && limit >= 1 && limit <= 10 ? limit : null;
 };
 
 /** The two lines shown on the sale tag / floating chips: "999" + "ONLY" (fixed price) or "70%" + "OFF" (discount). */
@@ -168,3 +195,24 @@ export const categorySaleLabel = (sale: CategorySale | undefined | null): { big:
   if (price > 0) return { big: String(price), small: 'ONLY' };
   return { big: `${Math.min(90, Math.floor(Number(sale?.discountPercent) || 0))}%`, small: 'OFF' };
 };
+
+/** Orders products so promotional (on-sale) items appear at the top ahead of non-sale items, keeping relative order within each group. */
+export const prioritizePromotionalItems = <T>(
+  items: readonly T[],
+  isPromotional: (entry: T) => boolean,
+  isOutOfStock?: (entry: T) => boolean
+): T[] => {
+  const availablePromo: T[] = [];
+  const oosPromo: T[] = [];
+  const regular: T[] = [];
+  for (const entry of items) {
+    if (isPromotional(entry)) {
+      if (isOutOfStock?.(entry)) oosPromo.push(entry);
+      else availablePromo.push(entry);
+    } else {
+      regular.push(entry);
+    }
+  }
+  return [...availablePromo, ...oosPromo, ...regular];
+};
+

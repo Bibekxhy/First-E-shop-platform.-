@@ -4,6 +4,9 @@ import { ProductItem } from '../types/store';
 import { allAnglesOfProduct } from '../utils/sides';
 import { useIntersectionLazyLoad } from '../hooks/useIntersectionLazyLoad';
 import { LazyProductImage } from './LazyProductImage';
+import { warmSingleImageUrl } from '../utils/imageLoadQueue';
+import { isRateLimited } from '../utils/rateLimitBackoff';
+import { toOptimizedImgUrl, type ThumbWidth } from '../utils/thumbUrl';
 
 // Slow, smooth optical mix / morph timing: 2.4s gentle sine dissolve; Front rests 4.6s, angles/next items pause 3.6s.
 const MIX_MS = 2400;
@@ -28,6 +31,8 @@ interface ProductCardImageGalleryProps {
   lazyLoad?: boolean;
   /** Optional browser fetch priority hint once the image enters the viewport. */
   fetchPriority?: 'high' | 'low' | 'auto';
+  /** Server-side WebP thumbnail width for grid cards (default: 480). */
+  thumbWidth?: ThumbWidth;
 }
 
 export const ProductCardImageGallery: React.FC<ProductCardImageGalleryProps> = ({
@@ -40,7 +45,8 @@ export const ProductCardImageGallery: React.FC<ProductCardImageGalleryProps> = (
   disableSwipe = false,
   autoFlip = false,
   lazyLoad = true,
-  fetchPriority = 'auto'
+  fetchPriority = 'auto',
+  thumbWidth = 480
 }) => {
   // Extract all valid images for this product, with optional group imagesOverride
   const images = (Array.isArray(imagesOverride) && imagesOverride.length > 0)
@@ -81,10 +87,12 @@ export const ProductCardImageGallery: React.FC<ProductCardImageGalleryProps> = (
   const [isMixTransitionActive, setIsMixTransitionActive] = useState(false);
   const [playbackSeed, setPlaybackSeed] = useState(0);
 
+  const [layerBReady, setLayerBReady] = useState(false);
+
   const rootRef = useRef<HTMLDivElement>(null);
   const isLazyInView = useIntersectionLazyLoad(rootRef, {
     enabled: lazyLoad,
-    rootMargin: '250px 0px',
+    rootMargin: '380px 0px',
     threshold: 0.01
   });
   const shouldLoadImages = !lazyLoad || isLazyInView;
@@ -116,20 +124,6 @@ export const ProductCardImageGallery: React.FC<ProductCardImageGalleryProps> = (
     return () => io.disconnect();
   }, [autoFlip, hasAutoSequence]);
 
-  // Warm browser cache for upcoming slides & back/plus angles so incoming mix layers never flash blank
-  useEffect(() => {
-    if (!autoFlip || !shouldLoadImages || !hasAutoSequence) return;
-    const seen = new Set<string>();
-    playlist.slice(1, 10).forEach((frame) => {
-      if (!frame.url || seen.has(frame.url)) return;
-      seen.add(frame.url);
-      const img = new Image();
-      img.referrerPolicy = 'no-referrer';
-      img.decoding = 'async';
-      img.src = frame.url;
-    });
-  }, [autoFlip, shouldLoadImages, hasAutoSequence, playlistKey]);
-
   // Reset mix buffers only when product or playlist structure changes (not on manual slide jumps)
   useEffect(() => {
     if (manualBufferTimerRef.current) clearTimeout(manualBufferTimerRef.current);
@@ -139,6 +133,7 @@ export const ProductCardImageGallery: React.FC<ProductCardImageGalleryProps> = (
     setActivePlaylistIdx(0);
     setLayerAIdx(0);
     setLayerBIdx(playlist.length > 1 ? 1 : 0);
+    setLayerBReady(false);
     setMixDurationMs(MIX_MS);
     setIsMixTransitionActive(false);
   }, [product.id, playlistKey]);
@@ -151,20 +146,23 @@ export const ProductCardImageGallery: React.FC<ProductCardImageGalleryProps> = (
     let slideSyncTimer: ReturnType<typeof setTimeout> | undefined;
     let bufferTimer: ReturnType<typeof setTimeout> | undefined;
     let willChangeTimer: ReturnType<typeof setTimeout> | undefined;
+    let cancelWarm: (() => void) | undefined;
     const count = playlist.length;
 
     const scheduleStep = (nextStep: number, targetPlaylistIdx: number, waitMs: number) => {
       stepTimer = setTimeout(() => {
         if (!alive) return;
         const now = Date.now();
-        if (heldRef.current || now < heldUntilRef.current || !visibleRef.current || document.hidden) {
-          const retryMs = now < heldUntilRef.current ? Math.max(400, heldUntilRef.current - now + 80) : 900;
+        if (heldRef.current || now < heldUntilRef.current || !visibleRef.current || document.hidden || isRateLimited()) {
+          const retryMs = now < heldUntilRef.current ? Math.max(400, heldUntilRef.current - now + 80) : 1200;
           scheduleStep(nextStep, targetPlaylistIdx, retryMs);
           return;
         }
         const safeIdx = ((targetPlaylistIdx % count) + count) % count;
         const nextFrame = playlist[safeIdx];
         const prevFrame = playlist[activePlaylistIdxRef.current % count];
+
+        setLayerBReady(true);
 
         // Ensure the incoming hidden layer holds the exact target frame before mixing in
         if (nextStep % 2 === 1) {
@@ -195,16 +193,14 @@ export const ProductCardImageGallery: React.FC<ProductCardImageGalleryProps> = (
           if (alive) setIsMixTransitionActive(false);
         }, MIX_MS + 180);
 
-        // After the outgoing layer finishes dissolving to opacity 0, quietly preload the upcoming frame onto it
+        // After the outgoing layer finishes dissolving to opacity 0, quietly warm only the single next frame
         bufferTimer = setTimeout(() => {
           if (!alive) return;
           const upcomingIdx = (safeIdx + 1) % count;
           const upcomingFrame = playlist[upcomingIdx];
-          if (upcomingFrame?.url) {
-            const warm = new Image();
-            warm.referrerPolicy = 'no-referrer';
-            warm.decoding = 'async';
-            warm.src = upcomingFrame.url;
+          if (upcomingFrame?.url && visibleRef.current && !isRateLimited()) {
+            cancelWarm?.();
+            cancelWarm = warmSingleImageUrl(toOptimizedImgUrl(upcomingFrame.url, thumbWidth));
           }
           if (nextStep % 2 === 1) {
             setLayerAIdx(upcomingIdx);
@@ -224,10 +220,11 @@ export const ProductCardImageGallery: React.FC<ProductCardImageGalleryProps> = (
 
     const startStep = mixStepRef.current + 1;
     const startIdx = (activePlaylistIdxRef.current + 1) % count;
-    const initialWait = playbackSeed > 0 ? HOLD_FRONT_MS : 2800 + Math.random() * 1600;
+    const initialWait = playbackSeed > 0 ? HOLD_FRONT_MS : 3200 + Math.random() * 2000;
     scheduleStep(startStep, startIdx, initialWait);
     return () => {
       alive = false;
+      cancelWarm?.();
       if (stepTimer) clearTimeout(stepTimer);
       if (slideSyncTimer) clearTimeout(slideSyncTimer);
       if (bufferTimer) clearTimeout(bufferTimer);
@@ -261,6 +258,7 @@ export const ProductCardImageGallery: React.FC<ProductCardImageGalleryProps> = (
       const upcomingIdx = (targetPlaylistIdx + 1) % playlist.length;
       const nextStep = mixStepRef.current + 1;
 
+      setLayerBReady(true);
       if (nextStep % 2 === 1) {
         setLayerBIdx(targetPlaylistIdx);
       } else {
@@ -429,6 +427,7 @@ export const ProductCardImageGallery: React.FC<ProductCardImageGalleryProps> = (
             <LazyProductImage
               src={layerA.url}
               alt={`${product.name} - ${layerA.label}`}
+              thumbWidth={thumbWidth}
               isInViewOverride={shouldLoadImages}
               eager={!lazyLoad}
               fetchPriority={fetchPriority}
@@ -454,8 +453,9 @@ export const ProductCardImageGallery: React.FC<ProductCardImageGalleryProps> = (
             <LazyProductImage
               src={layerB.url}
               alt={`${product.name} - ${layerB.label}`}
-              isInViewOverride={shouldLoadImages}
-              eager={!lazyLoad}
+              thumbWidth={thumbWidth}
+              isInViewOverride={shouldLoadImages && (layerBReady || !layerAActive)}
+              eager={false}
               fetchPriority="low"
               showPlaceholder={false}
               wrapperClassName="relative w-full h-full flex items-center justify-center"
@@ -467,6 +467,7 @@ export const ProductCardImageGallery: React.FC<ProductCardImageGalleryProps> = (
         <LazyProductImage
           src={currentImageUrl}
           alt={`${product.name} - image ${currentIndex + 1}`}
+          thumbWidth={thumbWidth}
           isInViewOverride={shouldLoadImages}
           eager={!lazyLoad}
           fetchPriority={fetchPriority}

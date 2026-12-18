@@ -80,12 +80,6 @@ export function resolvePersistenceTopology(input: PersistenceTopologyInput): Per
     };
   }
 
-  if (dualCloudConfigured && preference === 'auto') {
-    warnings.push(
-      'Both Supabase and Firestore credentials are configured; Supabase is selected as the single authoritative cloud mirror. Set OPS_DURABLE_BACKEND=supabase (or firestore) to pin your preferred backend explicitly.'
-    );
-  }
-
   let candidateOrder: DurableCandidateBackend[] = [];
   if (preference === 'supabase') {
     candidateOrder = ['supabase'];

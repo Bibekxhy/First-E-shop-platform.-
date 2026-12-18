@@ -2,6 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { resolvePageDecor } from '../data/pageDecorThemes';
+import { HeaderFestiveParticles } from './PageDecorAtmosphere';
+import {
+  acquireImageLoadSlot,
+  isInstantImageUrl,
+  markImageUrlLoaded,
+  warmSingleImageUrl
+} from '../utils/imageLoadQueue';
 
 const HANGING_BANNERS = [
   {
@@ -62,13 +69,42 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
   const showDualThemedBars = decor.isDiscountLive || decor.active;
   const palette = decor.hangingBarPalette;
 
-  // Preload all 6 hanging banner PNGs so each entrance is instant and smooth
+  const activeSrc = HANGING_BANNERS[bannerIndex]?.src || HANGING_BANNERS[0].src;
+  const [allowedSrc, setAllowedSrc] = useState<string | null>(() =>
+    isInstantImageUrl(activeSrc) ? activeSrc : null
+  );
+
+  // Pace hanging banner image load through the shared queue instead of preloading all 6 at once
   useEffect(() => {
-    HANGING_BANNERS.forEach(({ src }) => {
-      const img = new Image();
-      img.src = src;
+    if (isInstantImageUrl(activeSrc)) {
+      setAllowedSrc(activeSrc);
+      return;
+    }
+    let cancelled = false;
+    const release = acquireImageLoadSlot(activeSrc, false, () => {
+      if (!cancelled) setAllowedSrc(activeSrc);
     });
-  }, []);
+    return () => {
+      cancelled = true;
+      release();
+    };
+  }, [activeSrc]);
+
+  // Quietly warm only the next banner right before its turn while hidden
+  useEffect(() => {
+    if (phase !== 'hidden') return;
+    const nextIdx = (bannerIndex + 1) % HANGING_BANNERS.length;
+    const nextSrc = HANGING_BANNERS[nextIdx]?.src;
+    if (!nextSrc) return;
+    let cancelWarm: (() => void) | null = null;
+    const t = window.setTimeout(() => {
+      cancelWarm = warmSingleImageUrl(nextSrc);
+    }, 3500);
+    return () => {
+      window.clearTimeout(t);
+      cancelWarm?.();
+    };
+  }, [phase, bannerIndex]);
 
   // Continuous cycle:
   // slide down slowly (1.4s) -> remain visible (5s) -> retract into header (1.2s) -> wait (10s) -> next PNG
@@ -154,12 +190,17 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
               isShown ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none'
             }`}
           >
-            <img
-              src={current.src}
-              alt="Sign in for more features"
-              draggable={false}
-              className={`${current.topOffsetClass} w-28 sm:w-32 md:w-36 h-auto select-none drop-shadow-[0_10px_16px_rgba(15,23,42,0.26)] transition-transform duration-300 group-hover:scale-[1.03] group-active:scale-[0.98]`}
-            />
+            {allowedSrc === current.src || isInstantImageUrl(current.src) ? (
+              <img
+                src={current.src}
+                alt="Sign in for more features"
+                draggable={false}
+                onLoad={() => markImageUrlLoaded(current.src)}
+                className={`${current.topOffsetClass} w-28 sm:w-32 md:w-36 h-auto select-none drop-shadow-[0_10px_16px_rgba(15,23,42,0.26)] transition-transform duration-300 group-hover:scale-[1.03] group-active:scale-[0.98]`}
+              />
+            ) : (
+              <span aria-hidden="true" className="block w-28 sm:w-32 md:w-36 h-12" />
+            )}
           </button>
         </div>
       </div>
@@ -213,6 +254,19 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
                   : `0 8px 18px -5px ${palette.glow}, inset 0 1px 0 rgba(255,255,255,0.22)`,
               }}
             >
+              <HeaderFestiveParticles
+                theme={decor.theme}
+                active={decor.active}
+                isDiscountLive={decor.isDiscountLive}
+                effectLevel={decor.effectLevel}
+                compact
+              />
+              {decor.effectLevel !== 'off' && (
+                <span
+                  aria-hidden="true"
+                  className="np-decor-trim-sheen pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/30 to-transparent"
+                />
+              )}
               <div
                 className="relative z-10 flex items-center gap-1 min-w-0"
                 style={{
@@ -295,15 +349,20 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
             </div>
 
             {/* Clean unboxed transparent Sign-In PNG hanging directly from the theme-colored mounting bar */}
-            <img
-              src={current.src}
-              alt="Sign in for more features"
-              draggable={false}
-              style={{
-                filter: `drop-shadow(0 8px 14px ${palette.glow}) drop-shadow(0 4px 6px rgba(15,23,42,0.28))`,
-              }}
-              className={`${current.topOffsetClass} w-24 sm:w-28 md:w-32 h-auto select-none transition-transform duration-300 group-hover:scale-[1.03] group-active:scale-[0.98]`}
-            />
+            {allowedSrc === current.src || isInstantImageUrl(current.src) ? (
+              <img
+                src={current.src}
+                alt="Sign in for more features"
+                draggable={false}
+                onLoad={() => markImageUrlLoaded(current.src)}
+                style={{
+                  filter: `drop-shadow(0 8px 14px ${palette.glow}) drop-shadow(0 4px 6px rgba(15,23,42,0.28))`,
+                }}
+                className={`${current.topOffsetClass} w-24 sm:w-28 md:w-32 h-auto select-none transition-transform duration-300 group-hover:scale-[1.03] group-active:scale-[0.98]`}
+              />
+            ) : (
+              <span aria-hidden="true" className="block w-24 sm:w-28 md:w-32 h-10" />
+            )}
           </button>
         </div>
       </div>

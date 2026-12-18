@@ -42,7 +42,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: '26.15.1'
 
       # package-lock.json pins every package version, so this tests exactly what a deploy installs.
       # If this step says package.json and package-lock.json are out of sync: run `npm install` once and commit package-lock.json.
@@ -100,7 +100,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: '26.15.1'
       # the repository has no lock file, so one is made just for this check (nothing is committed)
       - run: npm install --package-lock-only --ignore-scripts --no-fund
       - name: Full report (for reading)

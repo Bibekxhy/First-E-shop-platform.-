@@ -135,6 +135,11 @@ export function registerChatbotRoutes(app: Express, deps: ChatbotDeps): void {
         limiter.release();
       }
     }
+    const isStaff = typeof deps.canProbe === 'function' ? Boolean(deps.canProbe(req)) : true;
+    if (!isStaff) {
+      res.set('Cache-Control', 'no-store').json({ ok: true, chatRoute: true });
+      return;
+    }
     res.set('Cache-Control', 'no-store').json({
       ok: true,
       chatRoute: true,
@@ -156,9 +161,10 @@ export function registerChatbotRoutes(app: Express, deps: ChatbotDeps): void {
     const actorKey = actorKeyFor(req);
     const started = Date.now();
 
-    // If this customer has already exhausted their daily limit, block immediately (even for FAQ/cache)
+    // If this customer has already exhausted their own daily limit, block immediately (even for FAQ/cache).
+    // If only the shop-wide AI daily cap is reached, still allow zero-cost FAQ/cached answers below.
     const preStatus = limiter.status(actorKey);
-    if (preStatus.limited && preStatus.window === 'day') {
+    if (preStatus.limited && preStatus.reason === 'ip' && preStatus.window === 'day') {
       fail(
         res,
         new ChatError('rate_limited', 'You hit your limit.', preStatus.retryAfterSeconds),

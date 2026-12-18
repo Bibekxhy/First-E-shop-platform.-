@@ -96,17 +96,32 @@ export const getNotificationPermission = (): NotificationPermission | 'unsupport
 
 // The service worker lets Android phones show the notification (they refuse `new Notification()`)
 let swReg: ServiceWorkerRegistration | null = null;
-export const registerNotificationWorker = async () => {
+let swRegPromise: Promise<ServiceWorkerRegistration | null> | null = null;
+export const registerNotificationWorker = async (): Promise<ServiceWorkerRegistration | null> => {
   try {
-    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
-    swReg = await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' });
-    swReg.update().catch(() => undefined);
-  } catch { /* the page still works; it then uses the in-app banner and the plain browser notification */ }
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
+    if (swReg) return swReg;
+    if (!swRegPromise) {
+      swRegPromise = navigator.serviceWorker
+        .register('/sw.js', { updateViaCache: 'none' })
+        .then((reg) => {
+          swReg = reg;
+          return reg;
+        })
+        .catch(() => {
+          swRegPromise = null;
+          return null;
+        });
+    }
+    return await swRegPromise;
+  } catch {
+    return null;
+  }
 };
 
 // Shows a notification: through the service worker when there is one, else the plain browser one
 const showNative = async (title: string, body: string, tag: string) => {
-  const opts: NotificationOptions & { renotify?: boolean } = { body, icon: '/assets/logo-192.png', badge: '/assets/notification-badge.png', tag, renotify: false };
+  const opts: NotificationOptions & { renotify?: boolean } = { body, icon: '/assets/brand-icon-192.png', badge: '/assets/notification-badge.png?v=4', tag, renotify: false };
   try {
     const reg = swReg || (typeof navigator !== 'undefined' && 'serviceWorker' in navigator
       ? await Promise.race([navigator.serviceWorker.ready, new Promise<undefined>((r) => setTimeout(r, 1500))])

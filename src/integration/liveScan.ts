@@ -22,7 +22,7 @@ const GROUP_TITLES: Record<string, string> = {
   'ops/trash': 'Recycle bin', 'ops/backup': 'Backups (operations)', 'ops/mirror': 'Cloud copy', 'ops/recovery': 'Safe recovery',
   'ops/center': 'Operations Center', 'ops/health': 'Health', 'ops/repair': 'Repair agents', 'ops/live': 'Live feed',
   'ops/incidents': 'Incident log', 'ops/durable': 'Cloud copy status', 'ops/data-check': 'Data check',
-  'chat': 'AI shopping assistant', 'visual-search': 'Visual search', 'ai-classify-product': 'AI product helper',
+  'chat': 'AI shopping assistant', 'ai-classify-product': 'AI product helper',
   'img': 'Product photos', 'health': 'Health ping', 'v1/integration': 'Android integration (this system)', 'v1': 'Android integration (this system)'
 };
 

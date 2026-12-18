@@ -1,6 +1,8 @@
 import { askForLocationButton } from '../utils/locationNeeded';
 import React, { useEffect, useState } from 'react';
 import { MapPin } from 'lucide-react';
+import { getClientSessionToken } from '../utils/authSessionToken';
+import { acquireWakeLock, releaseWakeLock } from '../utils/wakeLock';
 
 // The customer shares their live position for ONE of their own orders so the delivery person finds the exact door.
 // One tap and one confirm: it keeps sharing until the order is marked delivered (or cancelled), or the customer taps Stop.
@@ -18,7 +20,7 @@ const readWanted = (): Set<string> => { try { return new Set<string>(JSON.parse(
 const wanted = readWanted(); // orders the customer chose to share, remembered across a page refresh
 const persist = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify([...wanted])); } catch { /* storage blocked: sharing still works for this visit */ } };
 const authHeaders = (json: boolean): Record<string, string> => {
-  const tok = sessionStorage.getItem('np_session_token');
+  const tok = getClientSessionToken();
   return { ...(json ? { 'Content-Type': 'application/json' } : {}), ...(tok ? { Authorization: `Bearer ${tok}` } : {}) };
 };
 
@@ -31,6 +33,7 @@ function stopShare(orderId: string, tell: boolean, note = '', extraIds: string[]
     notes.set(id, note);
     if (tell) void fetch(`/api/orders/${encodeURIComponent(id)}/share-location`, { method: 'DELETE', credentials: 'include', headers: authHeaders(false) }).catch(() => undefined);
   }
+  if (active.size === 0) releaseWakeLock('customer-live-location');
   persist();
   emit();
 }
@@ -88,6 +91,7 @@ function startShare(orderId: string, targetIds: string[] = [orderId]) {
     active.set(id, entry);
     wanted.add(id);
   }
+  acquireWakeLock('customer-live-location');
   persist();
   emit();
 }
@@ -116,7 +120,7 @@ export default function ShareMyLocation({ orderId, orderIds }: { orderId: string
     let dead = false;
     const look = async () => {
       try {
-        const tok = sessionStorage.getItem('np_session_token');
+        const tok = getClientSessionToken();
         const responses = await Promise.all(
           targetIds.map(async (id) => {
             try {

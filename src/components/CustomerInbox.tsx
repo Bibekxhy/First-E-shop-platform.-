@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, type InboxMessage } from '../context/StoreContext';
+import { queuePendingFeedbackOpen } from '../utils/authSessionToken';
 import type { ProductItem } from '../types/store';
 import { getNotifiedMap, markOrdersNotified } from '../utils/orderNotifications';
 import { Bell, X, Truck, CheckCircle2, AlertTriangle, RotateCcw, Star } from 'lucide-react';
@@ -43,10 +44,12 @@ const KIND: Record<InboxMessage['kind'], { icon: React.ReactNode; tile: string; 
 
 /** Opens the reviews box for a product in a 'rate' message (the shop screen listens for this). */
 const openRateFeedback = (id: string) => {
-  if (id) window.dispatchEvent(new CustomEvent('np-open-feedback', { detail: { productId: id, write: true } }));
+  if (!id) return;
+  queuePendingFeedbackOpen(id, true);
+  window.dispatchEvent(new CustomEvent('np-open-feedback', { detail: { productId: id, write: true } }));
 };
 const RateButton: React.FC<{ m: InboxMessage; after: () => void }> = ({ m, after }) => {
-  const { groups } = useStore();
+  const { groups, setCurrentScreen } = useStore();
   if (m.kind !== 'rate' || !m.productIds?.length) return null;
   const nameOf = (id: string): string => {
     for (const g of groups || []) {
@@ -58,7 +61,7 @@ const RateButton: React.FC<{ m: InboxMessage; after: () => void }> = ({ m, after
   if (m.productIds.length === 1) {
     const id = m.productIds[0];
     return (
-      <button type="button" data-testid="rate-now" onClick={() => { openRateFeedback(id); after(); }} className="mt-2 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-black cursor-pointer">
+      <button type="button" data-testid="rate-now" onClick={() => { setCurrentScreen('store'); openRateFeedback(id); after(); }} className="mt-2 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-black cursor-pointer">
         Rate now
       </button>
     );
@@ -72,7 +75,7 @@ const RateButton: React.FC<{ m: InboxMessage; after: () => void }> = ({ m, after
             key={id}
             type="button"
             data-testid={idx === 0 ? 'rate-now' : `rate-now-${idx}`}
-            onClick={() => { openRateFeedback(id); after(); }}
+            onClick={() => { setCurrentScreen('store'); openRateFeedback(id); after(); }}
             className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-black cursor-pointer max-w-[200px] truncate"
           >
             {label ? `Rate ${label}` : `Rate item ${idx + 1}`}

@@ -235,8 +235,9 @@ export function createCredentialStore(opts: CredentialStoreOptions) {
       try {
         fs.mkdirSync(path.dirname(target), { recursive: true });
         const tmp = target + '.tmp';
-        fs.writeFileSync(tmp, body);
+        fs.writeFileSync(tmp, body, { mode: 0o600 });
         fs.renameSync(tmp, target);
+        try { fs.chmodSync(target, 0o600); } catch { /* best effort */ }
       } catch (e) {
         // the two project copies must work; the outside copy is a bonus
         if (target !== outFile) throw e;

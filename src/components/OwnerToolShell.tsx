@@ -17,6 +17,7 @@ import { useStore } from '../context/StoreContext';
 import { useSheetSwipeGesture } from '../hooks/useSheetSwipeGesture';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import { SheetGrabHandle, SheetFullScreenButton } from './SheetGrabHandle';
+import { acquireSheetDepth, consumeModalOriginStyle } from '../utils/craftMotion';
 
 export type OwnerToolId =
   | 'category_sale'
@@ -137,6 +138,7 @@ export const OwnerToolShell: React.FC<OwnerToolShellProps> = ({
   children
 }) => {
   const {
+    isOwnerLoggedIn,
     activePortal,
     setActivePortal,
     setIsCategorySaleOpen,
@@ -149,6 +151,11 @@ export const OwnerToolShell: React.FC<OwnerToolShellProps> = ({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [swipeHint, setSwipeHint] = useState<{ dir: 'prev' | 'next'; label: string } | null>(null);
+  const [originStyle] = useState<React.CSSProperties | undefined>(() => consumeModalOriginStyle());
+
+  useEffect(() => {
+    return acquireSheetDepth();
+  }, []);
 
   const sheetSwipe = useSheetSwipeGesture({
     onClose,
@@ -167,7 +174,7 @@ export const OwnerToolShell: React.FC<OwnerToolShellProps> = ({
   const nextTool = OWNER_TOOLS[(currentIdx + 1) % OWNER_TOOLS.length];
 
   const handleSwitchTool = (nextId: OwnerToolId) => {
-    if (disableClose || nextId === toolId) return;
+    if (disableClose || nextId === toolId || !isOwnerLoggedIn) return;
 
     // Hold scroll lock seamlessly across the switch so body overflow never toggles
     holdOwnerToolScrollLockBridge(140);
@@ -188,7 +195,7 @@ export const OwnerToolShell: React.FC<OwnerToolShellProps> = ({
     } else if (nextId === 'google_seo') {
       window.dispatchEvent(new CustomEvent('np-open-owner-seo'));
     } else if (nextId === 'sales_insights') {
-      if (activePortal !== 'owner') {
+      if (activePortal !== 'owner' && isOwnerLoggedIn) {
         (window as unknown as { __npPendingSalesInsights?: boolean }).__npPendingSalesInsights = true;
         setActivePortal('owner');
         window.setTimeout(() => {
@@ -462,9 +469,9 @@ export const OwnerToolShell: React.FC<OwnerToolShellProps> = ({
         aria-label={ariaLabel}
         data-testid={dialogTestId}
         data-fullscreen={sheetSwipe.isFullScreen ? 'true' : undefined}
-        style={sheetSwipe.sheetStyle}
+        style={originStyle ? { ...originStyle, ...(sheetSwipe.sheetStyle || {}) } : sheetSwipe.sheetStyle}
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full ${maxWidthClass} ${heightClass} flex flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-800 shadow-2xl cursor-default select-none sm:select-auto focus:outline-none ${sheetSwipe.dialogFullScreenClass} ${
+        className={`np-modal-origin-in relative w-full ${maxWidthClass} ${heightClass} flex flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-800 shadow-2xl cursor-default select-none sm:select-auto focus:outline-none ${sheetSwipe.dialogFullScreenClass} ${
           hiddenContent ? 'invisible' : ''
         }`}
       >

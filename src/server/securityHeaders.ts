@@ -18,7 +18,7 @@ export const cspModeFrom = (v: unknown): CspMode => {
 //  - eSewa payment form
 const VIEWER_SCRIPT_HOSTS = ['https://ajax.googleapis.com', 'https://cdn.jsdelivr.net', 'https://unpkg.com', 'https://esm.sh', 'https://www.gstatic.com'];
 const VIEWER_DATA_HOSTS = ['https://cdn.jsdelivr.net', 'https://raw.githubusercontent.com', 'https://www.gstatic.com', 'https://unpkg.com', 'https://esm.sh', 'https://ajax.googleapis.com'];
-const MAP_DATA_HOSTS = ['https://tiles.openfreemap.org'];
+const MAP_DATA_HOSTS = ['https://tiles.openfreemap.org', 'https://server.arcgisonline.com', 'https://photon.komoot.io'];
 const ESEWA_FORM_HOSTS = ['https://rc-epay.esewa.com.np', 'https://epay.esewa.com.np', 'https://esewa.com.np'];
 
 const HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;

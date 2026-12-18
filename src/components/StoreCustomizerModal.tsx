@@ -15,7 +15,7 @@ import {
   Moon
 } from 'lucide-react';
 import { NoChangesNotice } from './NoChangesNotice';
-import { ShirtOverlay } from './HomeThemeModal';
+import { ShirtOverlay } from './ShirtOverlay';
 import { splitShopName } from './ShopName';
 import { OwnerToolShell } from './OwnerToolShell';
 
@@ -819,7 +819,7 @@ export const StoreCustomizerModal: React.FC = () => {
                         href={exportResult.url}
                         download={exportResult.fileName}
                         target="_blank"
-                        rel="noopener"
+                        rel="noopener noreferrer"
                         className="font-semibold underline text-emerald-700 dark:text-emerald-400"
                       >
                         save backup file manually

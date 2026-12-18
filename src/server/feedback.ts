@@ -44,8 +44,16 @@ export function checkInput(body: any): Checked {
 
 /** True when this customer has a delivered order that contains the product. */
 export function isVerifiedBuyer(orders: any[], customerNumber: string, productId: string): boolean {
-  return (orders || []).some((o) => o?.customerNumber === customerNumber && o?.status === 'completed'
-    && Array.isArray(o.items) && o.items.some((it: any) => String(it?.productId) === productId));
+  const cust = String(customerNumber || '').trim();
+  const pid = String(productId || '').trim();
+  if (!cust || !pid) return false;
+  return (orders || []).some(
+    (o) =>
+      String(o?.customerNumber || '').trim() === cust &&
+      String(o?.status || '').trim().toLowerCase() === 'completed' &&
+      Array.isArray(o.items) &&
+      o.items.some((it: any) => !it?.outOfStock && String(it?.productId ?? '').trim() === pid)
+  );
 }
 
 export interface SaveArgs { productId: string; rating: number; comment: string; customerNumber: string; customerName: string; verified: boolean }

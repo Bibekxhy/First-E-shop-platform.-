@@ -52,6 +52,9 @@ export const EditProfileModal: React.FC = () => {
     currentCustomer,
     updateCustomerProfile,
     isOwnerLoggedIn,
+    isCustomerAuthenticated,
+    activePortal,
+    currentScreen,
     settings,
     updateSetting,
     changeOwnerCredentials,
@@ -60,6 +63,8 @@ export const EditProfileModal: React.FC = () => {
     setIsCustomerAuthOpen,
     customerOrders
   } = useStore();
+  const isActiveOwner = currentScreen === 'store' && activePortal === 'owner' && isOwnerLoggedIn;
+  const isActiveCustomer = currentScreen === 'store' && activePortal === 'customer' && isCustomerAuthenticated && Boolean(currentCustomer);
 
   const [activeTab, setActiveTab] = useState<CustomerTab>('overview');
   const [securityInitialOpen, setSecurityInitialOpen] = useState<'' | 'pin' | 'email'>('');
@@ -143,7 +148,7 @@ export const EditProfileModal: React.FC = () => {
     isOpen: isEditProfileOpen
   });
 
-  if (!isEditProfileOpen) return null;
+  if (!isEditProfileOpen || (!isActiveOwner && !isActiveCustomer)) return null;
 
   const editLocalUnits = getSortedLocalUnits(editDistrict);
   const editAvailableWards = getWardsForLocalUnit(editDistrict, editMunicipality);
@@ -302,7 +307,7 @@ export const EditProfileModal: React.FC = () => {
       onClick={handleClose}
       role="dialog"
       aria-modal="true"
-      aria-label={isOwnerLoggedIn ? 'Owner Profile' : 'Customer Profile'}
+      aria-label={isActiveOwner ? 'Owner Profile' : 'Customer Profile'}
       className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 p-0 sm:p-4 animate-in fade-in duration-150 cursor-pointer overflow-y-auto ${sheetSwipe.backdropFullScreenClass}`}
     >
       <div
@@ -318,7 +323,7 @@ export const EditProfileModal: React.FC = () => {
           gestureHint={sheetSwipe.gestureHint}
         />
         {/* ================= OWNER QUICK-PROFILE VIEW ================= */}
-        {isOwnerLoggedIn ? (
+        {isActiveOwner ? (
           <>
             <div data-sheet-drag-zone="true" className="px-6 pt-2 pb-5 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/50 flex items-start justify-between gap-4">
               <div className="flex items-center gap-3.5 min-w-0">

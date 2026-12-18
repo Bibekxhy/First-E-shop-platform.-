@@ -51,7 +51,6 @@ export interface BaseRouteDeps {
 
 export interface AiRoutesDeps extends Omit<BaseRouteDeps, 'getSessionFromRequest'> {
   getSessionFromRequest?: BaseRouteDeps['getSessionFromRequest'];
-  requireSignedIn: (req: any, res: any, next: any) => void;
   requireRole: (...roles: any[]) => any;
   checkAIRateLimit: (req: any, res: any, next: any) => any;
   parseAndValidateImage: (

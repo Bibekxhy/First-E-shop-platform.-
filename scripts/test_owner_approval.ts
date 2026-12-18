@@ -97,14 +97,17 @@ const deps: any = {
   knownDevices: { note: (_r: string, i: any) => { noted.push(deviceKeyOf(i)); return 'new'; } },
   ownerApprovals: R, ownerBackupCodes: RC, enqueueOwnerMail: (to: string, mail: any, key: string) => sent.push({ to, mail, key }),
   cleanShopName: (s: string) => s || 'Shop', guardIds: () => ({}), loginGuard: { check: () => 0, fail: () => 0, success: () => {} }, lockedReply: (res: any) => res.status(429).json({ ok: false }),
-  originOf: () => 'https://shop.example', describeDevice, ownerApprovalEnabled: () => true, bcryptCompare: async (p: string) => p === 'secret'
+  originOf: () => 'https://shop.example', describeDevice, ownerApprovalEnabled: () => true, bcryptCompare: async (p: string) => p === 'secret',
+  resolveIpLocation: async () => 'Kathmandu, Nepal'
 };
 registerOwnerApprovalRoutes(app, deps);
 const mkRes = () => { const r: any = { code: 200, body: undefined as any, headers: {} as any }; r.status = (c: number) => { r.code = c; return r; }; r.json = (b: any) => { r.body = b; return r; }; r.type = () => r; r.send = (b: any) => { r.body = b; return r; }; r.set = (h: any) => { Object.assign(r.headers, h); return r; }; return r; };
 const call = async (key: string, req: any) => { const res = mkRes(); const hs = routes[key]; for (const h of hs) { let moved = false; await h(req, res, () => { moved = true; }); if (!moved) break; } return res; };
+const flushAsync = () => new Promise((resolve) => setTimeout(resolve, 10));
 
 const phone = { deviceId: 'phone-aaaaaaaaaaaaaaaa', ip: '5.5.5.5' };
 const ask = deps.startOwnerApproval({ ...phone });
+await flushAsync();
 ok(ask.ok && sent.length === 1 && sent[0].to === 'owner@gmail.com', 'the login route can start an approval: one e-mail goes to the owner');
 const link: string = sent[0].mail.text.match(/https:\/\/shop\.example\/owner-approve\?t=([a-f0-9]+)/)![0];
 const tok = link.split('t=')[1];
@@ -128,6 +131,7 @@ ok(res.body.status === 'gone' && sessionsMade.length === 1, 'asking again does n
 
 now += 3600_000 * 3;
 const ask2 = deps.startOwnerApproval({ ...phone, deviceId: 'phone-dddddddddddddddd' });
+await flushAsync();
 const tok2 = sent[1].mail.text.match(/t=([a-f0-9]+)/)![1];
 res = await call('POST /owner-approve', { body: { t: tok2, a: 'deny' } });
 res = await call('POST /api/auth/owner-approval/status', { body: { id: ask2.id, pollKey: ask2.pollKey }, deviceId: 'phone-dddddddddddddddd', ip: '5.5.5.5' });

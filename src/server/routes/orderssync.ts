@@ -1,6 +1,5 @@
 // Routes moved out of server.ts, unchanged (same paths, same order, same checks). See scripts/test_route_table.mjs.
 import { sanitizeCategoryTree, itemCategoryId } from '../../data/categories.ts';
-import { HOME_THEMES } from '../../data/homeThemes.ts';
 import { sanitizePageDecor } from '../../data/pageDecorThemes.ts';
 import { renameInSubject } from '../../ops/mailIdentity.ts';
 import { diffDeleted } from '../../ops/trash.ts';
@@ -13,6 +12,13 @@ import { PriceLookup, repriceOrderLower, serviceMoveAllowed, staffMoveAllowed, s
 import { ensureUniqueTokens, tokensInUse } from '../orderTokens.ts';
 import { addSale, dropReturnedSales } from '../salesLedger.ts';
 import { keepWaitingFlags } from '../stockHold.ts';
+import {
+  syncSaleLowStockToCatalog,
+  validateAndReserveStockForOrder,
+  adjustStockForCustomerEdit,
+  releaseStockForOrder,
+  finalizeStockForDeliveredOrder
+} from '../stockReserve.ts';
 import { sanitizeSeoSettings } from '../seoEngine.ts';
 import { releasePromoUsage as releasePromoUsageOf } from '../promoRelease.ts';
 import { normalizeComboItem } from '../../utils/combo.ts';
@@ -24,6 +30,7 @@ import { checkDiscountPercent, checkCategorySale } from '../../utils/priceSettin
 import { assignProductCodes } from '../../utils/productCode.ts';
 import { assignProductSlugs } from '../../utils/productSlug.ts';
 import { customerAccountKeysFor, evaluatePromo, normalizePromoCode } from '../../utils/promos.ts';
+import { cleanSocial } from '../../utils/social.ts';
 import crypto from 'crypto';
 import express from 'express';
 import { createOrderCloudHold } from '../orderCloudHold.ts';
@@ -33,6 +40,7 @@ import { flushPendingImageUploads } from '../../db/supabaseStorage.ts';
 import { enqueueSupabaseWrite } from '../../db/supabaseWriteQueue.ts';
 import {
   syncCatalogToSupabase,
+  setProductStockInSupabase,
   saveSettingsAndVersionsToSupabase,
   rpcPlaceOrder,
   rpcEditOrCancelOrder,
@@ -387,6 +395,22 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
       sanitized.email = e;
     }
 
+    // Social profile links: allow empty string or a valid http(s) URL only (blocks javascript:/data: links)
+    for (const k of ['facebookUrl', 'instagramUrl', 'tiktokUrl'] as const) {
+      if (sanitized[k] !== undefined) {
+        const rawUrl = String(sanitized[k] ?? '').trim();
+        if (!rawUrl) {
+          sanitized[k] = '';
+        } else {
+          const safeUrl = cleanSocial(rawUrl);
+          if (!safeUrl) {
+            return res.status(400).json({ ok: false, error: `Please enter a valid http:// or https:// link for ${k}.` });
+          }
+          sanitized[k] = safeUrl;
+        }
+      }
+    }
+
     // Delivery / return / privacy text shown to customers: plain text, kept short
     for (const k of ['deliveryInfo', 'returnPolicy', 'privacyNotice'] as const) {
       if (sanitized[k] !== undefined) sanitized[k] = typeof sanitized[k] === 'string' ? sanitized[k].slice(0, 1200) : '';
@@ -411,9 +435,8 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
       sanitized.categorySale = cs.value;
     }
 
-    // The home-page theme must be one of the known themes
-    if (sanitized.homeTheme !== undefined && !HOME_THEMES.some((t) => t.id === sanitized.homeTheme)) {
-      return res.status(400).json({ ok: false, error: 'unknown home theme' });
+    if (sanitized.homeTheme !== undefined && typeof sanitized.homeTheme !== 'string') {
+      delete sanitized.homeTheme;
     }
 
     // Festive & promotional page decoration settings (Owner -> Category Sales -> Decorate Page)
@@ -448,22 +471,46 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
 
     const prevSettings = shared.settings;
     const prevSv = shared.sv;
+    const prevGv = shared.gv;
     const prevOrders = Array.isArray(shared.orders) ? shared.orders.map((ord: any) => ({ ...ord })) : shared.orders;
     const prevOv = shared.ov;
 
     const nameBefore = String(shared.settings?.shopName || '');
     shared.settings = { ...shared.settings, ...externalizePhotos(sanitized) };
     shared.sv++;
+    const stockSyncedIds =
+      sanitized.categorySale !== undefined
+        ? syncSaleLowStockToCatalog(shared, prevSettings?.categorySale?.lowStockMap, shared.settings?.categorySale?.lowStockMap, findProduct)
+        : [];
+    const groupsStockChanged = stockSyncedIds.length > 0;
+    if (groupsStockChanged) {
+      shared.gv++;
+    }
     repriceOpenOrders();
 
     if (isSupabaseConfigured()) {
       try {
         await flushPendingImageUploads(15000);
         await saveSettingsAndVersionsToSupabase(shared);
+        if (groupsStockChanged) {
+          for (const pid of stockSyncedIds) {
+            const prod = findProduct(pid);
+            if (prod) {
+              await setProductStockInSupabase(
+                pid,
+                Boolean(prod.isOutOfStock),
+                prod.oosCount,
+                shared.gv,
+                typeof prod.stockQty === 'number' ? prod.stockQty : null
+              );
+            }
+          }
+        }
       } catch (err) {
         console.warn('[supabase] /api/settings sync failed:', sanitizeErr(err));
         shared.settings = prevSettings;
         shared.sv = prevSv;
+        shared.gv = prevGv;
         shared.orders = prevOrders;
         shared.ov = prevOv;
         return res.status(500).json({ ok: false, error: 'Could not save settings right now. Please try again.' });
@@ -477,8 +524,17 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
     }
     await saveDiskAsync();
     persistShared();
-    broadcastRealtimeSync({ sv: shared.sv, type: 'settings' });
-    res.json({ ok: true, sv: shared.sv, settings: publicSettings(shared.settings, true, true) });
+    broadcastRealtimeSync({
+      sv: shared.sv,
+      ...(groupsStockChanged ? { gv: shared.gv } : {}),
+      type: groupsStockChanged ? 'sync' : 'settings'
+    });
+    res.json({
+      ok: true,
+      sv: shared.sv,
+      ...(groupsStockChanged ? { gv: shared.gv } : {}),
+      settings: publicSettings(shared.settings, true, true)
+    });
   };
   app.put('/api/settings', requireRole('owner'), putSettingsHandler);
 
@@ -703,9 +759,52 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
     const refused: Array<{ id: string; message: string }> = [];
     const syncedOrders: any[] = [];
     const pendingCreates: Array<{ order: any; acctKeys: string[]; requestedId: string }> = [];
-    const pendingEdits: Array<{ cur: any; updated: any; cancelNow: boolean; releasePromo: boolean }> = [];
+    const pendingEdits: Array<{ cur: any; updated: any; cancelNow: boolean; releasePromo: boolean; stockBackup?: Map<string, any>; lowStockBackup?: Record<string, number> | null }> = [];
     const staffUpdates: any[] = [];
     const repricedOnAccept: any[] = [];
+    let stockGroupsChanged = false;
+    let stockSettingsChanged = false;
+    const stockTouchedIds = new Set<string>();
+    const staffStockBackup = new Map<string, { stockQty: any; isOutOfStock: any; autoOutOfStock: any; saleStockManaged: any; oosCount: any }>();
+    const prevLowStockMapSnap = shared.settings?.categorySale?.lowStockMap
+      ? { ...shared.settings.categorySale.lowStockMap }
+      : null;
+
+    const snapshotProductForRollback = (bucket: Map<string, any>, pid: string) => {
+      if (bucket.has(pid)) return;
+      const p = findProduct(pid);
+      if (!p) return;
+      bucket.set(pid, {
+        stockQty: p.stockQty,
+        isOutOfStock: p.isOutOfStock,
+        autoOutOfStock: p.autoOutOfStock,
+        saleStockManaged: p.saleStockManaged,
+        oosCount: p.oosCount
+      });
+    };
+    const restoreProductSnapshot = (bucket: Map<string, any>, lowStockSnap: Record<string, number> | null) => {
+      for (const [pid, snap] of bucket.entries()) {
+        const p = findProduct(pid);
+        if (!p) continue;
+        if (snap.stockQty === undefined) delete p.stockQty; else p.stockQty = snap.stockQty;
+        p.isOutOfStock = Boolean(snap.isOutOfStock);
+        if (snap.autoOutOfStock === undefined) delete p.autoOutOfStock; else p.autoOutOfStock = snap.autoOutOfStock;
+        if (snap.saleStockManaged === undefined) delete p.saleStockManaged; else p.saleStockManaged = snap.saleStockManaged;
+        if (snap.oosCount === undefined) delete p.oosCount; else p.oosCount = snap.oosCount;
+      }
+      if (shared.settings?.categorySale) {
+        if (lowStockSnap && Object.keys(lowStockSnap).length > 0) {
+          shared.settings.categorySale.lowStockMap = { ...lowStockSnap };
+        } else {
+          delete shared.settings.categorySale.lowStockMap;
+        }
+      }
+    };
+    const recordStockMutation = (res: { groupsChanged?: boolean; settingsChanged?: boolean; touchedProductIds?: string[] }) => {
+      if (res.groupsChanged) stockGroupsChanged = true;
+      if (res.settingsChanged) stockSettingsChanged = true;
+      for (const pid of res.touchedProductIds || []) stockTouchedIds.add(pid);
+    };
 
     if (isStaffActor && incoming.length > 0 && isSupabaseConfigured()) {
       await flushPendingImageUploads(15000);
@@ -813,13 +912,23 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
             cancelledAt: cancelNow ? o.cancelledAt || nowIso : cur.cancelledAt,
             updatedAt: nowIso
           };
+          const editStockBackup = new Map<string, any>();
+          const editLowStockBackup = shared.settings?.categorySale?.lowStockMap
+            ? { ...shared.settings.categorySale.lowStockMap }
+            : null;
+          if (cur.stockReserved && typeof cur.stockReserved === 'object') {
+            for (const pid of Object.keys(cur.stockReserved)) snapshotProductForRollback(editStockBackup, pid);
+          }
+          const stockEditRes = adjustStockForCustomerEdit(shared, cur, updatedOrder, cancelNow, findProduct);
+          recordStockMutation(stockEditRes);
           shared.orders[idx] = updatedOrder;
           syncedOrders.push(updatedOrder);
           pendingEdits.push({
             cur,
             updated: updatedOrder,
             cancelNow,
-            releasePromo: Boolean(cur.promoUsageReleased)
+            releasePromo: Boolean(cur.promoUsageReleased),
+            ...(stockEditRes.changed ? { stockBackup: editStockBackup, lowStockBackup: editLowStockBackup } : {})
           });
         } else {
           const pricedItems = priceCustomerItems(o.items);
@@ -870,6 +979,8 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
 
           const nextOrderNumber = getNextOrderNumber();
 
+          let matchedPromo: any = null;
+          let matchedPromoEval: any = null;
           if (wantedCode) {
             if (!session.customerNumber) {
               refused.push({ id: String(o.id), message: 'Please sign in with your customer account to apply a promo code.' });
@@ -891,29 +1002,8 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
               refused.push({ id: String(o.id), message: ev.reason });
               continue;
             }
-            if (promo) {
-              promo.usedCount = (Number(promo.usedCount) || 0) + 1;
-              if (!Array.isArray(promo.usedByCustomers)) promo.usedByCustomers = [];
-              if (session.customerNumber && !promo.usedByCustomers.includes(session.customerNumber)) {
-                promo.usedByCustomers.push(session.customerNumber);
-              }
-              if (!Array.isArray(promo.usedByAccounts)) promo.usedByAccounts = [];
-              for (const k of acctKeys) {
-                if (!promo.usedByAccounts.includes(k)) promo.usedByAccounts.push(k);
-              }
-              if (!Array.isArray(promo.redemptions)) promo.redemptions = [];
-              promo.redemptions.push({
-                customerNumber: String(session.customerNumber),
-                accountKeys: acctKeys,
-                orderId: String(o.id),
-                orderNumber: nextOrderNumber,
-                discountAmount: ev.promoDiscount,
-                freeDelivery: ev.freeDelivery,
-                redeemedAt: nowIso
-              });
-              promo.updatedAt = nowIso;
-              shared.pv = (Number(shared.pv) || 0) + 1;
-            }
+            matchedPromo = promo;
+            matchedPromoEval = ev;
             finalTotal = ev.finalSubtotal;
             finalDelivery = ev.finalDeliveryFee;
             promoFields = {
@@ -922,6 +1012,39 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
               promoDiscount: ev.promoDiscount,
               promoFreeDelivery: ev.freeDelivery
             };
+          }
+
+          // Option B: validate live limited stock and reserve atomically before committing promo or order
+          const stockReserveDraft: any = { items: pricedItems };
+          const stockReserveRes = validateAndReserveStockForOrder(shared, stockReserveDraft, findProduct);
+          if (!stockReserveRes.ok) {
+            refused.push({ id: String(o.id), message: stockReserveRes.error || 'Not enough stock left for this order.' });
+            continue;
+          }
+          recordStockMutation(stockReserveRes);
+
+          if (matchedPromo && matchedPromoEval) {
+            matchedPromo.usedCount = (Number(matchedPromo.usedCount) || 0) + 1;
+            if (!Array.isArray(matchedPromo.usedByCustomers)) matchedPromo.usedByCustomers = [];
+            if (session.customerNumber && !matchedPromo.usedByCustomers.includes(session.customerNumber)) {
+              matchedPromo.usedByCustomers.push(session.customerNumber);
+            }
+            if (!Array.isArray(matchedPromo.usedByAccounts)) matchedPromo.usedByAccounts = [];
+            for (const k of acctKeys) {
+              if (!matchedPromo.usedByAccounts.includes(k)) matchedPromo.usedByAccounts.push(k);
+            }
+            if (!Array.isArray(matchedPromo.redemptions)) matchedPromo.redemptions = [];
+            matchedPromo.redemptions.push({
+              customerNumber: String(session.customerNumber),
+              accountKeys: acctKeys,
+              orderId: String(o.id),
+              orderNumber: nextOrderNumber,
+              discountAmount: matchedPromoEval.promoDiscount,
+              freeDelivery: matchedPromoEval.freeDelivery,
+              redeemedAt: nowIso
+            });
+            matchedPromo.updatedAt = nowIso;
+            shared.pv = (Number(shared.pv) || 0) + 1;
           }
 
           recordLastOrderAt(gapKey, Date.now());
@@ -939,6 +1062,7 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
             orderToken: tk.orderToken,
             items: tk.items,
             ...promoFields,
+            ...(stockReserveDraft.stockReserved ? { stockReserved: stockReserveDraft.stockReserved, stockReleased: false } : {}),
             totalPrice: finalTotal,
             deliveryCharge: finalDelivery, // the shop's fee now; a number sent by the phone is never used
             customerNumber: session.customerNumber,
@@ -991,6 +1115,21 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
           const merged: any = { ...shared.orders[idx], ...staffPatch, updatedAt: nowIso };
           if (oldStatus === 'pending' && (newStatus === 'rejected' || newStatus === 'cancelled')) {
             releasePromoUsage(merged);
+          }
+          // Option B stock lifecycle on staff transitions:
+          // - Delivered (completed): finalize reservation so later returns never auto-restock without owner action
+          // - Cancelled / Rejected (before delivery): restore reserved stock unless declined for out_of_stock
+          if (oldStatus !== 'completed' && newStatus === 'completed') {
+            finalizeStockForDeliveredOrder(merged);
+          } else if (
+            (oldStatus === 'pending' || oldStatus === 'accepted' || oldStatus === 'out_for_delivery') &&
+            (newStatus === 'cancelled' || newStatus === 'rejected')
+          ) {
+            if (merged.stockReserved && typeof merged.stockReserved === 'object') {
+              for (const pid of Object.keys(merged.stockReserved)) snapshotProductForRollback(staffStockBackup, pid);
+            }
+            const relRes = releaseStockForOrder(shared, merged, findProduct, { reason: merged.rejectReason });
+            recordStockMutation(relRes);
           }
           const repriced = applyStaffStatus(prevOrder, merged, priceNow, nowIso); // first acceptance takes the current (lowest) price and locks it
           if (repriced) repricedOnAccept.push(merged);
@@ -1059,6 +1198,7 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
               const si = syncedOrders.indexOf(co);
               if (si !== -1) syncedOrders.splice(si, 1);
               releasePromoUsage(co);
+              recordStockMutation(releaseStockForOrder(shared, co, findProduct, { force: true }));
               const names = (rpcRes as any).names;
               const msg = rpcRes.error || (Array.isArray(names) && names.length
                 ? `${names.slice(0, 3).join(', ')} is out of stock right now, so the order was not placed.`
@@ -1086,6 +1226,7 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
             const si = syncedOrders.indexOf(co);
             if (si !== -1) syncedOrders.splice(si, 1);
             releasePromoUsage(co);
+            recordStockMutation(releaseStockForOrder(shared, co, findProduct, { force: true }));
             if (err instanceof CheckoutBusyError) {
               res.setHeader('Retry-After', String(err.retryAfterSeconds));
               return res.status(err.status).json({ ok: false, busy: true, error: err.message });
@@ -1117,6 +1258,7 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
             if (!rpcRes.skipped && !rpcRes.ok) {
               const idxRestore = shared.orders.findIndex((x: any) => x.id === uo.id);
               if (idxRestore !== -1) shared.orders[idxRestore] = pe.cur;
+              if (pe.stockBackup) restoreProductSnapshot(pe.stockBackup, pe.lowStockBackup ?? null);
               invalidateOrderIndexes();
               const si = syncedOrders.indexOf(uo);
               if (si !== -1) syncedOrders.splice(si, 1);
@@ -1127,6 +1269,7 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
           } catch (err) {
             const idxRestore = shared.orders.findIndex((x: any) => x.id === uo.id);
             if (idxRestore !== -1) shared.orders[idxRestore] = pe.cur;
+            if (pe.stockBackup) restoreProductSnapshot(pe.stockBackup, pe.lowStockBackup ?? null);
             invalidateOrderIndexes();
             const si = syncedOrders.indexOf(uo);
             if (si !== -1) syncedOrders.splice(si, 1);
@@ -1146,6 +1289,7 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
             const staffRes = await rpcStaffUpdateOrders(staffUpdates, session.role, session.userId || session.role);
             if (!staffRes.skipped && !staffRes.ok) {
               if (prevOrdersSnap) shared.orders = prevOrdersSnap;
+              if (staffStockBackup.size > 0) restoreProductSnapshot(staffStockBackup, prevLowStockMapSnap);
               shared.ov = prevOvSnap;
               shared.pv = prevPvSnap;
               shared.promos = prevPromosSnap;
@@ -1158,6 +1302,7 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
           } catch (err) {
             console.warn('[supabase] rpcStaffUpdateOrders failed:', sanitizeErr(err));
             if (prevOrdersSnap) shared.orders = prevOrdersSnap;
+            if (staffStockBackup.size > 0) restoreProductSnapshot(staffStockBackup, prevLowStockMapSnap);
             shared.ov = prevOvSnap;
             shared.pv = prevPvSnap;
             shared.promos = prevPromosSnap;
@@ -1168,6 +1313,8 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
       }
 
       shared.ov++;
+      if (stockGroupsChanged) shared.gv = (Number(shared.gv) || 0) + 1;
+      if (stockSettingsChanged) shared.sv = (Number(shared.sv) || 0) + 1;
       invalidateOrderIndexes();
       // When Supabase PostgreSQL has already committed the order transactionally, coalesce local JSON mirror flushes in the background
       // so 1,000+ simultaneous checkouts do not block waiting on full-array JSON serialization.
@@ -1188,11 +1335,43 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
             .filter(Boolean)
         )
       ];
+      if (isSupabaseConfigured() && (stockGroupsChanged || stockSettingsChanged)) {
+        const touchedSnapshot = Array.from(stockTouchedIds);
+        const gvSnap = shared.gv;
+        enqueueSupabaseWrite(
+          'stock_reserve_sync',
+          async () => {
+            for (const pid of touchedSnapshot) {
+              const p = findProduct(pid);
+              if (p) {
+                await setProductStockInSupabase(
+                  pid,
+                  Boolean(p.isOutOfStock),
+                  p.oosCount,
+                  gvSnap,
+                  typeof p.stockQty === 'number' ? p.stockQty : null
+                );
+              }
+            }
+            if (stockSettingsChanged) {
+              await saveSettingsAndVersionsToSupabase(shared);
+            }
+          },
+          { label: 'stockReserveSync' }
+        );
+      }
       broadcastRealtimeSync({
         ov: shared.ov,
         type: 'orders',
         ...(orderCustomerNumbers.length > 0 ? { targetCustomerNumbers: orderCustomerNumbers } : {})
       });
+      if (stockGroupsChanged || stockSettingsChanged) {
+        broadcastRealtimeSync({
+          ...(stockGroupsChanged ? { gv: shared.gv } : {}),
+          ...(stockSettingsChanged ? { sv: shared.sv } : {}),
+          type: stockGroupsChanged && stockSettingsChanged ? 'sync' : stockGroupsChanged ? 'groups' : 'settings'
+        });
+      }
 
       // "Accepted": the customer is told their order was accepted (message in the customer inbox + push notification)
       if (acceptEvents.length > 0) {

@@ -56,11 +56,17 @@ export function createIntegrationRouter(deps: IntegrationServerDeps): express.Ro
       tokens = [];
     }
   };
+  const safeHashEqual = (a: string, b: string): boolean => {
+    const ba = Buffer.from(String(a || ''), 'utf8');
+    const bb = Buffer.from(String(b || ''), 'utf8');
+    return ba.length > 0 && ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+  };
   const writeTokensDisk = () => {
     try {
       fs.mkdirSync(path.dirname(tokensFile), { recursive: true });
-      fs.writeFileSync(tokensFile + '.tmp', JSON.stringify(tokens, null, 2));
+      fs.writeFileSync(tokensFile + '.tmp', JSON.stringify(tokens, null, 2), { mode: 0o600 });
       fs.renameSync(tokensFile + '.tmp', tokensFile);
+      try { fs.chmodSync(tokensFile, 0o600); } catch { /* best effort */ }
     } catch (e) {
       console.warn('[integration] failed to save tokens:', e);
     }
@@ -169,7 +175,7 @@ export function createIntegrationRouter(deps: IntegrationServerDeps): express.Ro
 
     // 1. Check against dedicated Integration API keys
     const hashed = crypto.createHash('sha256').update(rawToken).digest('hex');
-    const matchingKey = tokens.find((t) => t.keyHash === hashed && !t.revokedAt && !(t.expiresAt && Date.parse(t.expiresAt) < Date.now()));
+    const matchingKey = tokens.find((t) => safeHashEqual(t.keyHash, hashed) && !t.revokedAt && !(t.expiresAt && Date.parse(t.expiresAt) < Date.now()));
     if (matchingKey) {
       const nowMs = Date.now();
       const prevUsedMs = matchingKey.lastUsedAt ? Date.parse(matchingKey.lastUsedAt) : 0;
@@ -445,7 +451,7 @@ export function createIntegrationRouter(deps: IntegrationServerDeps): express.Ro
         id: 'asset_shop_logo',
         type: 'image',
         name: 'Shop Logo',
-        url: settings.shopLogo || '/favicon.ico',
+        url: settings.shopLogo || '/assets/brand-icon-512.png',
         description: 'Custom boutique brand logo',
         isCustomizable: true
       },
@@ -713,10 +719,15 @@ export function createIntegrationRouter(deps: IntegrationServerDeps): express.Ro
   const lastGetAudit = new Map<string, number>();
   let lastUsedSaved = 0;
   /** Returns the key's identity when it is valid for the shop routes (not revoked, not expired, scope 'shop'). */
+  (router as any).hasValidApiKey = (raw: string): boolean => {
+    if (!raw) return false;
+    const hashed = crypto.createHash('sha256').update(raw).digest('hex');
+    return tokens.some((t) => safeHashEqual(t.keyHash, hashed) && !t.revokedAt && !(t.expiresAt && Date.parse(t.expiresAt) < Date.now()));
+  };
   (router as any).resolveApiKey = (raw: string): { id: string; name: string; role: 'owner' | 'service'; expiresAt: number } | null => {
     if (!raw) return null;
     const hashed = crypto.createHash('sha256').update(raw).digest('hex');
-    const k = tokens.find((t) => t.keyHash === hashed);
+    const k = tokens.find((t) => safeHashEqual(t.keyHash, hashed));
     if (!k || k.revokedAt || k.scope !== 'shop') return null;
     // A key with no expiry date never expires (until the owner revokes it); one with a date stops at that date.
     const exp = k.expiresAt ? Date.parse(k.expiresAt) : Date.now() + 10 * 365 * 86_400_000;

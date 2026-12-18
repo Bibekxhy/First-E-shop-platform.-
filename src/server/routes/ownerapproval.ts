@@ -56,6 +56,7 @@ const page = (title: string, body: string) => `<!doctype html><html lang="en"><h
 
 export function registerOwnerApprovalRoutes(app: any, deps: OwnerApprovalDeps): void {
   const { shared, getCredentials, createSession, setSessionCookie, requireRole, deviceInfoOf, knownDevices, ownerApprovals, ownerBackupCodes, enqueueOwnerMail, cleanShopName, guardIds, loginGuard, lockedReply, originOf } = deps;
+  const lookupIpLocation = typeof deps.resolveIpLocation === 'function' ? deps.resolveIpLocation : resolveIpLocation;
 
   const ownerEmail = () => String(shared.settings?.recoveryEmail || shared.settings?.email || '').trim();
   const ownerIdNow = () => String(getCredentials().ownerId || shared.settings?.ownerId || 'owner').trim().toLowerCase();
@@ -72,7 +73,7 @@ export function registerOwnerApprovalRoutes(app: any, deps: OwnerApprovalDeps): 
     const shopName = cleanShopName(shared.settings?.shopName);
     const headersCopy = { ...(req.headers || {}) };
     void (async () => {
-      const location = await resolveIpLocation(info.ip, headersCopy).catch(() => 'Location unavailable');
+      const location = await lookupIpLocation(info.ip, headersCopy).catch(() => 'Location unavailable');
       ownerApprovals.setLocation?.(made.id, location);
       const mail = approvalEmail({
         shopName,
@@ -95,7 +96,7 @@ export function registerOwnerApprovalRoutes(app: any, deps: OwnerApprovalDeps): 
     const intent = req.query?.intent === 'deny' ? 'deny' : req.query?.intent === 'approve' ? 'approve' : '';
     const v = t ? ownerApprovals.view(t) : null;
     if (!v) return res.status(404).type('html').send(page('Link not valid', '<h1>This link is no longer valid</h1><p>It may have been used already or has expired. Go back to the sign-in screen and ask for a new one.</p>'));
-    const loc = v.location || (await resolveIpLocation(v.ip, req.headers).catch(() => 'Location unavailable'));
+    const loc = v.location || (await lookupIpLocation(v.ip, req.headers).catch(() => 'Location unavailable'));
     const intentBanner = intent === 'deny'
       ? '<div class="banner banner-no">You selected: Block this sign-in. Tap the red button below to block it immediately.</div>'
       : intent === 'approve'
@@ -142,7 +143,7 @@ export function registerOwnerApprovalRoutes(app: any, deps: OwnerApprovalDeps): 
     if (r.error) return res.status(410).json({ ok: false, error: 'This request has expired. Go back and sign in again.' });
     const to = ownerEmail();
     if (!to) return res.status(400).json({ ok: false, error: 'No owner e-mail is set.' });
-    const location = r.location || (await resolveIpLocation(info.ip, req.headers).catch(() => 'Location unavailable'));
+    const location = r.location || (await lookupIpLocation(info.ip, req.headers).catch(() => 'Location unavailable'));
     ownerApprovals.setLocation?.(id, location);
     const mail = approvalEmail({ shopName: cleanShopName(shared.settings?.shopName), label: r.label, ip: info.ip, location, when: Date.now(), link: `${originOf(req)}/owner-approve?t=${r.token}`, minutes: Math.round(APPROVAL_TTL_MS / 60000) });
     enqueueOwnerMail(to, mail, `owner-approval:${id}:${Date.now()}`);

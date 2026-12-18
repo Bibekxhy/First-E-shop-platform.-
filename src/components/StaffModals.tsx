@@ -14,10 +14,12 @@ import { OwnerSeoLaunchModal } from './OwnerSeoLaunchModal';
 // The owner / manager windows live in ONE separate file that is downloaded only after a staff sign-in,
 // so customers' phones never download this code (a faster first open of the shop).
 export default function StaffModals() {
-  const { isCategorySaleOpen, setIsCategorySaleOpen, isOwnerLoggedIn } = useStore();
+  const { isCategorySaleOpen, setIsCategorySaleOpen, isOwnerLoggedIn, activePortal, currentScreen } = useStore();
+  const isActiveOwner = currentScreen === 'store' && activePortal === 'owner' && isOwnerLoggedIn;
+  if (!isActiveOwner) return null;
   return (
     <>
-      {isCategorySaleOpen && isOwnerLoggedIn && (
+      {isCategorySaleOpen && (
         <CategorySaleModal onClose={() => setIsCategorySaleOpen(false)} />
       )}
       <StoreCustomizerModal />

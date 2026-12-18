@@ -4,6 +4,11 @@ import {
   isReactInstanceMismatchError,
   resetFailedLazyChunks
 } from '../utils/lazyRetry';
+import {
+  isRateLimited,
+  noteRateLimit,
+  rateLimitRemainingMs
+} from '../utils/rateLimitBackoff';
 
 const STORAGE_KEY = 'np_smart_agent_patterns_v1';
 const PATTERN_WINDOW_MS = 5 * 60 * 1000;
@@ -292,9 +297,12 @@ class SmartAgentService {
     this.exposeDiagnostics();
   }
 
-  private async probeBundleFreshness(error?: unknown): Promise<'transient' | 'stale' | 'offline'> {
+  private async probeBundleFreshness(error?: unknown): Promise<'transient' | 'stale' | 'offline' | 'rate-limited'> {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       return 'offline';
+    }
+    if (isRateLimited()) {
+      return 'rate-limited';
     }
     // A split React module instance (?v=hashA vs ?v=hashB) in memory can never recover without a full page reload
     if (error && isReactInstanceMismatchError(error)) {
@@ -306,8 +314,17 @@ class SmartAgentService {
         cache: 'no-store',
         headers: { Accept: 'text/html' }
       });
+      if (response.status === 429) {
+        noteRateLimit(response);
+        return 'rate-limited';
+      }
+      if (response.status >= 500) return 'transient';
       if (!response.ok) return 'stale';
       const html = await response.text();
+      if (/^rate exceeded\.?$/i.test(html.trim())) {
+        noteRateLimit(new Response(null, { status: 429 }));
+        return 'rate-limited';
+      }
       const loadedPaths = extractLoadedEntryScriptPaths();
       const serverPaths = parseAssetPathsFromHtml(html);
 
@@ -437,6 +454,37 @@ class SmartAgentService {
 
       // Stage 1: Probe bundle freshness and try silent background boundary reset before reloading
       const freshness = await this.probeBundleFreshness(error);
+      if (freshness === 'rate-limited') {
+        // Never call window.location.reload() while upstream proxy is returning 429 ("Rate exceeded."),
+        // because reloading the top-level document replaces the entire app with a blank "Rate exceeded." screen.
+        store[signature] = rec;
+        writePatternStore(store);
+        this.recordEvent(
+          {
+            type: source,
+            signature,
+            boundaryKey,
+            message: `Upstream proxy rate-limited (429); pausing auto-reload until cooldown finishes (${rec.sampleMessage})`,
+            occurrences: rec.totalOccurrences,
+            silentRetries: rec.silentRetries,
+            reloadCount: rec.reloadCount
+          },
+          stack,
+          false
+        );
+        if (resetBoundary && rec.silentRetries < MAX_SILENT_RETRIES_PER_WINDOW) {
+          rec.silentRetries += 1;
+          store[signature] = rec;
+          writePatternStore(store);
+          const waitMs = Math.max(6_000, Math.min(30_000, rateLimitRemainingMs() + 500));
+          window.setTimeout(() => {
+            resetFailedLazyChunks();
+            this.activeBoundaries.delete(boundaryKey);
+            resetBoundary();
+          }, waitMs);
+        }
+        return;
+      }
       if (
         freshness === 'transient' &&
         !isReactInstanceMismatchError(error) &&

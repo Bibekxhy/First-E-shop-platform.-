@@ -234,7 +234,7 @@ export const syncCategoryDocumentHead = (opts: {
       ? `${origin}${rawImg}`
       : ''
     : origin
-    ? `${origin}/api/og/storefront.jpg`
+    ? `${origin}/api/og/storefront.jpg?v=4`
     : '';
   document.title = title;
   setCanonicalLink(opts.canonicalUrl);
@@ -270,7 +270,7 @@ export const restoreDefaultDocumentHead = (shopName?: string) => {
   setMetaTag('name', 'twitter:title', fullTitle);
   setMetaTag('name', 'twitter:description', defaultDesc);
   if (origin) {
-    setMetaTag('property', 'og:image', `${origin}/api/og/storefront.jpg`);
-    setMetaTag('name', 'twitter:image', `${origin}/api/og/storefront.jpg`);
+    setMetaTag('property', 'og:image', `${origin}/api/og/storefront.jpg?v=4`);
+    setMetaTag('name', 'twitter:image', `${origin}/api/og/storefront.jpg?v=4`);
   }
 };

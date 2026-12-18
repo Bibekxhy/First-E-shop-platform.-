@@ -195,6 +195,9 @@ export const createDurable = async (deps: DurableDeps) => {
     }
   }
   const activeTopology: ActivePersistenceTopology = summarizeActiveTopology(topologyPlan, store?.name || null);
+  if (store && supabaseFallbackNote) {
+    activeTopology.warnings.push(`Primary backend Supabase unavailable (${supabaseFallbackNote}); using ${store.name} cloud mirror.`);
+  }
   const configured = !!store;
   const mirror = store ? createMirror({ store, imgDir: deps.imgDir, log: (m) => console.warn(m) }) : null;
   const snapshot = (): MirrorState => ({ ...deps.getShared(), credentials: deps.readCredentials() });
@@ -655,13 +658,6 @@ export const createDurable = async (deps: DurableDeps) => {
       : { name: 'Backup', level: ageH! > 72 ? 'fail' : ageH! > 30 ? 'warn' : 'ok', detail: `Last backup ${Math.round(ageH!)} h ago${lastBackup.verified ? ', restore-tested OK' : ''}.` });
     if (lastScan) out.push({ name: 'Data checks', level: lastScan.counts.error ? 'fail' : lastScan.counts.warn ? 'warn' : 'ok', detail: `${lastScan.counts.error} errors, ${lastScan.counts.warn} warnings, ${lastScan.counts.info} notes in ${lastScan.customers} customers / ${lastScan.orders} orders.` });
     if (lastGrowthAlert) out.push({ name: 'Storage growth', level: 'warn', detail: lastGrowthAlert });
-    if (activeTopology.warnings.length > 0) {
-      out.push({
-        name: 'Persistence topology',
-        level: 'warn',
-        detail: activeTopology.warnings.join(' ')
-      });
-    }
     return out;
   };
 

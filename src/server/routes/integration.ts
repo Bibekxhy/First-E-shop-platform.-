@@ -640,7 +640,11 @@ export function registerIntegrationRoutes(app: any, deps: IntegrationRoutesDeps)
       try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(ACTIVITY_FILE + '.tmp', JSON.stringify(appActivity)); fs.renameSync(ACTIVITY_FILE + '.tmp', ACTIVITY_FILE); } catch { /* best effort */ }
     }
     if (hyd?.specialState?.appNotes && typeof hyd.specialState.appNotes === 'object' && !Array.isArray(hyd.specialState.appNotes)) {
-      appNotes = { ...hyd.specialState.appNotes };
+      const cleanNotes: Record<string, AppNote[]> = Object.create(null);
+      for (const [k, v] of Object.entries(hyd.specialState.appNotes)) {
+        if (!UNSAFE_NOTE_KEYS.has(k) && Array.isArray(v)) cleanNotes[k] = v as AppNote[];
+      }
+      appNotes = cleanNotes;
       try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(NOTES_FILE + '.tmp', JSON.stringify(appNotes)); fs.renameSync(NOTES_FILE + '.tmp', NOTES_FILE); } catch { /* best effort */ }
     }
     if (hyd?.specialState?.custLastSpots && typeof hyd.specialState.custLastSpots === 'object' && !Array.isArray(hyd.specialState.custLastSpots)) {
@@ -802,11 +806,23 @@ export function registerIntegrationRoutes(app: any, deps: IntegrationRoutesDeps)
       try { storeCustomerMessage({ customerNumber: String(o.customerNumber), key: `track:${o.id}`, kind: 'accepted', title, text: `Your delivery person is sharing the live location. Open your order to follow them on the map.`, orderIds: [String(o.id)] }); } catch (err) { console.warn('[messages] could not store tracking message:', (err as any)?.message || err); }
       sendCustomerDirectPush({ customerNumber: String(o.customerNumber), title, body: 'Tap to follow it live.', tag: `track:${o.id}`, url: '/' }).catch(() => undefined);
     }
+    broadcastRealtimeSync({
+      type: 'tracking',
+      orderId: id,
+      ...(o.customerNumber ? { targetCustomerNumbers: [String(o.customerNumber)] } : { staffOnly: true })
+    });
     return res.json({ ok: true });
   };
   app.post('/api/v1/integration/orders/:id/track', requireRole('owner', 'service'), orderTrackHandler);
   const orderTrackStopHandler = (req: express.Request, res: express.Response) => {
-    liveSpots.delete(String(req.params.id));
+    const id = String(req.params.id);
+    liveSpots.delete(id);
+    const o = visibleOrders().find((x: any) => String(x.id) === id);
+    broadcastRealtimeSync({
+      type: 'tracking',
+      orderId: id,
+      ...(o?.customerNumber ? { targetCustomerNumbers: [String(o.customerNumber)] } : { staffOnly: true })
+    });
     return res.json({ ok: true });
   };
   app.delete('/api/v1/integration/orders/:id/track', requireRole('owner', 'service'), orderTrackStopHandler);
@@ -825,6 +841,11 @@ export function registerIntegrationRoutes(app: any, deps: IntegrationRoutesDeps)
     custSpots.set(id, { lat: spot.lat, lng: spot.lng, accuracy: spot.accuracy ?? 0, at: Date.now(), until: prev && prev.until > Date.now() && !req.body?.restart ? prev.until : Date.now() + mins * 60000 });
     seenSpots.set(id, { lat: spot.lat, lng: spot.lng, accuracy: spot.accuracy ?? 0, at: Date.now() });
     saveSeenSoon();
+    broadcastRealtimeSync({
+      type: 'tracking',
+      orderId: id,
+      targetCustomerNumbers: [String(session.customerNumber)]
+    });
     return res.json({ ok: true, until: custSpots.get(id)!.until });
   });
   app.delete('/api/orders/:id/share-location', (req: any, res: any) => {
@@ -832,7 +853,14 @@ export function registerIntegrationRoutes(app: any, deps: IntegrationRoutesDeps)
     if (!session || session.role !== 'customer') return res.status(401).json({ ok: false });
     const id = String(req.params.id);
     const o = (shared.orders || []).find((x: any) => String(x.id) === id && x.customerNumber === session.customerNumber);
-    if (o) custSpots.delete(id);
+    if (o) {
+      custSpots.delete(id);
+      broadcastRealtimeSync({
+        type: 'tracking',
+        orderId: id,
+        targetCustomerNumbers: [String(session.customerNumber)]
+      });
+    }
     return res.json({ ok: true });
   });
   // The customer sees the rider of THEIR order only, only while it is out for delivery.
@@ -968,7 +996,11 @@ export function registerIntegrationRoutes(app: any, deps: IntegrationRoutesDeps)
     const after: any = (shared.orders || []).find((x: any) => x.id === o.id);
     if (!after || after.status !== status || (action === 'packing' && !after.packingAt)) return res.status(409).json({ ok: false, error: 'The shop did not allow that move. Refresh the list.', order: after ? orderRow(after) : undefined });
     recordAppActivity({ at: new Date().toISOString(), by: cleanManagerName(req.body?.by) || 'A manager', action, orderId: String(after.id), orderNumber: Number(after.orderNumber) || 0, customerName: String(after.customerName || ''), district: String(after.district || ''), total: Number(after.totalPrice) || 0 });
-    broadcastRealtimeSync({ ov: shared.ov, type: 'orders' }); // so every manager's phone also reloads the "who did it" line
+    broadcastRealtimeSync({
+      ov: shared.ov,
+      type: 'orders',
+      ...(after.customerNumber ? { targetCustomerNumbers: [String(after.customerNumber)] } : { staffOnly: true })
+    }); // so staff and the affected customer reload without leaking activity to unrelated shoppers
     return res.json({ ok: true, order: orderRow(after) });
   };
   app.post('/api/v1/integration/orders/:id/action', requireRole('owner', 'service'), orderActionHandler);
@@ -1101,7 +1133,11 @@ export function registerIntegrationRoutes(app: any, deps: IntegrationRoutesDeps)
       storeCustomerMessage({ customerNumber: String(o.customerNumber), key: `locate:${o.id}:${Date.now()}`, kind: 'accepted', title, text, orderIds: [String(o.id)] });
     } catch (err) { console.warn('[messages] could not store location request:', (err as any)?.message || err); }
     sendCustomerDirectPush({ customerNumber: String(o.customerNumber), title, body: 'Tap to share it.', tag: `locate:${o.id}`, url: `/?locate=${encodeURIComponent(String(o.id))}` }).catch(() => undefined);
-    broadcastRealtimeSync({ ov: shared.ov, type: 'orders' });
+    broadcastRealtimeSync({
+      ov: shared.ov,
+      type: 'orders',
+      ...(o.customerNumber ? { targetCustomerNumbers: [String(o.customerNumber)] } : { staffOnly: true })
+    });
     return res.json({ ok: true });
   });
   // The customer's order box asks whether the delivery person is waiting for their location (only their own order).

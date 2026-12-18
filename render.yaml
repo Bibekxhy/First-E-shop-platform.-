@@ -1,0 +1,15 @@
+# Render Blueprint configuration pinned to Node.js v26.15.1 LTS.
+# Secrets (GEMINI_API_KEY, SUPABASE_*, SESSION_SECRET, SMTP_*, etc.) are managed
+# safely in the Render Dashboard Environment tab and never committed here.
+services:
+  - type: web
+    name: nepal-fashion-apparel-store
+    runtime: node
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 26.15.1
+      - key: NODE_ENV
+        value: production

@@ -40,9 +40,11 @@ export const ImageZoomModal: React.FC = () => {
     settings,
     getEffectivePrice,
     getPriceInfo,
+    currentScreen,
     activePortal,
     isCustomerAuthenticated,
     isOwnerLoggedIn,
+    isServiceLoggedIn,
     replaceProductImage,
     replaceProductBack,
     updateItem,
@@ -51,8 +53,11 @@ export const ImageZoomModal: React.FC = () => {
     setFloatingGroup,
     groups
   } = useStore();
-  const isOwner = !zoomedImage?.viewOnly && (activePortal === 'owner' || isOwnerLoggedIn || activePortal === 'service');
-  const canOwnerEdit = !zoomedImage?.viewOnly && (activePortal === 'owner' || isOwnerLoggedIn);
+  const isAuthenticatedOwnerInStore = currentScreen === 'store' && activePortal === 'owner' && isOwnerLoggedIn;
+  const isAuthenticatedServiceInStore = currentScreen === 'store' && activePortal === 'service' && isServiceLoggedIn;
+  const isOwner = !zoomedImage?.viewOnly && (isAuthenticatedOwnerInStore || isAuthenticatedServiceInStore);
+  const canOwnerEdit = !zoomedImage?.viewOnly && isAuthenticatedOwnerInStore;
+  const isCustomerView = !isAuthenticatedOwnerInStore && !isAuthenticatedServiceInStore;
   const { isFavourite, toggleFavourite } = useFavourites();
   const [heartBurstKey, setHeartBurstKey] = useState(0);
   const [isUploading, setIsUploading] = useState<boolean>(false);
@@ -241,7 +246,7 @@ export const ImageZoomModal: React.FC = () => {
     setZoomedImage(null);
   }, [resetPinchZoom, setZoomedImage]);
 
-  const canOpenFullView = Boolean(zoomedImage?.product && activePortal === 'customer' && !zoomedImage.viewOnly);
+  const canOpenFullView = Boolean(zoomedImage?.product && isCustomerView && !zoomedImage.viewOnly);
 
   const handleOpenFullView = useCallback(() => {
     if (!zoomedImage?.product || !canOpenFullView) return;
@@ -353,6 +358,9 @@ export const ImageZoomModal: React.FC = () => {
           replaceProductImage(prod.id, currentUrl, newUrl);
         }
       }
+      setIsUploading(false);
+    };
+    reader.onerror = () => {
       setIsUploading(false);
     };
     reader.readAsDataURL(file);
@@ -748,7 +756,7 @@ export const ImageZoomModal: React.FC = () => {
               </div>
 
               {/* Customer: Size Guide + Order */}
-              {activePortal === 'customer' && (() => {
+              {isCustomerView && (() => {
                 const resolvedChart = resolveProductSizeChart(
                   product,
                   getCategoryById(itemCategoryId(product))?.name

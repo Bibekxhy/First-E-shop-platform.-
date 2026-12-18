@@ -48,8 +48,9 @@ export function createOwnerApprovals(file: string, clock: () => number = Date.no
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       const tmp = file + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify(rows));
+      fs.writeFileSync(tmp, JSON.stringify(rows), { mode: 0o600 });
       fs.renameSync(tmp, file);
+      try { fs.chmodSync(file, 0o600); } catch { /* best effort */ }
     } catch { /* best effort */ }
   };
   const sweep = () => {
@@ -139,8 +140,9 @@ export function createOwnerBackupCodes(file: string, clock: () => number = Date.
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       const tmp = file + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify(db));
+      fs.writeFileSync(tmp, JSON.stringify(db), { mode: 0o600 });
       fs.renameSync(tmp, file);
+      try { fs.chmodSync(file, 0o600); } catch { /* best effort */ }
     } catch { /* best effort */ }
   };
   const hashOf = (code: string) => sha('owner-backup:' + normalizeBackupCode(code));

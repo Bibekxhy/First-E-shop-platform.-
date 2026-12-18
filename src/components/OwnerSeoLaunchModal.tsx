@@ -286,7 +286,7 @@ export const OwnerSeoLaunchModal: React.FC = () => {
     llmsTxt: `${effectiveOrigin}/llms.txt`,
     sitemap: `${effectiveOrigin}/sitemap.xml`,
     shoppingFeed: `${effectiveOrigin}/feeds/google-shopping.xml`,
-    storefrontOg: `${effectiveOrigin}/api/og/storefront.jpg`
+    storefrontOg: `${effectiveOrigin}/api/og/storefront.jpg?v=4`
   };
 
   // Selected SERP preview data

@@ -2,6 +2,7 @@ import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 import { installClientErrorReporting } from './ops/clientErrors';
+import { isRateLimited } from './utils/rateLimitBackoff';
 
 function installStylesheetSelfHealingGuard(): void {
   if (typeof document === 'undefined' || typeof window === 'undefined') return;
@@ -25,7 +26,7 @@ function installStylesheetSelfHealingGuard(): void {
   };
 
   const recoverStylesheet = () => {
-    if (recovering || attempts >= 4 || isTailwindActive()) return;
+    if (recovering || attempts >= 3 || isRateLimited() || isTailwindActive()) return;
     recovering = true;
     attempts += 1;
     const existingLink = document.querySelector<HTMLLinkElement>('link[rel="stylesheet"][href*="/assets/"]');
@@ -40,8 +41,8 @@ function installStylesheetSelfHealingGuard(): void {
     };
     recoveryLink.onerror = () => {
       recovering = false;
-      if (attempts < 4) {
-        window.setTimeout(recoverStylesheet, 650 * attempts);
+      if (attempts < 3 && !isRateLimited()) {
+        window.setTimeout(recoverStylesheet, 1500 * attempts);
       }
     };
     document.head.appendChild(recoveryLink);
@@ -50,21 +51,37 @@ function installStylesheetSelfHealingGuard(): void {
   document
     .querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"][href*="/assets/"]')
     .forEach((link) => {
-      link.addEventListener('error', () => recoverStylesheet(), { once: true });
+      link.addEventListener('error', () => {
+        if (!isRateLimited()) recoverStylesheet();
+      }, { once: true });
     });
 
-  window.setTimeout(() => {
-    if (!isTailwindActive()) recoverStylesheet();
-  }, 180);
-  window.setTimeout(() => {
-    if (!isTailwindActive()) recoverStylesheet();
-  }, 950);
   window.addEventListener('load', () => {
-    if (!isTailwindActive()) recoverStylesheet();
-  });
+    window.setTimeout(() => {
+      if (!isTailwindActive()) recoverStylesheet();
+    }, 350);
+  }, { once: true });
+
+  window.setTimeout(() => {
+    if (document.readyState === 'complete' && !isTailwindActive()) recoverStylesheet();
+  }, 3000);
 }
 
 installClientErrorReporting();
 installStylesheetSelfHealingGuard();
+
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  window.addEventListener(
+    'load',
+    () => {
+      window.setTimeout(() => {
+        if (!isRateLimited()) {
+          void navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => undefined);
+        }
+      }, 2500);
+    },
+    { once: true }
+  );
+}
 
 createRoot(document.getElementById('root')!).render(<App />);

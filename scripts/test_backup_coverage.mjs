@@ -20,5 +20,5 @@ ok(/haveSale/.test(server) && /salesAdded/.test(server), 'restore puts missing s
 // the product backup carries the back photos: every field of every product is copied and photo links inside are embedded
 const sb = readFileSync('src/utils/shopBackup.ts', 'utf8');
 ok(/collectPhotoLinks\(slice, links\)/.test(sb) && /swapPhotoLinks\(it, dataMap\)/.test(sb), 'product backup embeds every photo link of every field (front and back)');
-ok(/hasBack\(it\)\s*\?\s*\{\s*backImages/.test(readFileSync('src/context/StoreContext.tsx', 'utf8')), 'restore keeps back photos');
+ok(/hasBack\(it\)\s*\?\s*\{\s*backImages/.test(readFileSync('src/context/StoreContext.tsx', 'utf8') + '\n' + readFileSync('src/context/storeSanitizers.ts', 'utf8')), 'restore keeps back photos');
 process.exit(bad ? 1 : 0);

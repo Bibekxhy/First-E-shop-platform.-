@@ -313,7 +313,8 @@ import type { CustomerOrder } from '../src/types/store.ts';
     env: {
       PAYMENTS_MODE: 'off',
       APP_URL: 'https://shop.example.com',
-      SESSION_SECRET: '0123456789abcdef0123456789abcdef'
+      SESSION_SECRET: '0123456789abcdef0123456789abcdef',
+      CREDENTIAL_ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
     },
     durableConfigured: true,
     credentialSource: 'env',

@@ -1,4 +1,5 @@
 import React, { lazy } from 'react';
+import { isRateLimited, rateLimitRemainingMs } from './rateLimitBackoff';
 
 const getErrorMessage = (err: unknown): string => {
   if (err instanceof Error) return err.message;
@@ -28,6 +29,7 @@ export const tryRecoverChunkError = (
   storageKey = 'np_chunk_reload'
 ): boolean => {
   if (!isChunkOrReactMismatchError(error)) return false;
+  if (isRateLimited()) return false;
   try {
     const lastReload = Number(sessionStorage.getItem(storageKey) || '0');
     if (!lastReload || Date.now() - lastReload > 15_000) {
@@ -41,7 +43,7 @@ export const tryRecoverChunkError = (
   return false;
 };
 
-const RETRY_DELAYS_MS = [400, 1000, 2000];
+const RETRY_DELAYS_MS = [800, 2200];
 
 const loadWithRetry = async <T,>(loader: () => Promise<T>): Promise<T> => {
   let lastErr: unknown;
@@ -57,7 +59,8 @@ const loadWithRetry = async <T,>(loader: () => Promise<T>): Promise<T> => {
       if (isReactInstanceMismatchError(err) || !isChunkOrReactMismatchError(err)) throw err;
       const delay = RETRY_DELAYS_MS[attempt];
       if (delay === undefined) break;
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      const waitMs = Math.max(delay, Math.min(20_000, rateLimitRemainingMs()));
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
     }
   }
   throw lastErr;

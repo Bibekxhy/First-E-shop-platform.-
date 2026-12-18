@@ -8,7 +8,7 @@
 import { CHAT_LIMITS } from '../types.ts';
 import type { OrderDraft, ProductCard } from '../types.ts';
 import { CATEGORY_IDS, defaultSizesFor, getItemSubcategory, itemCategoryId, resolveCategories, setActiveCategories } from '../../data/categories.ts';
-import { computePrice, categorySaleLive, categorySaleScheduled, categorySaleLabel } from '../../utils/pricing.ts';
+import { computePrice, categorySaleLive, categorySaleScheduled, categorySaleLabel, effectiveStockLimit } from '../../utils/pricing.ts';
 import { deliveryFeeOf } from '../../utils/delivery.ts';
 import { formatPromoLabel, listPublicAssistantPromos, type PromoCode } from '../../utils/promos.ts';
 import { enabledMethods, readPaymentsConfig } from '../../payments/core.ts';
@@ -136,11 +136,15 @@ export const toCard = (e: Entry, shop: ShopData): ProductCard => {
     sizes: sizesOf(e.item).sizes,
     imageUrl: imageOf(e.item),
     description: clean(e.item.description, 200),
-    ...(e.item.isOutOfStock ? { outOfStock: true } : {})
+    ...(e.item.isOutOfStock ? { outOfStock: true } : {}),
+    ...(() => {
+      const left = effectiveStockLimit(e.item, shop.settings?.categorySale);
+      return left !== null && left > 0 ? { stockLeft: left } : {};
+    })()
   };
 };
 
-const forModel = (c: ProductCard) => ({
+const forModel = (c: ProductCard & { stockLeft?: number }) => ({
   id: c.id,
   name: c.name,
   group: c.groupName,
@@ -151,7 +155,11 @@ const forModel = (c: ProductCard) => ({
   ...(c.originalPrice !== undefined ? { original_price_rs: c.originalPrice } : {}),
   sizes: c.sizes,
   description: c.description,
-  ...(c.outOfStock ? { in_stock: false, note: 'OUT OF STOCK right now: it cannot be ordered. Tell the customer, apologise, and suggest a similar product that is in stock.' } : {})
+  ...(c.outOfStock
+    ? { in_stock: false, note: 'OUT OF STOCK right now: it cannot be ordered. Tell the customer, apologise, and suggest a similar product that is in stock.' }
+    : c.stockLeft !== undefined
+      ? { stock_left: c.stockLeft }
+      : {})
 });
 
 // ── words people use in English, Nepali and Roman Nepali ─────────────────────
@@ -450,6 +458,20 @@ export function prepareOrder(shop: ShopData, args: any): ToolOutcome {
   const qty = num(args?.quantity) ?? 1;
   if (!Number.isInteger(qty) || qty < 1 || qty > CHAT_LIMITS.maxOrderQuantity) {
     return { result: { ok: false, error: `Quantity must be a whole number from 1 to ${CHAT_LIMITS.maxOrderQuantity}.` } };
+  }
+
+  const stockLeft = effectiveStockLimit(e.item, shop.settings?.categorySale);
+  if (stockLeft !== null && stockLeft <= 0) {
+    return { result: { ok: false, error: 'This product is out of stock right now, so it cannot be ordered. Apologise and suggest a similar product that is in stock.', in_stock: false } };
+  }
+  if (stockLeft !== null && qty > stockLeft) {
+    return {
+      result: {
+        ok: false,
+        error: `Only ${stockLeft} piece${stockLeft === 1 ? '' : 's'} left in stock for this product. Tell the customer only ${stockLeft} ${stockLeft === 1 ? 'is' : 'are'} available and ask if they want to order ${stockLeft} or fewer.`,
+        stock_left: stockLeft
+      }
+    };
   }
 
   const { sizes } = sizesOf(e.item);

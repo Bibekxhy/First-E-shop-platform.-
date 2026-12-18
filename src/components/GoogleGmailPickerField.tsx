@@ -1,10 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Loader2, Mail, RefreshCw } from 'lucide-react';
-import {
-  formatGooglePickerError,
-  pickGoogleGmailAccount,
-  type PickedGoogleGmail,
-} from '../firebase';
+import type { PickedGoogleGmail } from '../firebase';
+
+type FirebasePickerModule = typeof import('../firebase');
+let firebaseModulePromise: Promise<FirebasePickerModule> | null = null;
+const loadFirebasePicker = (): Promise<FirebasePickerModule> => {
+  if (!firebaseModulePromise) {
+    firebaseModulePromise = import('../firebase');
+  }
+  return firebaseModulePromise;
+};
 
 export type SelectedGoogleGmail = PickedGoogleGmail | null;
 
@@ -23,17 +28,45 @@ export const GoogleGmailPickerField: React.FC<{
 }) => {
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState('');
+  const firebaseModRef = useRef<FirebasePickerModule | null>(null);
+
+  // Preload the Firebase Google picker chunk in the background once the registration picker mounts
+  // so clicking "Select Gmail" invokes the popup synchronously without popup-blocker issues.
+  useEffect(() => {
+    let alive = true;
+    void loadFirebasePicker()
+      .then((mod) => {
+        if (alive) firebaseModRef.current = mod;
+      })
+      .catch(() => {
+        /* handled on click */
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const handleSelectGmail = async () => {
     if (picking || disabled) return;
     setError('');
     setPicking(true);
+    let mod = firebaseModRef.current;
     try {
-      const picked = await pickGoogleGmailAccount();
+      if (!mod) {
+        mod = await loadFirebasePicker();
+        firebaseModRef.current = mod;
+      }
+      const picked = await mod.pickGoogleGmailAccount();
       onChange(picked);
       onPickedProfile?.(picked);
     } catch (err) {
-      setError(formatGooglePickerError(err));
+      setError(
+        mod
+          ? mod.formatGooglePickerError(err)
+          : err instanceof Error && err.message
+            ? err.message
+            : 'Could not select a Gmail account right now. Please try again.'
+      );
     } finally {
       setPicking(false);
     }

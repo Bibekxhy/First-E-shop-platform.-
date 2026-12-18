@@ -1800,5 +1800,874 @@ html.np-no-anim-transitions .np-home-theme-img {
   animation: none !important;
 }
 
+/* ============================================================================
+   OWNER HUB CUSTOM TRANSITIONS
+   1. Error State Shake  2. Input Clear with Dissolve  3. Drop-Down Menu Morph
+   (Compositor-only transform / opacity / filter, reduced-motion & toggle safe)
+   ============================================================================ */
+
+/* 1. Error State Shake (damped horizontal oscillation for rejected inputs/banners) */
+@keyframes npOwnerErrorShake {
+  0%   { transform: translate3d(0, 0, 0); }
+  14%  { transform: translate3d(-7px, 0, 0); }
+  30%  { transform: translate3d(6px, 0, 0); }
+  46%  { transform: translate3d(-4.5px, 0, 0); }
+  62%  { transform: translate3d(3px, 0, 0); }
+  78%  { transform: translate3d(-1.5px, 0, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+
+.np-owner-error-shake {
+  animation: npOwnerErrorShake 360ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+  will-change: transform;
+}
+
+/* 2. Input Clear with Optical Dissolve */
+@keyframes npInputClearDissolve {
+  0% {
+    opacity: 0.95;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0px);
+  }
+  55% {
+    opacity: 0.35;
+    transform: translate3d(4px, 0, 0) scale(0.985);
+    filter: blur(2px);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(8px, 0, 0) scale(0.96);
+    filter: blur(4px);
+  }
+}
+
+@keyframes npClearBtnIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.72) rotate(-45deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes npClearBtnDissolve {
+  0% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.6) rotate(55deg);
+    filter: blur(2.5px);
+  }
+}
+
+.np-input-dissolve-ghost {
+  animation: npInputClearDissolve 210ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity, filter;
+}
+
+.np-clear-btn-in {
+  animation: npClearBtnIn 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.np-clear-btn-dissolve {
+  animation: npClearBtnDissolve 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity, filter;
+}
+
+/* 3. Drop-Down Menu Morph & Trigger Icon Morph */
+@keyframes npMenuMorphDown {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.88, 0.78);
+    filter: blur(2px);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(0, 1px, 0) scale(1.01, 1.01);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1, 1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes npMenuMorphUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.88, 0.78);
+    filter: blur(2px);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(0, -1px, 0) scale(1.01, 1.01);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1, 1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes npMenuMorphItemIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -3px, 0) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.np-menu-morph-down {
+  transform-origin: top right;
+  animation: npMenuMorphDown 195ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity, filter;
+}
+
+.np-menu-morph-up {
+  transform-origin: bottom right;
+  animation: npMenuMorphUp 195ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity, filter;
+}
+
+.np-menu-morph-item {
+  animation: npMenuMorphItemIn 170ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--menu-idx, 0) * 22ms);
+  will-change: transform, opacity;
+}
+
+.np-morph-icon-stack {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.np-morph-icon-layer {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), opacity 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .np-owner-error-shake,
+  .np-input-dissolve-ghost,
+  .np-clear-btn-in,
+  .np-clear-btn-dissolve,
+  .np-menu-morph-down,
+  .np-menu-morph-up,
+  .np-menu-morph-item {
+    animation: none !important;
+  }
+  .np-morph-icon-layer {
+    transition: none !important;
+  }
+}
+
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-owner-error-shake,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-clear-btn-in,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-menu-morph-down,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-menu-morph-up,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-menu-morph-item {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+  filter: none !important;
+  will-change: auto !important;
+}
+
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-input-dissolve-ghost,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-clear-btn-dissolve {
+  animation: none !important;
+  display: none !important;
+  opacity: 0 !important;
+  will-change: auto !important;
+}
+
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-morph-icon-layer {
+  transition: none !important;
+}
+
+/* ==========================================================================
+   High-Craft Transition Suite (Owner Hub + Customer Storefront)
+   ========================================================================== */
+
+/* 1. Magnetic Sliding Segmented Pill */
+.np-seg-pill {
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease;
+  will-change: transform, width;
+}
+
+/* 2. Rolling Price & Counter Flip (Odometer Digits) */
+@keyframes npOdometerRollUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 68%, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes npOdometerRollDown {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -68%, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.np-odometer-roll-up {
+  animation: npOdometerRollUp 210ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.np-odometer-roll-down {
+  animation: npOdometerRollDown 210ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+/* 3. Inline Action Confirm Morph */
+@keyframes npActionMorphIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes npActionCheckPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.74);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.np-action-morph-in {
+  animation: npActionMorphIn 170ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.np-action-check-pop {
+  animation: npActionCheckPop 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* 4. Two-Step Destructive Slide / Hold-to-Delete */
+@keyframes npHoldBarFill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes npHoldRingDraw {
+  from {
+    stroke-dashoffset: 44;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.np-hold-confirm-bar {
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+
+.np-hold-confirm-bar--active {
+  animation: npHoldBarFill 850ms linear forwards;
+  will-change: transform;
+}
+
+.np-hold-confirm-ring {
+  animation: npHoldRingDraw 850ms linear forwards;
+}
+
+/* 5. Card Collapse & Reflow on Archive/Delete */
+@keyframes npCardCollapseOut {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.86) translate3d(0, 8px, 0);
+    filter: blur(3px);
+  }
+}
+
+.np-card-collapse-out {
+  animation: npCardCollapseOut 230ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  pointer-events: none;
+  will-change: transform, opacity, filter;
+}
+
+/* 6. Upload Dropzone Magnetic Lift & Staggered Thumbnail Settle */
+@keyframes npThumbSettle {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.np-dropzone-lift {
+  transition:
+    transform 190ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 160ms ease,
+    box-shadow 190ms ease,
+    background-color 160ms ease;
+}
+
+.np-dropzone-lift--active {
+  transform: translate3d(0, -3px, 0) scale(1.018);
+  box-shadow: 0 12px 26px -10px rgba(79, 70, 229, 0.35);
+}
+
+.np-thumb-settle {
+  animation: npThumbSettle 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--thumb-idx, 0) * 35ms);
+  will-change: transform, opacity;
+}
+
+/* 7. Bulk Select Floating Action Bar & Card Elevation */
+@keyframes npBulkBarRise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.np-bulk-bar-rise {
+  animation: npBulkBarRise 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.np-card-bulk-selected {
+  transform: translate3d(0, -2px, 0);
+  box-shadow: 0 10px 24px -10px rgba(16, 185, 129, 0.32);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 180ms ease;
+}
+
+/* 8. Copy-to-Clipboard Tick Morph Ripple & Floating Tag */
+@keyframes npCopyRipple {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.92);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.16);
+    box-shadow: 0 0 0 8px rgba(16, 185, 129, 0);
+  }
+}
+
+@keyframes npCopyTagFloat {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, 6px, 0) scale(0.92);
+  }
+  20% {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+  80% {
+    opacity: 1;
+    transform: translate3d(-50%, -2px, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, -6px, 0) scale(0.96);
+  }
+}
+
+.np-copy-ripple {
+  animation: npCopyRipple 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.np-copy-tag-float {
+  animation: npCopyTagFloat 1500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* 9. Order Status Pill Morph */
+@keyframes npStatusIconPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.6) rotate(-25deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+.np-status-pill-morph {
+  transition:
+    background-color 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 200ms ease,
+    border-color 220ms ease,
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.np-status-icon-pop {
+  animation: npStatusIconPop 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* 10. Live New-Order Pulse Beacon & Slide-In Highlight Sweep */
+@keyframes npOrderSlideIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes npOrderHighlightSweep {
+  0% {
+    opacity: 0;
+    transform: translate3d(-100%, 0, 0);
+  }
+  30% {
+    opacity: 0.75;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(120%, 0, 0);
+  }
+}
+
+@keyframes npOrderBeaconRing {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+.np-order-slide-in {
+  animation: npOrderSlideIn 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  position: relative;
+  overflow: hidden;
+}
+
+.np-order-slide-in::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 20%, rgba(251, 191, 36, 0.24) 50%, transparent 80%);
+  animation: npOrderHighlightSweep 950ms cubic-bezier(0.16, 1, 0.3, 1) 120ms forwards;
+}
+
+.np-order-beacon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.np-order-beacon::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 9999px;
+  border: 1.5px solid currentColor;
+  animation: npOrderBeaconRing 1.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  pointer-events: none;
+}
+
+/* 11. Expandable Row Accordion with Height Physics */
+.np-accordion-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 190ms ease;
+}
+
+.np-accordion-grid--open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.np-accordion-chevron {
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* 12. Stacked Toast Notification with Swipe-to-Dismiss */
+@keyframes npToastStackIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(20px, -6px, 0) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes npToastDissolveOut {
+  0% {
+    opacity: 1;
+    filter: blur(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(32px, 0, 0) scale(0.94);
+    filter: blur(2px);
+  }
+}
+
+.np-toast-stack-item {
+  animation: npToastStackIn 210ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.np-toast-dissolve-out {
+  animation: npToastDissolveOut 170ms ease-in forwards !important;
+}
+
+/* 13. Shared-Element Origin-Anchored Modal Expansion */
+@keyframes npModalOriginIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) translate3d(0, 8px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+.np-modal-origin-in {
+  animation: npModalOriginIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+/* 14. Background Depth Scale on Bottom Sheets */
+#np-app-shell {
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1), border-radius 240ms ease, filter 240ms ease;
+  transform-origin: center top;
+}
+
+@media (max-width: 767px) {
+  html[data-np-sheet-depth="true"] #np-app-shell {
+    transform: scale(0.972) translate3d(0, 4px, 0);
+    border-radius: 16px;
+    filter: brightness(0.94);
+  }
+}
+
+/* 15. Smooth Tab Cross-Fade with Directional Drift */
+@keyframes npTabDriftRight {
+  0% {
+    opacity: 0;
+    transform: translate3d(14px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes npTabDriftLeft {
+  0% {
+    opacity: 0;
+    transform: translate3d(-14px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.np-tab-drift-right {
+  animation: npTabDriftRight 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.np-tab-drift-left {
+  animation: npTabDriftLeft 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+/* 16. Skeleton Shimmer-to-Image Cross-Dissolve */
+.np-img-cross-dissolve {
+  transition:
+    opacity 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 320ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity, transform;
+}
+
+/* 17. Size Chip Tactile Press & Ink Ring */
+@keyframes npSizeChipPop {
+  0% {
+    transform: scale(0.92);
+  }
+  55% {
+    transform: scale(1.05);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes npSizeInkRing {
+  0% {
+    opacity: 0.65;
+    transform: scale(0.9);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.18);
+    box-shadow: 0 0 0 7px rgba(16, 185, 129, 0);
+  }
+}
+
+.np-size-chip-pop {
+  animation: npSizeChipPop 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.np-size-ink-ring {
+  animation: npSizeInkRing 360ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* 18. Add-to-Bag Liquid State Morph */
+@keyframes npBagStepperMorph {
+  0% {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.np-bag-stepper-morph {
+  animation: npBagStepperMorph 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* 19. Promo Code Validation Golden Shimmer Sweep & Confetti */
+@keyframes npPromoShimmerSweep {
+  0% {
+    opacity: 0;
+    transform: translate3d(-110%, 0, 0);
+  }
+  25% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(130%, 0, 0);
+  }
+}
+
+@keyframes npPromoConfettiBurst {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(0.7) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--px, 24px), var(--py, -20px), 0) scale(1.1) rotate(var(--pr, 90deg));
+  }
+}
+
+.np-promo-shimmer-sweep {
+  position: relative;
+  overflow: hidden;
+}
+
+.np-promo-shimmer-sweep::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 15%, rgba(250, 204, 21, 0.34) 50%, transparent 85%);
+  animation: npPromoShimmerSweep 780ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.np-promo-confetti-dot {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 2px;
+  pointer-events: none;
+  animation: npPromoConfettiBurst 620ms cubic-bezier(0.16, 1, 0.3, 1) var(--pd, 0ms) forwards;
+}
+
+/* 20. Sticky Header Glass Elevation Morph */
+.np-header-glass-base {
+  transition:
+    background-color 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 220ms ease,
+    backdrop-filter 220ms ease;
+}
+
+.np-header-glass-elevated {
+  box-shadow: 0 10px 30px -16px rgba(15, 23, 42, 0.24), 0 1px 0 0 rgba(15, 23, 42, 0.06);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+}
+
+/* 21. Pull-to-Refresh Elastic Indicator */
+@keyframes npPtrSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.np-ptr-arc {
+  transition: stroke-dashoffset 60ms linear, color 150ms ease;
+}
+
+.np-ptr-spin {
+  animation: npPtrSpin 700ms linear infinite;
+}
+
+/* Reduced-Motion & Owner Hub Animation-Toggle Overrides for All 21 Transitions */
+@media (prefers-reduced-motion: reduce) {
+  .np-seg-pill,
+  .np-dropzone-lift,
+  .np-card-bulk-selected,
+  .np-status-pill-morph,
+  .np-accordion-grid,
+  .np-accordion-chevron,
+  #np-app-shell,
+  .np-img-cross-dissolve,
+  .np-header-glass-base,
+  .np-ptr-arc {
+    transition: none !important;
+  }
+  .np-odometer-roll-up,
+  .np-odometer-roll-down,
+  .np-action-morph-in,
+  .np-action-check-pop,
+  .np-hold-confirm-bar--active,
+  .np-hold-confirm-ring,
+  .np-card-collapse-out,
+  .np-thumb-settle,
+  .np-bulk-bar-rise,
+  .np-copy-ripple,
+  .np-copy-tag-float,
+  .np-status-icon-pop,
+  .np-order-slide-in,
+  .np-order-slide-in::after,
+  .np-order-beacon::after,
+  .np-toast-stack-item,
+  .np-toast-dissolve-out,
+  .np-modal-origin-in,
+  .np-tab-drift-right,
+  .np-tab-drift-left,
+  .np-size-chip-pop,
+  .np-size-ink-ring,
+  .np-bag-stepper-morph,
+  .np-promo-shimmer-sweep::after,
+  .np-promo-confetti-dot,
+  .np-ptr-spin {
+    animation: none !important;
+  }
+  html[data-np-sheet-depth="true"] #np-app-shell {
+    transform: none !important;
+    filter: none !important;
+  }
+}
+
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-seg-pill,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-dropzone-lift,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-card-bulk-selected,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-status-pill-morph,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-accordion-grid,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-accordion-chevron,
+:is(html.np-no-animations, html.np-no-anim-transitions) #np-app-shell,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-img-cross-dissolve,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-header-glass-base {
+  transition: none !important;
+}
+
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-odometer-roll-up,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-odometer-roll-down,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-action-morph-in,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-action-check-pop,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-thumb-settle,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-bulk-bar-rise,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-status-icon-pop,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-order-slide-in,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-toast-stack-item,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-modal-origin-in,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-tab-drift-right,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-tab-drift-left,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-size-chip-pop,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-bag-stepper-morph {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+  will-change: auto !important;
+}
+
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-copy-ripple,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-size-ink-ring,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-promo-confetti-dot,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-order-beacon::after,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-order-slide-in::after,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-promo-shimmer-sweep::after {
+  animation: none !important;
+  display: none !important;
+  opacity: 0 !important;
+}
+
+:is(html.np-no-animations, html.np-no-anim-transitions)[data-np-sheet-depth="true"] #np-app-shell {
+  transform: none !important;
+  filter: none !important;
+}
+
+
+
 
 

@@ -15,6 +15,7 @@ import { useStore } from '../context/StoreContext';
 import { useLongPress } from '../hooks/useLongPress';
 import { extractCategorySlugFromPathname } from '../utils/categorySlug';
 import { restoreDefaultDocumentHead, syncCategoryDocumentHead } from '../utils/shareProduct';
+import { prioritizePromotionalItems } from '../utils/pricing';
 import { SHOP } from '../shopConfig';
 
 const toCategoryCardImg = (raw: string): string => {
@@ -227,7 +228,7 @@ export const SharedCategoryView: React.FC = () => {
   const filteredProducts = useMemo(() => {
     const list = payload?.products || [];
     const q = query.trim().toLowerCase();
-    return list.filter((p) => {
+    const filtered = list.filter((p) => {
       if (filterSub !== 'all' && String(p.subcategory || '').toLowerCase() !== filterSub.toLowerCase()) {
         return false;
       }
@@ -238,6 +239,11 @@ export const SharedCategoryView: React.FC = () => {
         String(p.subcategory || '').toLowerCase().includes(q)
       );
     });
+    return prioritizePromotionalItems(
+      filtered,
+      (p) => Boolean(p.onSale),
+      (p) => Boolean(p.isOutOfStock)
+    );
   }, [payload?.products, filterSub, query]);
 
   const shopName = payload?.shopName || settings?.shopName || SHOP.shopName;
@@ -262,9 +268,16 @@ export const SharedCategoryView: React.FC = () => {
                 e.preventDefault();
                 navigateHome();
               }}
-              className="font-display text-sm sm:text-base font-bold tracking-tight truncate"
+              className="inline-flex items-center gap-2 font-display text-sm sm:text-base font-bold tracking-tight truncate"
             >
-              {shopName}
+              <img
+                src="/assets/brand-icon-192.png"
+                alt={shopName}
+                width={24}
+                height={24}
+                className="w-6 h-6 rounded-md object-contain bg-[#faf9f4] border border-zinc-200 dark:border-zinc-700 shrink-0"
+              />
+              <span className="truncate">{shopName}</span>
             </a>
           </div>
 

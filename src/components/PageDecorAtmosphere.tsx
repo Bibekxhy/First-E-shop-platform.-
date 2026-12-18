@@ -1,10 +1,15 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   DEFAULT_SALE_PARTICLE_SPRITES,
   type PageDecorEffectLevel,
   type PageDecorParticleStyle,
   type PageDecorTheme,
 } from '../data/pageDecorThemes';
+import {
+  acquireImageLoadSlot,
+  isInstantImageUrl,
+  markImageUrlLoaded
+} from '../utils/imageLoadQueue';
 
 interface PageDecorAtmosphereProps {
   theme: PageDecorTheme;
@@ -65,6 +70,48 @@ const HEADER_PARTICLE_SEEDS = [
 
 const DARK_DETAIL_THEME_IDS = new Set(['black-friday', 'maghe-sankranti']);
 
+const MAX_UNIQUE_DECOR_SPRITES = 4;
+
+const useReadyDecorSprites = (urls: readonly string[]): Set<string> => {
+  const uniqueUrls = useMemo(
+    () => Array.from(new Set(urls.filter(Boolean))),
+    [urls]
+  );
+  const key = uniqueUrls.join('|');
+  const [ready, setReady] = useState<Set<string>>(() => {
+    const initial = new Set<string>();
+    for (const u of uniqueUrls) {
+      if (typeof window === 'undefined' || isInstantImageUrl(u)) initial.add(u);
+    }
+    return initial;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || uniqueUrls.length === 0) return;
+    let cancelled = false;
+    const releases: Array<() => void> = [];
+
+    for (const url of uniqueUrls) {
+      if (isInstantImageUrl(url)) {
+        setReady((prev) => (prev.has(url) ? prev : new Set(prev).add(url)));
+        continue;
+      }
+      const rel = acquireImageLoadSlot(url, false, () => {
+        if (cancelled) return;
+        setReady((prev) => (prev.has(url) ? prev : new Set(prev).add(url)));
+      });
+      releases.push(rel);
+    }
+
+    return () => {
+      cancelled = true;
+      for (const rel of releases) rel();
+    };
+  }, [key]);
+
+  return ready;
+};
+
 /**
  * Lightweight, non-blocking ambient festive backdrop (radial corner aura + custom transparent artwork particles).
  * Strictly decorative — never blocks pointer events or obscures product photography.
@@ -76,9 +123,14 @@ export const PageDecorAtmosphere: React.FC<PageDecorAtmosphereProps> = ({
   variant = 'fixed',
   className = '',
 }) => {
-  const sprites = theme.particleSprites?.length
+  const rawSprites = theme.particleSprites?.length
     ? theme.particleSprites
     : DEFAULT_SALE_PARTICLE_SPRITES;
+  const sprites = useMemo(
+    () => rawSprites.slice(0, MAX_UNIQUE_DECOR_SPRITES),
+    [rawSprites]
+  );
+  const readySprites = useReadyDecorSprites(active && effectLevel !== 'off' && theme.particleStyle !== 'none' ? sprites : []);
 
   const particles = useMemo<ParticleSpec[]>(() => {
     if (!active || effectLevel === 'off' || theme.particleStyle === 'none' || sprites.length === 0) {
@@ -147,25 +199,28 @@ export const PageDecorAtmosphere: React.FC<PageDecorAtmosphereProps> = ({
           className="np-decor-particles absolute inset-0"
           style={{ opacity: wrapperOpacity }}
         >
-          {particles.map((pt) => (
-            <img
-              key={`${theme.id}-bg-${pt.id}`}
-              src={pt.src}
-              alt=""
-              draggable={false}
-              decoding="async"
-              className={`absolute object-contain pointer-events-none select-none ${animClass}`}
-              style={{
-                left: `${pt.leftPct}%`,
-                top: `${pt.topPct}%`,
-                width: pt.size,
-                height: pt.size,
-                filter: spriteFilter,
-                animationDelay: `-${pt.delaySec}s`,
-                animationDuration: `${pt.durationSec}s`,
-              }}
-            />
-          ))}
+          {particles.map((pt) =>
+            readySprites.has(pt.src) ? (
+              <img
+                key={`${theme.id}-bg-${pt.id}`}
+                src={pt.src}
+                alt=""
+                draggable={false}
+                decoding="async"
+                onLoad={() => markImageUrlLoaded(pt.src)}
+                className={`absolute object-contain pointer-events-none select-none ${animClass}`}
+                style={{
+                  left: `${pt.leftPct}%`,
+                  top: `${pt.topPct}%`,
+                  width: pt.size,
+                  height: pt.size,
+                  filter: spriteFilter,
+                  animationDelay: `-${pt.delaySec}s`,
+                  animationDuration: `${pt.durationSec}s`,
+                }}
+              />
+            ) : null
+          )}
         </div>
       )}
     </div>
@@ -204,11 +259,14 @@ export const HeaderFestiveParticles: React.FC<HeaderFestiveParticlesProps> = ({
     : theme.particleStyle;
 
   const sprites = useMemo<readonly string[]>(() => {
-    if (showOfferFallback) return DEFAULT_SALE_PARTICLE_SPRITES;
-    return theme.particleSprites?.length
+    const raw = showOfferFallback
+      ? DEFAULT_SALE_PARTICLE_SPRITES
+      : theme.particleSprites?.length
       ? theme.particleSprites
       : DEFAULT_SALE_PARTICLE_SPRITES;
+    return raw.slice(0, MAX_UNIQUE_DECOR_SPRITES);
   }, [showOfferFallback, theme.particleSprites]);
+  const readySprites = useReadyDecorSprites(shouldRender ? sprites : []);
 
   const particles = useMemo<ParticleSpec[]>(() => {
     if (!shouldRender || sprites.length === 0) return [];
@@ -292,25 +350,28 @@ export const HeaderFestiveParticles: React.FC<HeaderFestiveParticlesProps> = ({
         }}
       />
 
-      {particles.map((pt) => (
-        <img
-          key={`${showOfferFallback ? 'offer' : theme.id}-hdr-${pt.id}`}
-          src={pt.src}
-          alt=""
-          draggable={false}
-          decoding="async"
-          className={`absolute object-contain pointer-events-none select-none ${animClass}`}
-          style={{
-            left: `${pt.leftPct}%`,
-            top: `${pt.topPct}%`,
-            width: pt.size,
-            height: pt.size,
-            filter: spriteFilter,
-            animationDelay: `-${pt.delaySec}s`,
-            animationDuration: `${pt.durationSec}s`,
-          }}
-        />
-      ))}
+      {particles.map((pt) =>
+        readySprites.has(pt.src) ? (
+          <img
+            key={`${showOfferFallback ? 'offer' : theme.id}-hdr-${pt.id}`}
+            src={pt.src}
+            alt=""
+            draggable={false}
+            decoding="async"
+            onLoad={() => markImageUrlLoaded(pt.src)}
+            className={`absolute object-contain pointer-events-none select-none ${animClass}`}
+            style={{
+              left: `${pt.leftPct}%`,
+              top: `${pt.topPct}%`,
+              width: pt.size,
+              height: pt.size,
+              filter: spriteFilter,
+              animationDelay: `-${pt.delaySec}s`,
+              animationDuration: `${pt.durationSec}s`,
+            }}
+          />
+        ) : null
+      )}
     </div>
   );
 };

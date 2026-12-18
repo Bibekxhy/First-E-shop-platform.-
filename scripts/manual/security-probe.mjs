@@ -338,9 +338,9 @@ async function runSuite() {
     let hitCount = 0;
 
     for (let i = 0; i < 20; i++) {
-      const res = await request('/api/visual-search', {
+      const res = await request('/api/chat', {
         method: 'POST',
-        body: { image: `data:image/png;base64,${valid1x1Png}`, gender: 'men' }
+        body: { message: 'hello', history: [] }
       });
       hitCount++;
       if (res.status === 429) {

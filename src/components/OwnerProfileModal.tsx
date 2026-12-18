@@ -30,7 +30,7 @@ import {
 import { cleanDeliveryFee, deliveryFeeOf } from '../utils/delivery';
 import { cleanSocial } from '../utils/social';
 import { copyText } from '../utils/clipboard';
-import { ShirtOverlay } from './HomeThemeModal';
+import { ShirtOverlay } from './ShirtOverlay';
 import { GmailConnect } from './GmailConnect';
 import { OwnerBackupCodes } from './OwnerBackupCodes';
 import { NoChangesNotice } from './NoChangesNotice';

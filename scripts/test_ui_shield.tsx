@@ -180,6 +180,19 @@ check('index.html, manifest.webmanifest, and vite.config.ts preserve SEO & bundl
   const manifest = JSON.parse(read('public/manifest.webmanifest'));
   assert.equal(manifest.theme_color, '#0f766e', 'manifest.webmanifest theme_color must match index.html');
   assert.ok(manifest.description.includes('Cash on Delivery'), 'manifest.webmanifest description must match storefront summary');
+  for (const rel of [
+    'public/favicon.ico',
+    'favicon.ico',
+    'public/assets/brand-icon-192.png',
+    'public/assets/brand-icon-512.png',
+    'public/assets/brand-icon-maskable-512.png',
+    'public/assets/brand-apple-touch-icon.png',
+    'public/assets/notification-badge.png'
+  ]) {
+    assert.ok(fs.existsSync(path.join(root, rel)), `${rel} must exist`);
+  }
+  const icoHead = fs.readFileSync(path.join(root, 'public/favicon.ico')).subarray(0, 4);
+  assert.deepEqual(Array.from(icoHead), [0, 0, 1, 0], 'public/favicon.ico must be a valid ICO container');
 
   const viteCfg = read('vite.config.ts');
   assert.ok(viteCfg.includes('emptyOutDir: true'), 'vite.config.ts must keep emptyOutDir: true to prevent stale chunk bloat');
@@ -246,6 +259,261 @@ check('Hold-to-open-full-page works across single, double, and combo cards with 
   assert.ok(comboModal.includes('data-testid="combo-zoom-reset-btn"'), 'ComboDetailModal must provide Reset Zoom control inside the card modal');
   assert.ok(comboModal.includes('data-testid="combo-full-view-btn"'), 'ComboDetailModal must provide Full-Screen view toggle inside the card modal');
   assert.ok(comboModal.includes('useLongPress') && comboModal.includes('np-open-full-view'), 'ComboDetailModal stage must support hold-to-open-full-page');
+
+  const authModal = read('src/components/CustomerAuthModal.tsx');
+  assert.ok(authModal.includes('Mobile Number or Email *'), 'Sign In label must prompt for Mobile Number or Email');
+  assert.ok(authModal.includes('placeholder="Enter mobile number or email"'), 'Sign In placeholder must say Enter mobile number or email');
+  assert.ok(!authModal.includes('Mobile Number or Username'), 'Sign In must not show Username label');
+
+  const guideModal = read('src/components/GuideVideoModal.tsx');
+  assert.ok(guideModal.includes('data-testid="guide-video-time-current-mobile"'), 'GuideVideoModal must render mobile current time flanking progress bar');
+  assert.ok(guideModal.includes('data-testid="guide-video-time-duration-mobile"'), 'GuideVideoModal must render mobile total duration flanking progress bar');
+  assert.ok(guideModal.includes('data-testid="guide-video-time-desktop"'), 'GuideVideoModal must keep sm+ inline timer');
+  assert.ok(
+    guideModal.includes('data-testid="guide-video-speed"') && guideModal.includes('whitespace-nowrap shrink-0'),
+    'GuideVideoModal speed control and timers must enforce whitespace-nowrap shrink-0 so 1x never overlaps duration'
+  );
+});
+
+// ── 8. Owner Hub Custom Transitions (Error Shake, Input Dissolve Clear, Drop-Down Menu Morph) ──
+check('Owner Hub implements error state shake, input clear with dissolve, and drop-down menu morph with icon', () => {
+  const css = read('src/index.css');
+  for (const token of [
+    '@keyframes npOwnerErrorShake',
+    '.np-owner-error-shake',
+    '@keyframes npInputClearDissolve',
+    '.np-input-dissolve-ghost',
+    '@keyframes npClearBtnDissolve',
+    '.np-clear-btn-dissolve',
+    '@keyframes npMenuMorphDown',
+    '.np-menu-morph-down',
+    '@keyframes npMenuMorphUp',
+    '.np-menu-morph-up',
+    '@keyframes npMenuMorphItemIn',
+    '.np-menu-morph-item',
+    '.np-morph-icon-stack',
+    '.np-morph-icon-layer'
+  ]) {
+    assert.ok(css.includes(token), `src/index.css must define ${token}`);
+  }
+  assert.ok(
+    css.includes('prefers-reduced-motion: reduce') && css.includes('html.np-no-animations'),
+    'src/index.css must honor prefers-reduced-motion and html.np-no-animations overrides for Owner Hub transitions'
+  );
+
+  assert.ok(fs.existsSync(path.join(root, 'src/hooks/useInputDissolveClear.ts')), 'useInputDissolveClear.ts hook must exist');
+  const dissolveHook = read('src/hooks/useInputDissolveClear.ts');
+  assert.ok(dissolveHook.includes('export function useInputDissolveClear'), 'useInputDissolveClear must be exported');
+
+  const ownerHub = read('src/components/OwnerHubPortal.tsx');
+  assert.ok(ownerHub.includes('useInputDissolveClear'), 'OwnerHubPortal must use useInputDissolveClear');
+  assert.ok(ownerHub.includes('np-owner-error-shake'), 'OwnerHubPortal must wire np-owner-error-shake');
+  assert.ok(ownerHub.includes('data-testid="owner-search-dissolve-ghost"'), 'OwnerHubPortal catalog search must render dissolve ghost overlay');
+  assert.ok(ownerHub.includes('data-testid="owner-search-clear-btn"'), 'OwnerHubPortal catalog search must render dissolving clear button');
+  assert.ok(ownerHub.includes('data-testid="owner-sort-menu-trigger"'), 'OwnerHubPortal must render Catalog Sort morphing drop-down trigger');
+  assert.ok(ownerHub.includes('data-testid="owner-sort-menu"'), 'OwnerHubPortal must render Catalog Sort morphing drop-down menu');
+  assert.ok(ownerHub.includes('np-menu-morph-down') && ownerHub.includes('np-menu-morph-up'), 'OwnerHubPortal must use origin-anchored morph classes for menus');
+  assert.ok(ownerHub.includes('np-morph-icon-layer'), 'OwnerHubPortal menu triggers must morph icons via np-morph-icon-layer');
+
+  const ownerBottomNav = read('src/components/OwnerBottomNav.tsx');
+  assert.ok(ownerBottomNav.includes('np-menu-morph-up'), 'OwnerBottomNav upload menus must use np-menu-morph-up');
+  assert.ok(ownerBottomNav.includes('np-menu-morph-item'), 'OwnerBottomNav upload menu items must stagger with np-menu-morph-item');
+  assert.ok(ownerBottomNav.includes('np-morph-icon-layer'), 'OwnerBottomNav upload triggers must morph icons via np-morph-icon-layer');
+
+  const ownerAuth = read('src/components/OwnerAuthModal.tsx');
+  assert.ok(ownerAuth.includes('np-owner-error-shake'), 'OwnerAuthModal must wire np-owner-error-shake');
+  assert.ok(ownerAuth.includes('useInputDissolveClear'), 'OwnerAuthModal must wire useInputDissolveClear');
+
+  const ownerApproval = read('src/components/OwnerApprovalPanel.tsx');
+  assert.ok(ownerApproval.includes('np-owner-error-shake'), 'OwnerApprovalPanel must wire np-owner-error-shake');
+
+  const animRegistry = read('src/utils/animations.ts');
+  for (const cls of [
+    'np-owner-error-shake',
+    'np-input-dissolve-ghost',
+    'np-clear-btn-in',
+    'np-clear-btn-dissolve',
+    'np-menu-morph-down',
+    'np-menu-morph-up',
+    'np-menu-morph-item',
+    'np-morph-icon-layer'
+  ]) {
+    assert.ok(animRegistry.includes(`className: '${cls}'`), `src/utils/animations.ts must register ${cls}`);
+  }
+});
+
+// ── 9. High-Craft 21-Transition Suite (Owner Hub, Order Queue, Sheets & Storefront) ──
+check('All 21 high-craft transitions are defined, wired, and registered with reduced-motion support', () => {
+  assert.ok(fs.existsSync(path.join(root, 'src/utils/craftMotion.ts')), 'src/utils/craftMotion.ts must exist');
+  assert.ok(fs.existsSync(path.join(root, 'src/components/CraftMotionPrimitives.tsx')), 'src/components/CraftMotionPrimitives.tsx must exist');
+  assert.ok(fs.existsSync(path.join(root, 'src/hooks/usePullToRefresh.ts')), 'src/hooks/usePullToRefresh.ts must exist');
+
+  const css = read('src/index.css');
+  for (const cssToken of [
+    '.np-seg-pill',
+    '.np-odometer-roll-up',
+    '.np-odometer-roll-down',
+    '.np-action-morph-in',
+    '.np-hold-confirm-bar',
+    '.np-card-collapse-out',
+    '.np-dropzone-lift',
+    '.np-thumb-settle',
+    '.np-bulk-bar-rise',
+    '.np-card-bulk-selected',
+    '.np-copy-ripple',
+    '.np-copy-tag-float',
+    '.np-status-pill-morph',
+    '.np-order-slide-in',
+    '.np-order-beacon',
+    '.np-accordion-grid',
+    '.np-toast-stack-item',
+    '.np-modal-origin-in',
+    'data-np-sheet-depth="true"',
+    '.np-tab-drift-right',
+    '.np-tab-drift-left',
+    '.np-img-cross-dissolve',
+    '.np-size-chip-pop',
+    '.np-size-ink-ring',
+    '.np-bag-stepper-morph',
+    '.np-promo-shimmer-sweep',
+    '.np-promo-confetti-dot',
+    '.np-header-glass-elevated',
+    '.np-ptr-arc'
+  ]) {
+    assert.ok(css.includes(cssToken), `src/index.css must define ${cssToken}`);
+  }
+
+  const ownerHub = read('src/components/OwnerHubPortal.tsx');
+  assert.ok(ownerHub.includes('MagneticSegmentedControl') && ownerHub.includes('RollingNumber'), 'OwnerHubPortal must wire MagneticSegmentedControl and RollingNumber');
+  assert.ok(ownerHub.includes('owner-bulk-action-bar') && ownerHub.includes('HoldConfirmButton'), 'OwnerHubPortal must wire Bulk Select Floating Action Bar with HoldConfirmButton');
+  assert.ok(ownerHub.includes('np-card-collapse-out') && ownerHub.includes('recordModalOrigin'), 'OwnerHubPortal must wire card collapse reflow and modal origin recording');
+
+  const orderMgmt = read('src/components/OrderManagementModal.tsx');
+  assert.ok(orderMgmt.includes('acquireSheetDepth') && orderMgmt.includes('np-order-beacon') && orderMgmt.includes('np-order-slide-in'), 'OrderManagementModal must wire sheet depth, live beacon, and slide-in sweep');
+  assert.ok(orderMgmt.includes('SmoothAccordion') && orderMgmt.includes('CopyTickButton') && orderMgmt.includes('np-status-pill-morph'), 'OrderManagementModal must wire accordion preview, copy tick morph, and status pill morph');
+
+  const custOrders = read('src/components/CustomerOrdersModal.tsx');
+  assert.ok(custOrders.includes('acquireSheetDepth') && custOrders.includes('MagneticSegmentedControl') && custOrders.includes('SmoothAccordion'), 'CustomerOrdersModal must wire sheet depth, magnetic tabs, and smooth accordion');
+
+  const checkout = read('src/components/OrderConfirmModal.tsx');
+  assert.ok(checkout.includes('np-size-ink-ring') && checkout.includes('np-bag-stepper-morph') && checkout.includes('np-promo-shimmer-sweep') && checkout.includes('np-promo-confetti-dot') && checkout.includes('np-owner-error-shake'), 'OrderConfirmModal must wire size chip ink ring, quantity stepper morph, and promo shimmer/confetti + error shake pair');
+
+  const header = read('src/components/StoreHeader.tsx');
+  assert.ok(header.includes('np-header-glass-elevated') && header.includes('RollingNumber'), 'StoreHeader must wire sticky header glass elevation morph and rolling cart counter');
+
+  const lazyImg = read('src/components/LazyProductImage.tsx');
+  assert.ok(lazyImg.includes('np-img-cross-dissolve'), 'LazyProductImage must wire skeleton shimmer-to-image cross-dissolve');
+
+  const catalog = read('src/components/ProductCatalog.tsx');
+  assert.ok(catalog.includes('np-size-chip-pop') && catalog.includes('recordModalOrigin'), 'ProductCatalog must wire size chip pop and origin-anchored order modal');
+
+  const appTsx = read('src/App.tsx');
+  assert.ok(appTsx.includes('CraftToastHost') && appTsx.includes('PullToRefreshIndicator') && appTsx.includes('id="np-app-shell"'), 'App.tsx must mount CraftToastHost, PullToRefreshIndicator, and #np-app-shell');
+
+  const animRegistry = read('src/utils/animations.ts');
+  for (const cls of [
+    'np-seg-pill',
+    'np-odometer-roll-up',
+    'np-action-morph-in',
+    'np-card-collapse-out',
+    'np-bulk-bar-rise',
+    'np-copy-ripple',
+    'np-status-pill-morph',
+    'np-order-slide-in',
+    'np-order-beacon',
+    'np-accordion-grid',
+    'np-toast-stack-item',
+    'np-modal-origin-in',
+    'np-tab-drift-right',
+    'np-img-cross-dissolve',
+    'np-size-chip-pop',
+    'np-bag-stepper-morph',
+    'np-promo-shimmer-sweep',
+    'np-header-glass-elevated'
+  ]) {
+    assert.ok(animRegistry.includes(`className: '${cls}'`), `src/utils/animations.ts must register ${cls}`);
+  }
+});
+
+// ── 17. Owner Edit Controls Never Leak Publicly ─────────────────────────────
+check('Owner edit controls in product modals and App.tsx require verified authenticated Owner Hub session', () => {
+  for (const rel of [
+    'src/components/ComboDetailModal.tsx',
+    'src/components/GroupFloatingModal.tsx',
+    'src/components/ImageZoomModal.tsx'
+  ]) {
+    const src = read(rel);
+    assert.ok(
+      !src.includes("activePortal === 'owner' || isOwnerLoggedIn"),
+      `${rel} must NEVER use OR (||) between activePortal and isOwnerLoggedIn`
+    );
+    assert.ok(
+      src.includes("currentScreen === 'store' && activePortal === 'owner' && isOwnerLoggedIn"),
+      `${rel} must require currentScreen === 'store' && activePortal === 'owner' && isOwnerLoggedIn for owner edit controls`
+    );
+  }
+  const appTsx = read('src/App.tsx');
+  assert.ok(
+    appTsx.includes("editingItem && isOwnerLoggedIn && activePortal === 'owner' && currentScreen === 'store'"),
+    'App.tsx must gate EditProductModal on authenticated Owner Hub session'
+  );
+  const storeCtx = read('src/context/StoreContext.tsx');
+  assert.ok(
+    storeCtx.includes("localStorage.removeItem('np_active_portal_v1')"),
+    'StoreContext must clear stale np_active_portal_v1 when session is unauthenticated'
+  );
+});
+
+// ── 18. Deep Role/Portal Isolation & Backend Security Hardening ─────────────
+check('All staff/customer modals, review moderation, order shortcuts, SSE guests, and PIN resets enforce strict isolation', () => {
+  for (const rel of [
+    'src/components/StaffModals.tsx',
+    'src/components/ProductFeedback.tsx',
+    'src/components/ProductFullViewModal.tsx',
+    'src/components/OrderConfirmModal.tsx',
+    'src/components/EditProfileModal.tsx',
+    'src/components/DirectMessageModal.tsx'
+  ]) {
+    const src = read(rel);
+    assert.ok(
+      src.includes("currentScreen === 'store' && activePortal === 'owner' && isOwnerLoggedIn"),
+      `${rel} must gate owner UI strictly on currentScreen === 'store' && activePortal === 'owner' && isOwnerLoggedIn`
+    );
+  }
+  const appTsx = read('src/App.tsx');
+  assert.ok(
+    appTsx.includes("currentScreen === 'store' && activePortal === 'owner' && isOwnerLoggedIn") &&
+      !appTsx.includes('{(isOwnerLoggedIn || isServiceLoggedIn) && (\n        <ChunkErrorBoundary'),
+    'App.tsx must mount StaffModals strictly for authenticated Owner in store screen, never for Manager or WelcomeScreen'
+  );
+  assert.ok(
+    appTsx.includes("isCustomerChatOpen && currentScreen === 'store' && activePortal === 'customer' && isCustomerAuthenticated") &&
+      appTsx.includes("isManagerChatOpen && currentScreen === 'store' && ((activePortal === 'owner' && isOwnerLoggedIn) || (activePortal === 'service' && isServiceLoggedIn))"),
+    'App.tsx must strictly gate CustomerDirectChatModal and ManagerMessageBoxModal by screen, portal, and auth'
+  );
+  const toolShell = read('src/components/OwnerToolShell.tsx');
+  assert.ok(
+    toolShell.includes('if (disableClose || nextId === toolId || !isOwnerLoggedIn) return;'),
+    'OwnerToolShell must verify isOwnerLoggedIn before switching tools or portal'
+  );
+  const serverSrc = read('server.ts');
+  assert.ok(
+    serverSrc.includes("gv: role === 'guest' ? -1 : shared.gv") && serverSrc.includes("ov: role === 'guest' ? -1 : shared.ov"),
+    'server.ts must redact gv and ov counters for unauthenticated guest SSE clients'
+  );
+  const custAccSrc = read('src/server/routes/customeraccounts.ts');
+  assert.ok(
+    custAccSrc.includes('revokeCustomerSessions(acct.customerNumber)') &&
+      custAccSrc.includes('revokeCustomerSessions(acct.customerNumber, currentSession?.token)'),
+    'customeraccounts.ts must revoke prior/other customer sessions on PIN reset and PIN change'
+  );
+  const pushSrc = read('src/push/serverPush.ts');
+  assert.ok(
+    pushSrc.includes('export function isSafePushEndpoint') && pushSrc.includes('export async function verifyPushEndpointDns'),
+    'serverPush.ts must export SSRF endpoint and DNS validators'
+  );
 });
 
 console.log(`\n✔ Frontend UI Shield passed (${passed}/${passed} checks).`);
+
+

@@ -7,7 +7,7 @@ import type { AiRoutesDeps } from '../routeTypes.ts';
 export type { AiRoutesDeps };
 
 export function registerAiRoutes(app: any, deps: AiRoutesDeps): void {
-  const { requireSignedIn, checkAIRateLimit, parseAndValidateImage, requireRole, shared } = deps;
+  const { checkAIRateLimit, parseAndValidateImage, requireRole, shared } = deps;
 
   const GEMINI_TEXT_MODELS = [
     'gemini-4-hydrogen',
@@ -181,82 +181,6 @@ export function registerAiRoutes(app: any, deps: AiRoutesDeps): void {
 
     throw lastError || new Error('All Gemini models failed.');
   }
-
-  app.post('/api/visual-search', requireSignedIn, checkAIRateLimit, async (req: any, res: any) => {
-    try {
-      const { imageBase64, mimeType = 'image/jpeg', catalogSummary } = req.body;
-      const validated = parseAndValidateImage(imageBase64, mimeType);
-      if (!validated.isValid) {
-        return res.status(400).json({ error: validated.error || 'Invalid image data' });
-      }
-
-      const apiKey = process.env.GEMINI_API_KEY;
-      if (!apiKey) {
-        return res.status(503).json({
-          error: 'GEMINI_API_KEY is not configured in the environment.',
-          suggestion: 'Please configure GEMINI_API_KEY in the Secrets panel.'
-        });
-      }
-
-      const promptText = `
-  You are an expert fashion stylist and visual clothing search engine for an apparel store in Nepal.
-  Analyze this clothing/fashion item:
-  1. Identify the apparel category (shirt, pants, baggy pants, cap, shoes, sneakers, gloves, socks, dress).
-  2. Determine color, pattern, material, and aesthetic.
-  3. Compare with store inventory summary:
-  ${catalogSummary ? JSON.stringify(catalogSummary) : 'Catalog contains baggy pants, formal trousers, oversized tees, caps, sneakers, dresses, knit gloves, and crew socks.'}
-
-  Respond in clean JSON format:
-  {
-    "detectedCategory": "shirt | pants | cap | shoes | gloves | socks",
-    "genderRecommendation": "male | female | unisex",
-    "garmentDescription": "brief 1-sentence description",
-    "styleKeywords": ["keyword1", "keyword2", "keyword3"],
-    "matchedGroupNames": ["Exact or closest group names from catalog"],
-    "stylingAdvice": "Brief pairing advice"
-  }
-  Output ONLY valid JSON.
-  `;
-
-      const { text } = await generateJsonWithGeminiFallback({
-        apiKey,
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType: validated.mimeType!,
-                data: validated.cleanBase64!
-              }
-            },
-            { text: promptText }
-          ]
-        },
-        thinkingLevel: ThinkingLevel.LOW,
-        timeoutMsPerModel: 25000
-      });
-
-      let parsedResult: any = null;
-      try {
-        parsedResult = JSON.parse(text);
-      } catch {
-        const match = text.match(/\{[\s\S]*\}/);
-        if (match) parsedResult = JSON.parse(match[0]);
-      }
-
-      if (!parsedResult || typeof parsedResult !== 'object') {
-        throw new Error('Failed to parse visual search response.');
-      }
-
-      return res.json({
-        success: true,
-        analysis: parsedResult
-      });
-    } catch (error: any) {
-      console.error('[visual-search] Gemini error:', error?.status || error?.statusCode || '-', error?.message || error);
-      const mapped = mapGeminiErrorResponse(error, 'Visual search analysis could not be completed. Please try again.');
-      return res.status(mapped.status).json(mapped.body);
-    }
-  });
 
   // Only the owner / manager upload tool uses this, so a visitor cannot spend the shop's AI quota
   app.post('/api/ai-classify-product', requireRole('owner', 'service'), checkAIRateLimit, async (req: any, res: any) => {
@@ -520,10 +444,8 @@ export function registerAiRoutes(app: any, deps: AiRoutesDeps): void {
       });
     } catch (error: any) {
       console.error('[ai-infer-size-chart] Gemini error:', error?.message || error);
-      return res.status(502).json({
-        ok: false,
-        error: error?.message || 'Gemini size chart inference failed.'
-      });
+      const mapped = mapGeminiErrorResponse(error, 'Gemini size chart inference failed.');
+      return res.status(mapped.status).json(mapped.body);
     }
   });
 

@@ -19,6 +19,7 @@ import { assignProductSlugs, resolveProductSlug } from './src/utils/productSlug.
 import { categorySlugFor, findCategoryBySlug } from './src/utils/categorySlug.ts';
 import { auditStoreSeo } from './src/utils/seoAudit.ts';
 import { collectProductImageCandidates } from './src/utils/productImage.ts';
+import { prioritizePromotionalItems } from './src/utils/pricing.ts';
 import {
   buildProductShareMeta,
   buildPublicProductPayload,
@@ -44,7 +45,6 @@ import {
 import { buildChartForClassification, type SizeAudience, type ChartGarmentType } from './src/utils/sizeChart.ts';
 import { cleanEmail, repairEmail } from './src/utils/email.ts';
 import { computePrice } from './src/utils/pricing.ts';
-import { HOME_THEMES } from './src/data/homeThemes.ts';
 import { createDriverStore, DRIVER_KEY_DIGITS, reloadDriverStores, hydrateDriverStores } from './src/server/driverKeys.ts';
 import { gzipMiddleware, writeRateLimiter, configureWriteRateLimiter } from './src/server/compress.ts';
 import { cspModeFrom, securityHeadersFor, parseCspReports } from './src/server/securityHeaders.ts';
@@ -223,6 +223,47 @@ if (
 }
 
 const app = express();
+// Express 4 does not catch rejected promises returned by async route handlers; forward them to next(err)
+// so unexpected async failures always reach opsErrorHandler instead of hanging client requests.
+const installExpressAsyncErrorGuard = (expressApp: any) => {
+  const wrapHandler = (fn: any): any => {
+    if (Array.isArray(fn)) return fn.map(wrapHandler);
+    if (typeof fn !== 'function' || fn.length === 4 || (fn as any).__asyncWrapped) return fn;
+    // Do not wrap Express sub-apps / routers (which expose .handle and .use)
+    if (typeof fn.handle === 'function' && typeof fn.use === 'function') return fn;
+    const wrapped = function (this: any, req: any, res: any, next: any) {
+      try {
+        const ret = fn.call(this, req, res, next);
+        if (ret && typeof ret.then === 'function') {
+          ret.catch((err: unknown) => {
+            if (typeof next === 'function') next(err);
+          });
+        }
+        return ret;
+      } catch (err) {
+        if (typeof next === 'function') {
+          next(err);
+          return;
+        }
+        throw err;
+      }
+    };
+    (wrapped as any).__asyncWrapped = true;
+    return wrapped;
+  };
+  for (const method of ['get', 'post', 'put', 'patch', 'delete', 'all', 'use'] as const) {
+    const orig = expressApp[method];
+    if (typeof orig !== 'function') continue;
+    expressApp[method] = function (this: any, ...args: any[]) {
+      // Preserve Express app.get('settingName') single-arg getter
+      if (method === 'get' && args.length === 1 && typeof args[0] === 'string') {
+        return orig.apply(this, args);
+      }
+      return orig.apply(this, args.map(wrapHandler));
+    };
+  }
+};
+installExpressAsyncErrorGuard(app);
 // Behind Google's proxy (AI Studio / Cloud Run) every visitor would otherwise look like the same IP, so one attacker could use up the
 // login and rate limits for everybody. Trust exactly one proxy hop (the last address Google's proxy added cannot be faked by a visitor).
 app.set('trust proxy', 1);
@@ -360,7 +401,7 @@ configureWriteRateLimiter({
 app.use('/api', writeRateLimiter(300)); // generous per-IP cap on orders/logins/uploads; reads are never limited
 
 // Payload limit: default 256 KB across API routes; only catalog/settings/backup/media upload routes accept up to 50 MB.
-const BIG_JSON_BODY = /^\/api\/(groups|settings|restore\/chunk|owner\/backup|visual-search|ai-classify-product|ai-infer-size-chart|customers\/me\/photo|v1\/integration\/(products|shop|orders\/[^/]+\/proof)|v1\/driver\/orders\/[^/]+\/proof)\b/;
+const BIG_JSON_BODY = /^\/api\/(groups|settings|restore\/chunk|owner\/backup|ai-classify-product|ai-infer-size-chart|customers\/me\/photo|v1\/integration\/(products|shop|orders\/[^/]+\/proof)|v1\/driver\/orders\/[^/]+\/proof)\b/;
 const smallJson = express.json({ limit: '256kb' });
 const bigJson = express.json({ limit: '50mb' });
 app.use((req, res, next) => (BIG_JSON_BODY.test(req.path) ? bigJson : smallJson)(req, res, next)); // exactly one parser per request
@@ -390,10 +431,13 @@ app.post('/api/csp-report', express.json({ type: () => true, limit: '20kb' }), (
 const SESSION_SECRET = process.env.SESSION_SECRET || (() => {
   const secretFile = path.join(DATA_DIR, '.session_secret');
   try {
-    if (fs.existsSync(secretFile)) return fs.readFileSync(secretFile, 'utf8').trim();
+    if (fs.existsSync(secretFile)) {
+      try { fs.chmodSync(secretFile, 0o600); } catch { /* best effort */ }
+      return fs.readFileSync(secretFile, 'utf8').trim();
+    }
     const sec = crypto.randomBytes(32).toString('hex');
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(secretFile, sec);
+    fs.writeFileSync(secretFile, sec, { mode: 0o600 });
     return sec;
   } catch {
     return crypto.randomBytes(32).toString('hex');
@@ -401,11 +445,19 @@ const SESSION_SECRET = process.env.SESSION_SECRET || (() => {
 })();
 app.use(cookieParser(SESSION_SECRET));
 
-// Cross-site request guard: a change that arrives with only the sign-in COOKIE (no Authorization header) from another website
+// Cross-site request guard: a change that arrives with only the sign-in COOKIE (no valid Authorization / API key header) from another website
 // is refused. The app's own pages send the same Origin as the server, so they are never affected.
 app.use((req, res, next) => {
   if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
-  if (/^Bearer /i.test(req.get('authorization') || '') || req.get('x-integration-key')) return next();
+  const authHdr = String(req.get('authorization') || '').trim();
+  const intKeyHdr = String(req.get('x-integration-key') || '').trim();
+  const bearerTok = /^Bearer\s+(.+)$/i.test(authHdr) ? authHdr.slice(7).trim() : '';
+  const hasValidHeaderAuth = Boolean(
+    (bearerTok && !bearerTok.startsWith('int_') && sessions.has(bearerTok)) ||
+    (intKeyHdr && (integrationRouter as any)?.hasValidApiKey?.(intKeyHdr)) ||
+    (bearerTok.startsWith('int_') && (integrationRouter as any)?.hasValidApiKey?.(bearerTok))
+  );
+  if (hasValidHeaderAuth) return next();
   if (!req.cookies?.[SESSION_COOKIE_NAME] && !req.signedCookies?.[SESSION_COOKIE_NAME]) return next(); // nothing to abuse
 
   const secFetchSite = String(req.get('sec-fetch-site') || '').trim().toLowerCase();
@@ -747,6 +799,89 @@ const IMG_EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg
 const IMG_MIME: Record<string, string> = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif' };
 const DATA_IMG = /^data:(image\/(?:jpeg|jpg|png|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/;
 
+const IMG_CDN_BASE_URL = (() => {
+  const raw = String(process.env.IMG_CDN_BASE_URL || '').trim().replace(/\/+$/, '');
+  return /^https?:\/\/[^/\s]+/i.test(raw) ? raw : '';
+})();
+
+const LQIP_DIR = path.join(DATA_DIR, 'img-lqip');
+const lqipCache = new Map<string, string>();
+const pendingLqipBuilds = new Map<string, Promise<string | null>>();
+
+const ensureLqipForImage = async (name: string, srcBuf?: Buffer): Promise<string | null> => {
+  const key = `/api/img/${name}`;
+  const cached = lqipCache.get(key);
+  if (cached) return cached;
+  const inflight = pendingLqipBuilds.get(name);
+  if (inflight) return inflight;
+
+  const task = (async () => {
+    try {
+      const stem = name.replace(/\.[^.]+$/, '');
+      const lqipFile = path.resolve(LQIP_DIR, `${stem}.webp.b64`);
+      const resolvedLqipDir = path.resolve(LQIP_DIR);
+      const isSafePath = lqipFile.startsWith(resolvedLqipDir + path.sep);
+      if (isSafePath && (await fileExistsAsync(lqipFile))) {
+        const stored = (await fs.promises.readFile(lqipFile, 'utf8')).trim();
+        if (stored.startsWith('data:image/webp;base64,')) {
+          lqipCache.set(key, stored);
+          return stored;
+        }
+      }
+      const buf = srcBuf || (await fs.promises.readFile(path.join(IMG_DIR, name)));
+      const tinyBuf = await sharp(buf)
+        .rotate()
+        .resize(20, 20, { fit: 'inside', withoutEnlargement: true })
+        .blur(1.2)
+        .webp({ quality: 28 })
+        .toBuffer();
+      const dataUri = `data:image/webp;base64,${tinyBuf.toString('base64')}`;
+      lqipCache.set(key, dataUri);
+      if (isSafePath) {
+        try {
+          await fs.promises.mkdir(LQIP_DIR, { recursive: true });
+          const tmpFile = `${lqipFile}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+          await fs.promises.writeFile(tmpFile, dataUri, 'utf8');
+          await fs.promises.rename(tmpFile, lqipFile);
+        } catch { /* non-fatal lqip cache error */ }
+      }
+      return dataUri;
+    } catch {
+      return null;
+    }
+  })().finally(() => {
+    pendingLqipBuilds.delete(name);
+  });
+
+  pendingLqipBuilds.set(name, task);
+  return task;
+};
+
+const prebuildSingleImageAssets = async (name: string, srcBuf: Buffer): Promise<void> => {
+  if (shuttingDown) return;
+  const thumbDir = path.join(DATA_DIR, 'img-thumbs');
+  const resolvedThumbDir = path.resolve(thumbDir);
+  const stem = name.replace(/\.[^.]+$/, '');
+  try {
+    await fs.promises.mkdir(thumbDir, { recursive: true });
+    for (const targetW of [320, 480] as const) {
+      if (shuttingDown) return;
+      const thumbFile = path.resolve(thumbDir, `${stem}-w${targetW}.webp`);
+      if (!thumbFile.startsWith(resolvedThumbDir + path.sep)) continue;
+      if (await fileExistsAsync(thumbFile)) continue;
+      const outBuf = await sharp(srcBuf)
+        .rotate()
+        .resize(targetW, targetW, { fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 82 })
+        .toBuffer();
+      const tmpFile = `${thumbFile}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+      await fs.promises.writeFile(tmpFile, outBuf);
+      await fs.promises.rename(tmpFile, thumbFile);
+    }
+    await ensureLqipForImage(name, srcBuf);
+  } catch { /* non-fatal background asset generation */ }
+};
+
 const savePhoto = (value: string): string => {
   if (value.length < 2000) return value;
   const m = DATA_IMG.exec(value);
@@ -762,6 +897,9 @@ const savePhoto = (value: string): string => {
       fs.renameSync(file + '.tmp', file);
     }
     trackPendingImageUpload(name, buf, m[1]);
+    setImmediate(() => {
+      void prebuildSingleImageAssets(name, buf).catch(() => {});
+    });
     return `/api/img/${name}`;
   } catch (e) {
     console.warn('Could not save photo file, keeping it inside the data:', e);
@@ -777,6 +915,7 @@ const externalizePhotos = (v: any): any => {
 };
 
 const pendingImgFetches = new Map<string, Promise<boolean>>();
+const pendingThumbBuilds = new Map<string, Promise<Buffer>>();
 const fileExistsAsync = (p: string): Promise<boolean> =>
   fs.promises.access(p, fs.constants.R_OK).then(() => true, () => false);
 
@@ -807,43 +946,227 @@ app.get('/api/img/:name', async (req, res) => {
   const rawW = Number(req.query.w || 0);
   const targetW = rawW > 0 ? (rawW <= 360 ? 320 : rawW <= 560 ? 480 : 800) : 0;
   const wantsWebp = targetW > 0 && /\bimage\/webp\b/i.test(String(req.headers.accept || ''));
+  const etag = `"img-${name}-${targetW || 'orig'}-${targetW > 0 ? (wantsWebp ? 'webp' : 'jpg') : 'raw'}"`;
+  const applyImmutableImgHeaders = (contentType: string, varyAccept: boolean) => {
+    res.set('Content-Type', contentType);
+    res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    res.set('CDN-Cache-Control', 'public, max-age=31536000, immutable');
+    res.set('Cloudflare-CDN-Cache-Control', 'public, max-age=31536000, immutable');
+    res.set('ETag', etag);
+    res.set('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.set('Access-Control-Allow-Origin', '*');
+    res.set('X-Content-Type-Options', 'nosniff');
+    if (varyAccept) res.set('Vary', 'Accept');
+  };
+  if (req.headers['if-none-match'] === etag) {
+    applyImmutableImgHeaders(
+      targetW > 0 ? (wantsWebp ? 'image/webp' : 'image/jpeg') : IMG_MIME[m[1]],
+      targetW > 0
+    );
+    return res.status(304).end();
+  }
   if (targetW > 0) {
     try {
       const thumbDir = path.join(DATA_DIR, 'img-thumbs');
       const extOut = wantsWebp ? 'webp' : 'jpg';
       const thumbName = `${name.replace(/\.[^.]+$/, '')}-w${targetW}.${extOut}`;
       const thumbFile = path.resolve(thumbDir, thumbName);
-      if (thumbFile.startsWith(path.resolve(thumbDir) + path.sep) && fs.existsSync(thumbFile)) {
-        res.set('Content-Type', wantsWebp ? 'image/webp' : 'image/jpeg');
-        res.set('Cache-Control', 'public, max-age=31536000, immutable');
-        res.set('Vary', 'Accept');
-        res.set('X-Content-Type-Options', 'nosniff');
+      const isSafeThumbPath = thumbFile.startsWith(path.resolve(thumbDir) + path.sep);
+      if (isSafeThumbPath && (await fileExistsAsync(thumbFile))) {
+        applyImmutableImgHeaders(wantsWebp ? 'image/webp' : 'image/jpeg', true);
         return res.sendFile(thumbFile);
       }
-      const srcBuf = await fs.promises.readFile(file);
-      const pipeline = sharp(srcBuf).rotate().resize(targetW, targetW, { fit: 'inside', withoutEnlargement: true });
-      const outBuf = wantsWebp
-        ? await pipeline.webp({ quality: 82 }).toBuffer()
-        : await pipeline.flatten({ background: '#ffffff' }).jpeg({ quality: 84, mozjpeg: true }).toBuffer();
-      try {
-        await fs.promises.mkdir(thumbDir, { recursive: true });
-        if (thumbFile.startsWith(path.resolve(thumbDir) + path.sep)) {
-          await fs.promises.writeFile(thumbFile + '.tmp', outBuf);
-          await fs.promises.rename(thumbFile + '.tmp', thumbFile);
-        }
-      } catch { /* non-fatal thumb cache error */ }
-      res.set('Content-Type', wantsWebp ? 'image/webp' : 'image/jpeg');
-      res.set('Cache-Control', 'public, max-age=31536000, immutable');
-      res.set('Vary', 'Accept');
-      res.set('X-Content-Type-Options', 'nosniff');
+      // Deduplicate concurrent cold-cache thumbnail builds so 100 simultaneous shoppers only invoke sharp once per image+size
+      let buildPromise = pendingThumbBuilds.get(thumbName);
+      if (!buildPromise) {
+        buildPromise = (async () => {
+          const srcBuf = await fs.promises.readFile(file);
+          const pipeline = sharp(srcBuf).rotate().resize(targetW, targetW, { fit: 'inside', withoutEnlargement: true });
+          const outBuf = wantsWebp
+            ? await pipeline.webp({ quality: 82 }).toBuffer()
+            : await pipeline.flatten({ background: '#ffffff' }).jpeg({ quality: 84, mozjpeg: true }).toBuffer();
+          if (isSafeThumbPath) {
+            try {
+              await fs.promises.mkdir(thumbDir, { recursive: true });
+              const tmpFile = `${thumbFile}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+              await fs.promises.writeFile(tmpFile, outBuf);
+              await fs.promises.rename(tmpFile, thumbFile);
+            } catch { /* non-fatal thumb cache error */ }
+          }
+          return outBuf;
+        })().finally(() => {
+          pendingThumbBuilds.delete(thumbName);
+        });
+        pendingThumbBuilds.set(thumbName, buildPromise);
+      }
+      const outBuf = await buildPromise;
+      applyImmutableImgHeaders(wantsWebp ? 'image/webp' : 'image/jpeg', true);
       return res.send(outBuf);
     } catch { /* fall through to original file */ }
   }
-  res.set('Content-Type', IMG_MIME[m[1]]);
-  res.set('Cache-Control', 'public, max-age=31536000, immutable');
-  res.set('X-Content-Type-Options', 'nosniff');
+  applyImmutableImgHeaders(IMG_MIME[m[1]], false);
   res.sendFile(file);
 });
+
+const collectCatalogLocalImageNames = (limit = 60): string[] => {
+  const seen = new Set<string>();
+  const addLocalImg = (url: unknown) => {
+    if (typeof url !== 'string') return;
+    const m = url.match(/^\/api\/img\/([a-f0-9]{16,64}\.(?:jpe?g|png|webp|gif))(?:[?#].*)?$/i);
+    if (m && !seen.has(m[1])) seen.add(m[1]);
+  };
+  const groups = Array.isArray(shared.groups) ? shared.groups : [];
+  for (const g of groups) {
+    if (!g || !Array.isArray(g.items)) continue;
+    for (const it of g.items) {
+      if (!it || it.hidden) continue;
+      addLocalImg(it.imageUrl);
+      if (Array.isArray(it.images) && it.images[0]) addLocalImg(it.images[0]);
+    }
+  }
+  const customCats = Array.isArray(shared.settings?.customCategories) ? shared.settings.customCategories : [];
+  for (const cat of customCats) {
+    addLocalImg(cat?.stickerUrl);
+    if (Array.isArray(cat?.subcategories)) {
+      for (const sub of cat.subcategories) addLocalImg(sub?.imageUrl);
+    }
+  }
+  return Array.from(seen).slice(0, limit);
+};
+
+let thumbWarmupRunning = false;
+const warmCatalogThumbnails = async (): Promise<void> => {
+  if (thumbWarmupRunning || shuttingDown) return;
+  thumbWarmupRunning = true;
+  try {
+    const thumbDir = path.join(DATA_DIR, 'img-thumbs');
+    const resolvedThumbDir = path.resolve(thumbDir);
+    const targets = collectCatalogLocalImageNames(60);
+    if (targets.length === 0) return;
+    await fs.promises.mkdir(thumbDir, { recursive: true });
+
+    for (const name of targets) {
+      if (shuttingDown) break;
+      const srcFile = path.join(IMG_DIR, name);
+      if (!(await fileExistsAsync(srcFile))) continue;
+      let srcBuf: Buffer | null = null;
+      const stem = name.replace(/\.[^.]+$/, '');
+
+      for (const targetW of [320, 480] as const) {
+        if (shuttingDown) break;
+        const thumbName = `${stem}-w${targetW}.webp`;
+        const thumbFile = path.resolve(thumbDir, thumbName);
+        if (!thumbFile.startsWith(resolvedThumbDir + path.sep)) continue;
+        if (await fileExistsAsync(thumbFile)) continue;
+        if (pendingThumbBuilds.has(thumbName)) continue;
+
+        try {
+          if (!srcBuf) srcBuf = await fs.promises.readFile(srcFile);
+          const outBuf = await sharp(srcBuf)
+            .rotate()
+            .resize(targetW, targetW, { fit: 'inside', withoutEnlargement: true })
+            .webp({ quality: 82 })
+            .toBuffer();
+          const tmpFile = `${thumbFile}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+          await fs.promises.writeFile(tmpFile, outBuf);
+          await fs.promises.rename(tmpFile, thumbFile);
+        } catch { /* non-fatal background warmup error */ }
+
+        await new Promise((r) => setImmediate(r));
+      }
+
+      if (!shuttingDown && !lqipCache.has(`/api/img/${name}`)) {
+        try {
+          if (!srcBuf) srcBuf = await fs.promises.readFile(srcFile);
+          await ensureLqipForImage(name, srcBuf);
+        } catch { /* non-fatal lqip warmup error */ }
+        await new Promise((r) => setImmediate(r));
+      }
+    }
+  } finally {
+    thumbWarmupRunning = false;
+  }
+};
+
+const stripPrivateGuestProductFields = (item: any) => {
+  if (!item || typeof item !== 'object') return item;
+  const { productCode: _pc, code: _c, internalCode: _ic, costPrice: _cp, supplierNotes: _sn, ...pub } = item;
+  if (Array.isArray(pub.comboParts)) {
+    pub.comboParts = pub.comboParts.map((part: any) => {
+      if (!part || typeof part !== 'object') return part;
+      const { productCode: _ppc, code: _pc2, costPrice: _pcp, ...pubPart } = part;
+      return pubPart;
+    });
+  }
+  return pub;
+};
+
+const publicGuestGroups = (groups: any[]): any[] => {
+  if (!Array.isArray(groups)) return [];
+  const out: any[] = [];
+  for (const g of groups) {
+    if (!g || g.hidden || !Array.isArray(g.items)) continue;
+    const visibleItems = g.items
+      .filter((it: any) => it && !it.hidden)
+      .map(stripPrivateGuestProductFields);
+    if (visibleItems.length > 0) {
+      out.push({ ...g, items: visibleItems });
+    }
+  }
+  return out;
+};
+
+const escapeJsonForScriptTag = (rawJson: string): string =>
+  rawJson
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+
+const injectBootDataIntoHtml = (html: string, req: express.Request): { html: string; authenticated: boolean } => {
+  try {
+    const session = getSessionFromRequest(req);
+    const role = session?.role || 'customer';
+    const isStaff = Boolean(session && (role === 'owner' || role === 'service'));
+    const rawGroups = Array.isArray(shared.groups) ? shared.groups : [];
+    const bootGroups = session ? rawGroups : publicGuestGroups(rawGroups);
+    const lqipMap: Record<string, string> = {};
+    for (const name of collectCatalogLocalImageNames(60)) {
+      const key = `/api/img/${name}`;
+      const uri = lqipCache.get(key);
+      if (uri) lqipMap[key] = uri;
+    }
+    const payload: Record<string, any> = {
+      authenticated: Boolean(session),
+      sv: Number(shared.sv) || 0,
+      settings: publicSettings(shared.settings || {}, Boolean(session && role === 'owner'), isStaff),
+      groups: bootGroups,
+      lqip: lqipMap,
+      ...(IMG_CDN_BASE_URL ? { imgCdnBase: IMG_CDN_BASE_URL } : {})
+    };
+    if (session) {
+      payload.gv = Number(shared.gv) || 0;
+      try {
+        payload.gh = crypto
+          .createHash('sha1')
+          .update(JSON.stringify(rawGroups))
+          .digest('hex')
+          .slice(0, 12);
+      } catch {
+        payload.gh = String(payload.gv);
+      }
+    }
+    const safeJson = escapeJsonForScriptTag(JSON.stringify(payload));
+    const scriptTag = `<script id="np-boot-data" type="application/json">${safeJson}</script>`;
+    const nextHtml = html.includes('</head>')
+      ? html.replace('</head>', `${scriptTag}\n</head>`)
+      : `${scriptTag}\n${html}`;
+    return { html: nextHtml, authenticated: Boolean(session) };
+  } catch {
+    return { html, authenticated: false };
+  }
+};
 
 const supabaseProfilePhotoVersions = new Map<string, number>();
 let integrationHydrator: ((hyd: any) => void) | null = null;
@@ -1036,37 +1359,48 @@ function getSessionFromRequest(req: express.Request): ServerSession | null {
   if (injected) return injected as ServerSession;
   const viaKey = apiKeySessionFor(req);
   if (viaKey) return viaKey;
-  let token = req.cookies?.[SESSION_COOKIE_NAME];
-  if (!token) {
-    const authHeader = req.header('authorization');
-    if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
-      token = authHeader.slice(7).trim();
-    }
+
+  const candidates: string[] = [];
+  const authHeader = req.header('authorization');
+  if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
+    const b = authHeader.slice(7).trim();
+    if (b && !b.startsWith('int_')) candidates.push(b);
   }
-  if (!token) return null;
-  const sess = sessions.get(token);
-  if (!sess) return null;
-  if (sess.expiresAt < Date.now()) {
-    sessions.delete(token);
-    persistSessions();
-    return null;
-  }
-  if (sess.role === 'customer') {
-    const acct = sess.customerNumber
-      ? findCustomerByNumber(sess.customerNumber)
-      : null;
-    if (!acct || isCustomerBlacklisted(acct)) {
-      if (acct && isCustomerBlacklisted(acct)) {
-        const bl = getBlacklistInfo({ acct });
-        blacklistedTokenInfo.set(token, { at: Date.now(), reason: bl.reason });
-        persistBlacklistedTokens();
-      }
+  const cookieTok =
+    typeof req.cookies?.[SESSION_COOKIE_NAME] === 'string'
+      ? req.cookies[SESSION_COOKIE_NAME].trim()
+      : '';
+  if (cookieTok && !candidates.includes(cookieTok)) candidates.push(cookieTok);
+
+  for (const token of candidates) {
+    const sess = sessions.get(token);
+    if (!sess) continue;
+    if (sess.expiresAt < Date.now()) {
       sessions.delete(token);
       persistSessions();
-      return null;
+      continue;
     }
+    if (sess.role === 'customer') {
+      const acct = sess.customerNumber
+        ? findCustomerByNumber(sess.customerNumber)
+        : null;
+      if (!acct || isCustomerBlacklisted(acct)) {
+        if (acct && isCustomerBlacklisted(acct)) {
+          const bl = getBlacklistInfo({ acct });
+          blacklistedTokenInfo.set(token, { at: Date.now(), reason: bl.reason });
+          persistBlacklistedTokens();
+          sessions.delete(token);
+          persistSessions();
+          return null;
+        }
+        sessions.delete(token);
+        persistSessions();
+        continue;
+      }
+    }
+    return sess;
   }
-  return sess;
+  return null;
 }
 
 // SECRET_SETTING_KEYS, publicSettings, and publicCustomer are imported from src/server/storeHelpers.ts
@@ -1284,11 +1618,20 @@ const deviceInfoOf = (req: express.Request) => ({
   deviceId: cleanDeviceId(req.get('x-device-id')),
   modelHint: String(req.get('x-device-model') || '').replace(/[^\x20-\x7E]/g, '').trim().slice(0, 80)
 });
-/** the address the owner is using right now (the e-mail link must open the same site) */
+/** the address the owner is using right now (the e-mail link must open the same site — never an untrusted third-party Origin) */
 const originOf = (req: express.Request): string => {
+  const canonical = resolvePublicOrigin(req);
   const o = String(req.get('origin') || '').trim();
-  if (/^https:\/\/[A-Za-z0-9.-]+(:\d+)?$/.test(o)) return o;
-  return `https://${String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim()}`;
+  if (/^https?:\/\/[A-Za-z0-9.-]+(:\d+)?$/.test(o)) {
+    try {
+      const originUrl = new URL(o);
+      const canonicalUrl = new URL(canonical);
+      if (originUrl.host.toLowerCase() === canonicalUrl.host.toLowerCase()) {
+        return `${canonicalUrl.protocol}//${canonicalUrl.host}`;
+      }
+    } catch { /* fall through to canonical origin */ }
+  }
+  return canonical;
 };
 // Customer Hub: a sign-in from a device this customer has not used before is e-mailed to the account's e-mail (the first device is silent)
 const customerDevices = createCustomerDevices(path.join(DATA_DIR, 'customer_devices.json'));
@@ -1374,7 +1717,7 @@ setInterval(() => {
 }, 60 * 1000);
 
 const nudgeSentinelNow = () => nudgeSentinel(); // (nudgeSentinel is set further down, once the cloud copy system exists)
-const authRouteDeps: Record<string, any> = { digitsOf, guardIds, loginGuard, lockedReply, getCredentials, shared, samePhone, nudgeSentinelNow, noteHubSignIn, createSession, setSessionCookie, getSessionFromRequest, sessions, persistSessions, clearSessionCookie, wasReplaced, wasBlacklistedReason, publicCustomer, emailVerificationCodes, noteWrongCode, requireRole, saveCredentials, persistShared, isCustomerBlacklisted, getBlacklistInfo, blacklistedTokenInfo, persistBlacklistedTokens, BLACKLIST_BLOCK_MSG, requireNotBlacklisted, findCustomerByNumber, ownerApprovals, ownerBackupCodes, knownDevices, ownerApprovalEnabled, deviceInfoOf, originOf, enqueueOwnerMail, cleanShopName, describeDevice };
+const authRouteDeps: Record<string, any> = { digitsOf, guardIds, loginGuard, lockedReply, getCredentials, shared, samePhone, nudgeSentinelNow, noteHubSignIn, createSession, setSessionCookie, getSessionFromRequest, sessions, persistSessions, clearSessionCookie, wasReplaced, wasBlacklistedReason, publicCustomer, emailVerificationCodes, codeCheckBlocked, noteWrongCode, requireRole, saveCredentials, persistShared, isCustomerBlacklisted, getBlacklistInfo, blacklistedTokenInfo, persistBlacklistedTokens, BLACKLIST_BLOCK_MSG, requireNotBlacklisted, findCustomerByNumber, ownerApprovals, ownerBackupCodes, knownDevices, ownerApprovalEnabled, deviceInfoOf, originOf, enqueueOwnerMail, cleanShopName, describeDevice };
 registerAuthRoutes(app, authRouteDeps);
 registerOwnerApprovalRoutes(app, authRouteDeps);
 
@@ -1625,7 +1968,7 @@ Object.assign(authRouteDeps, {
   findCustomerByPhone,
   findCustomerByEmail
 });
-registerCustomerAccountRoutes(app, { noteCustomerSignIn, guardIds, loginGuard, accountPinGuard, lockedReply, isNepalMobile, customerCodes, codeProblem, shared, samePhone, flushShared, flushSharedAsync, pushCustomerNow, createSession, setSessionCookie, clearSessionCookie, publicCustomer, digitsOf, nudgeSentinelNow, customerAcctOfSession, ipMayAskForCode, mailCustomerCode, getSessionFromRequest, isPhoneBlacklisted, isEmailBlacklisted, isCustomerBlacklisted, getBlacklistInfo, BLACKLIST_BLOCK_MSG, findCustomerByNumber, findCustomerByPhone, findCustomerByEmail, invalidateCustomerIndex });
+registerCustomerAccountRoutes(app, { noteCustomerSignIn, guardIds, loginGuard, accountPinGuard, lockedReply, isNepalMobile, customerCodes, codeProblem, shared, samePhone, flushShared, flushSharedAsync, pushCustomerNow, createSession, setSessionCookie, clearSessionCookie, publicCustomer, digitsOf, nudgeSentinelNow, customerAcctOfSession, ipMayAskForCode, mailCustomerCode, getSessionFromRequest, isPhoneBlacklisted, isEmailBlacklisted, isCustomerBlacklisted, getBlacklistInfo, BLACKLIST_BLOCK_MSG, findCustomerByNumber, findCustomerByPhone, findCustomerByEmail, invalidateCustomerIndex, broadcastRealtimeSync, sessions, persistSessions });
 
 registerPushRoutes(app, { requireRole, getSessionFromRequest, shared });
 registerProfilePhotoRoutes(app, { getSessionFromRequest, photoStore, profilePhotoVersionMap: supabaseProfilePhotoVersions, shared, broadcastRealtimeSync, cloudPhotos: () => (durableRef as any)?.profilePhotos || null });
@@ -1771,7 +2114,6 @@ app.get('/api/sync/stream', (req, res) => {
   }
 
   let closed = false;
-  let heartbeat: NodeJS.Timeout | null = null;
   const client: SseClient = {
     res,
     role,
@@ -1781,10 +2123,6 @@ app.get('/api/sync/stream', (req, res) => {
   const closeClient = () => {
     if (closed) return;
     closed = true;
-    if (heartbeat) {
-      clearInterval(heartbeat);
-      heartbeat = null;
-    }
     sseClients.delete(client);
     try { res.end(); } catch { /* ignore */ }
   };
@@ -1798,30 +2136,34 @@ app.get('/api/sync/stream', (req, res) => {
     'X-Accel-Buffering': 'no'
   });
 
-  res.write(`data: ${JSON.stringify({ type: 'connected', gv: shared.gv, sv: shared.sv, ov: shared.ov })}\n\n: ${SSE_PAD}\n\n`);
+  res.write(`data: ${JSON.stringify({ type: 'connected', gv: role === 'guest' ? -1 : shared.gv, sv: shared.sv, ov: role === 'guest' ? -1 : shared.ov })}\n\n: ${SSE_PAD}\n\n`);
   try { (res as any).flushHeaders?.(); } catch { /* nothing to flush */ }
   sseClients.add(client);
-
-  heartbeat = setInterval(() => {
-    if (client.sessionToken && !client.sessionToken.startsWith('api:') && !sessions.has(client.sessionToken)) {
-      closeClient();
-      return;
-    }
-    try {
-      res.write(': keepalive\n\n');
-    } catch {
-      closeClient();
-    }
-  }, 15000);
 
   req.on('close', closeClient);
 });
 
+// Single shared O(1) SSE heartbeat timer instead of one setInterval per connected shopper
+setInterval(() => {
+  if (sseClients.size === 0) return;
+  for (const client of [...sseClients]) {
+    if (client.sessionToken && !client.sessionToken.startsWith('api:') && !sessions.has(client.sessionToken)) {
+      client.close?.();
+      continue;
+    }
+    try {
+      client.res.write(': keepalive\n\n');
+    } catch {
+      client.close?.();
+    }
+  }
+}, 25_000).unref?.();
+
 // Data Synchronization (Enforces role-based order and settings isolation)
 // ---- Customers online right now ----
-// A signed-in customer's open shop page pings every 20 s. Someone counts as online while a tab pinged in the last 75 s
+// A signed-in customer's open shop page pings every 45 s. Someone counts as online while a tab pinged in the last 120 s
 // (a closed tab sends "leave"; a phone that lost signal simply times out). Nothing here is saved: a restart starts at zero.
-const PRESENCE_TTL_MS = 75_000;
+const PRESENCE_TTL_MS = 120_000;
 const presence = new Map<string, { since: number; lastSeen: number; tabs: Map<string, number> }>();
 const prunePresence = () => {
   const now = Date.now();
@@ -1882,7 +2224,7 @@ const requireSignedIn = (req: express.Request, res: express.Response, next: expr
   next();
 };
 
-registerAiRoutes(app, { requireSignedIn, checkAIRateLimit, parseAndValidateImage, requireRole, shared });
+registerAiRoutes(app, { checkAIRateLimit, parseAndValidateImage, requireRole, shared });
 
 registerPromoRoutes(app, { requireRole, requireSignedIn, getSessionFromRequest, shared, flushShared, flushSharedAsync, broadcastRealtimeSync, findCustomerByNumber });
 
@@ -2789,7 +3131,7 @@ let cachedStorefrontBanner: { key: string; buffer: Buffer } | null = null;
 app.get('/api/og/storefront.jpg', async (_req, res) => {
   await ensureSupabaseHydrated();
   const productsCount = countProducts(shared.groups as any[]);
-  const cacheKey = `${shared.sv}:${productsCount}:${String(shared.settings?.shopName || '')}:${String(shared.settings?.homeBannerUrl || '')}`;
+  const cacheKey = `logo-v4:${shared.sv}:${productsCount}:${String(shared.settings?.shopName || '')}:${String(shared.settings?.homeBannerUrl || '')}`;
   try {
     if (!cachedStorefrontBanner || cachedStorefrontBanner.key !== cacheKey) {
       const buf = await renderStorefrontOgBanner({
@@ -2807,7 +3149,7 @@ app.get('/api/og/storefront.jpg', async (_req, res) => {
       cachedStorefrontBanner = { key: cacheKey, buffer: buf };
     }
     res.setHeader('Content-Type', 'image/jpeg');
-    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('Cache-Control', 'public, max-age=1800');
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     return res.send(cachedStorefrontBanner.buffer);
@@ -2840,7 +3182,7 @@ app.get('/api/og/category-image/:slug', async (req, res) => {
     }
   }
   res.set('Cache-Control', 'public, max-age=1800');
-  return res.redirect(302, '/api/og/storefront.jpg');
+  return res.redirect(302, '/api/og/storefront.jpg?v=4');
 });
 
 // Public category catalog payload for `/category/:slug` landing pages (no auth required, excludes internal codes)
@@ -2866,19 +3208,23 @@ app.get('/api/public/categories/:slug', async (req, res) => {
       ? matched.sort((a, b) => Date.parse(String(b.product?.createdAt || 0)) - Date.parse(String(a.product?.createdAt || 0))).slice(0, 48)
       : matched;
 
-  const products = ordered.map(({ product, group, slug }) => {
-    const pub = buildPublicProductPayload({
-      product,
-      group,
-      canonicalSlug: slug,
-      settings: shared.settings
-    });
-    const rating = ratings[String(product.id)];
-    return {
-      ...pub,
-      ...(rating ? { ratingAvg: rating.avg, ratingCount: rating.count } : {})
-    };
-  });
+  const products = prioritizePromotionalItems(
+    ordered.map(({ product, group, slug }) => {
+      const pub = buildPublicProductPayload({
+        product,
+        group,
+        canonicalSlug: slug,
+        settings: shared.settings
+      });
+      const rating = ratings[String(product.id)];
+      return {
+        ...pub,
+        ...(rating ? { ratingAvg: rating.avg, ratingCount: rating.count } : {})
+      };
+    }),
+    (p) => Boolean(p.onSale),
+    (p) => Boolean(p.isOutOfStock)
+  );
 
   return res.set('Cache-Control', 'no-cache').json({
     ok: true,
@@ -2933,7 +3279,7 @@ app.get('/api/owner/seo/audit', requireRole('owner'), async (req, res) => {
       llmsTxt: `${origin}/llms.txt`,
       sitemap: `${origin}/sitemap.xml`,
       shoppingFeed: `${origin}/feeds/google-shopping.xml`,
-      storefrontOg: `${origin}/api/og/storefront.jpg`
+      storefrontOg: `${origin}/api/og/storefront.jpg?v=4`
     },
     report
   });
@@ -2943,6 +3289,32 @@ app.get('/api/owner/seo/audit', requireRole('owner'), async (req, res) => {
 async function startServer() {
   let viteInstance: any = null;
   let vitePromise: Promise<any> | null = null;
+  const getOrStartVite = (): Promise<any> => {
+    if (viteInstance) return Promise.resolve(viteInstance);
+    if (!vitePromise) {
+      vitePromise = import('vite')
+        .then(({ createServer: createViteServer }) =>
+          createViteServer({
+            server: {
+              middlewareMode: true,
+              hmr: false,
+              ws: false
+            },
+            appType: 'spa',
+          })
+        )
+        .then((v) => {
+          viteInstance = v;
+          return v;
+        })
+        .catch((err) => {
+          console.error('Vite initialization error:', err);
+          vitePromise = null;
+          throw err;
+        });
+    }
+    return vitePromise;
+  };
 
   const distDir = path.resolve(__dirname, 'dist');
   const distAssetsDir = path.resolve(distDir, 'assets');
@@ -3012,7 +3384,7 @@ async function startServer() {
   const renderHtmlTemplate = async (req: express.Request, htmlContent: string): Promise<string> => {
     // Only invoke vite.transformIndexHtml when serving raw unbundled index.html that references /src/main.tsx
     if (process.env.NODE_ENV !== 'production' && htmlContent.includes('/src/main.tsx')) {
-      const vite = viteInstance || (vitePromise ? await vitePromise : null);
+      const vite = await getOrStartVite().catch(() => null);
       if (vite && typeof vite.transformIndexHtml === 'function') {
         return await vite.transformIndexHtml(req.originalUrl, htmlContent);
       }
@@ -3081,10 +3453,12 @@ async function startServer() {
         groups: (shared.groups as any[]) || [],
         feedback: shared.feedback || []
       });
-      const finalHtml = await renderHtmlTemplate(req, htmlWithSeo);
+      const booted = injectBootDataIntoHtml(htmlWithSeo, req);
+      const finalHtml = await renderHtmlTemplate(req, booted.html);
       res.status(200);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Vary', 'Cookie');
+      res.setHeader('Cache-Control', booted.authenticated ? 'no-store' : 'no-cache');
       return res.send(finalHtml);
     } catch (err) {
       return next(err);
@@ -3210,30 +3584,93 @@ async function startServer() {
     return res.sendFile(path.join(swDir, 'sw.js'));
   });
 
+  app.get('/favicon.ico', (_req, res) => {
+    const iconDir = process.env.NODE_ENV !== 'production' ? path.resolve(__dirname, 'public') : distDir;
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.sendFile(path.join(iconDir, 'favicon.ico'));
+  });
+
+  app.get('/brand-favicon.ico', (_req, res) => {
+    const iconDir = process.env.NODE_ENV !== 'production' ? path.resolve(__dirname, 'public') : distDir;
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.sendFile(path.join(iconDir, 'brand-favicon.ico'));
+  });
+
+  app.get('/manifest.webmanifest', (_req, res) => {
+    const manDir = process.env.NODE_ENV !== 'production' ? path.resolve(__dirname, 'public') : distDir;
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.sendFile(path.join(manDir, 'manifest.webmanifest'));
+  });
+
+  // Stream /guide/*.mp4 in <=2 MiB HTTP 206 chunks when browsers request open-ended ranges (Range: bytes=0-),
+  // ensuring instant mobile playback startup, smooth seeking, and full compatibility with Cloud Run's 32 MiB proxy limit.
+  const createGuideVideoRangeMiddleware = (guideDir: string): express.RequestHandler => (req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+    const rel = req.path.replace(/^\/+/, '');
+    if (!rel || !/\.mp4$/i.test(rel) || rel.includes('..') || rel.includes('\\')) return next();
+    const candidate = path.resolve(guideDir, rel);
+    if (!candidate.startsWith(guideDir + path.sep)) return next();
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(candidate);
+      if (!stat.isFile()) return next();
+    } catch {
+      return next();
+    }
+    const rangeHeader = req.headers.range;
+    if (!rangeHeader || !rangeHeader.startsWith('bytes=')) return next();
+
+    const fileSize = stat.size;
+    const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+    if (!match) return next();
+
+    const MAX_CHUNK_BYTES = 2 * 1024 * 1024; // 2 MiB per chunk
+    let start = match[1] ? Number.parseInt(match[1], 10) : 0;
+    let end = match[2] ? Number.parseInt(match[2], 10) : Math.min(fileSize - 1, start + MAX_CHUNK_BYTES - 1);
+    if (!match[1] && match[2]) {
+      const suffixLen = Number.parseInt(match[2], 10);
+      start = Math.max(0, fileSize - suffixLen);
+      end = fileSize - 1;
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= fileSize || end < start) {
+      res.status(416).setHeader('Content-Range', `bytes */${fileSize}`);
+      return res.end();
+    }
+    end = Math.min(end, fileSize - 1, start + MAX_CHUNK_BYTES - 1);
+    const chunkSize = end - start + 1;
+
+    res.status(206);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Length', String(chunkSize));
+    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    if (req.method === 'HEAD') return res.end();
+
+    const stream = fs.createReadStream(candidate, { start, end });
+    stream.on('error', () => {
+      if (!res.headersSent) res.status(500).end();
+      else res.destroy();
+    });
+    req.on('close', () => {
+      if (!stream.destroyed) stream.destroy();
+    });
+    stream.pipe(res);
+  };
+
   if (process.env.NODE_ENV !== 'production') {
     const publicDir = path.resolve(__dirname, 'public');
     app.use(staticGzip(distDir));
-    app.use('/assets', express.static(distAssetsDir, { maxAge: '1y', immutable: true }));
     app.use('/assets', express.static(path.join(publicDir, 'assets'), { maxAge: '1d', immutable: false }));
-    app.use('/guide', express.static(path.join(publicDir, 'guide'), { maxAge: '1h', immutable: false }));
-    app.get('/favicon.ico', (_req, res) => res.sendFile(path.join(publicDir, 'favicon.ico'), { maxAge: '1d' }));
-    app.get('/manifest.webmanifest', (_req, res) => res.sendFile(path.join(publicDir, 'manifest.webmanifest'), { maxAge: '1h' }));
-    app.get('/theme-init.js', (_req, res) => res.sendFile(path.join(publicDir, 'theme-init.js'), { maxAge: '1h' }));
-    vitePromise = import('vite').then(({ createServer: createViteServer }) =>
-      createViteServer({
-        server: {
-          middlewareMode: true,
-          hmr: false,
-          ws: false
-        },
-        appType: 'spa',
-      })
-    ).then((v) => {
-      viteInstance = v;
-      return v;
-    });
-    // Prevent unhandled rejection before the first request arrives
-    vitePromise.catch((err) => console.error('Vite initialization error:', err));
+    app.use('/assets', express.static(distAssetsDir, { maxAge: '1y', immutable: true }));
+    app.use('/guide', createGuideVideoRangeMiddleware(path.join(publicDir, 'guide')));
+    app.use('/guide', express.static(path.join(publicDir, 'guide'), { maxAge: '1d', immutable: false }));
+    app.get('/theme-init.js', (_req, res) => res.sendFile(path.join(publicDir, 'theme-init.js'), { maxAge: '1d' }));
+    app.use(express.static(distDir, { maxAge: '1h', index: false }));
+
+    const isViteDevPath = (p: string): boolean =>
+      p.startsWith('/src/') || p.startsWith('/@') || p.startsWith('/node_modules/');
+
     const vite = {
       middlewares: (req: express.Request, res: express.Response, next: express.NextFunction) => {
         if ((req.method === 'GET' || req.method === 'HEAD') && req.path.startsWith('/assets/')) {
@@ -3257,12 +3694,27 @@ async function startServer() {
             return res.status(404).set('Cache-Control', 'no-store').end();
           }
         }
+        // Only boot Vite dev server on demand when dist/ is missing or a raw Vite dev module path is requested.
+        // Keeping Vite lazy eliminates heavy CPU/RAM spikes on server boot when dist/ is already built.
+        if (hasBuiltDist() && !isViteDevPath(req.path)) {
+          if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+          if (req.path.startsWith('/api/')) return next();
+          const baseHtml = getBaseHtmlTemplate();
+          const notFoundHtml = injectNotFoundSeoIntoHtml({
+            templateHtml: baseHtml,
+            settings: shared.settings
+          });
+          res.status(404).setHeader('Content-Type', 'text/html; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache');
+          return res.send(notFoundHtml);
+        }
         if (viteInstance) return viteInstance.middlewares(req, res, next);
-        return vitePromise!.then((v) => v.middlewares(req, res, next)).catch(next);
+        return getOrStartVite().then((v) => v.middlewares(req, res, next)).catch(next);
       }
     };
     app.use(vite.middlewares);
   } else {
+    app.use('/guide', createGuideVideoRangeMiddleware(path.join(distDir, 'guide')));
     app.use(staticGzip(distDir));
     app.use(express.static(distDir, { maxAge: '1h' }));
     app.use('/assets', (req, res, next) => {
@@ -3280,7 +3732,7 @@ async function startServer() {
       }
       return res.status(404).set('Cache-Control', 'no-store').end();
     });
-    app.get('*', async (req, res, next) => {
+    app.get('/{*splat}', async (req, res, next) => {
       try {
         await ensureSupabaseHydrated();
         const baseHtml = getBaseHtmlTemplate();
@@ -3294,9 +3746,11 @@ async function startServer() {
             groups: (shared.groups as any[]) || [],
             feedback: shared.feedback || []
           });
+          const booted = injectBootDataIntoHtml(html, req);
           res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8');
-          res.setHeader('Cache-Control', 'no-cache');
-          return res.send(html);
+          res.setHeader('Vary', 'Cookie');
+          res.setHeader('Cache-Control', booted.authenticated ? 'no-store' : 'no-cache');
+          return res.send(booted.html);
         }
         // Return genuine HTTP 404 + noindex for unknown paths to prevent Google Search Console soft-404s
         const notFoundHtml = injectNotFoundSeoIntoHtml({
@@ -3322,6 +3776,7 @@ async function startServer() {
     console.log(`> Server ready on port ${port}`);
     setTimeout(() => {
       void startSupabaseInit().finally(() => {
+        void warmCatalogThumbnails().catch(() => {});
         // Automated non-destructive restore drill after boot hydration (never touches live data)
         void runSupabaseBackupDrill(shared, {
           includeCloudParity: false,
@@ -3329,6 +3784,9 @@ async function startServer() {
         }).catch((err) => console.warn('[backup-drill] startup drill warning:', err?.message || err));
       });
     }, 300).unref();
+    setTimeout(() => {
+      void warmCatalogThumbnails().catch(() => {});
+    }, 1500).unref();
     // Periodic daily restore + Supabase parity verification drill
     setInterval(() => {
       void runSupabaseBackupDrill(shared, {

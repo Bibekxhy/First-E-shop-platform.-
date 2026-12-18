@@ -27,11 +27,30 @@ import {
   FileText,
   Trash2,
   ChevronRight,
+  ChevronDown,
   TrendingUp,
   Activity,
   Layers,
-  X
+  X,
+  ArrowUpDown,
+  Clock,
+  ArrowDownNarrowWide,
+  ArrowUpWideNarrow,
+  ArrowDownAZ,
+  Check,
+  CheckSquare
 } from 'lucide-react';
+import { useInputDissolveClear } from '../hooks/useInputDissolveClear';
+import {
+  HoldConfirmButton,
+  MagneticSegmentedControl,
+  RollingNumber
+} from './CraftMotionPrimitives';
+import {
+  CARD_COLLAPSE_EVENT,
+  pushCraftToast,
+  recordModalOrigin
+} from '../utils/craftMotion';
 import { OwnerBottomNav } from './OwnerBottomNav';
 import { ApparelCategory, GenderMode, ProductItem } from '../types/store';
 import { getCategoryById, itemCategoryId, itemMatchesCategory, itemMatchesSubcategory } from '../data/categories';
@@ -76,6 +95,7 @@ export const OwnerHubPortal: React.FC = () => {
     setZoomedImage,
     allCategories,
     updateItem,
+    deleteItem,
     resetTotalSales,
     restockProduct,
     customerLiveStats,
@@ -131,6 +151,7 @@ export const OwnerHubPortal: React.FC = () => {
   }, [isOwnerLoggedIn]);
 
   const [ownerIdInput, setOwnerIdInput] = useState('');
+  const ownerIdInputRef = useRef<HTMLInputElement | null>(null);
   const [salesRange, setSalesRange] = usePersistedState<SalesRange>('own_sales', 'all', (v) => ['all', 'month', 'today'].includes(String(v)));
   // money of completed orders the server already deleted (24 hour rule); asked again whenever the orders change
   const [saleLines, setSaleLines] = useState<SaleLine[]>([]);
@@ -167,25 +188,31 @@ export const OwnerHubPortal: React.FC = () => {
   useEffect(() => {
     let live = true;
     let retry = 0;
-    const run = async () => {
+    let lastLedgerAt = 0;
+    const run = async (force = false) => {
+      if (isRateLimited()) return;
+      const now = Date.now();
+      if (!force && now - lastLedgerAt < 12_000) return;
+      lastLedgerAt = now;
       try {
         let tok: string | null = null; try { tok = sessionStorage.getItem('np_session_token'); } catch { /* ignore */ }
         const r = await fetch('/api/sales/ledger', { headers: tok ? { Authorization: `Bearer ${tok}` } : {}, credentials: 'include', cache: 'no-store' });
+        if (r.status === 429) { noteRateLimit(r); return; }
         const d = await r.json().catch(() => ({}));
         if (live && r.ok && d?.ok && Array.isArray(d.ledger)) { setSaleLines(d.ledger); return; }
         throw new Error('ledger not loaded');
       } catch {
         // keep the last numbers and ask again soon (a slow phone or a short rate limit must not leave the total short)
-        if (live && retry++ < 3) window.setTimeout(() => { if (live) void run(); }, 4000 * retry);
+        if (live && !isRateLimited() && retry++ < 3) window.setTimeout(() => { if (live) void run(true); }, 4500 * retry);
       }
     };
-    loadLedger.current = () => { retry = 0; void run(); };
-    void run();
+    loadLedger.current = () => { retry = 0; void run(true); };
+    const startTimer = window.setTimeout(() => { if (live) void run(true); }, 350);
     // also when the owner comes back to the app / every minute while it is open, so the total never stays behind
-    const onVisible = () => { if (document.visibilityState === 'visible') loadLedger.current(); };
+    const onVisible = () => { if (document.visibilityState === 'visible') void run(); };
     document.addEventListener('visibilitychange', onVisible);
     const timer = window.setInterval(onVisible, 60_000);
-    return () => { live = false; document.removeEventListener('visibilitychange', onVisible); window.clearInterval(timer); };
+    return () => { live = false; window.clearTimeout(startTimer); document.removeEventListener('visibilitychange', onVisible); window.clearInterval(timer); };
   }, [orders.length, completedNow, salesResetAt]);
   // completed orders the 24 hour rule just removed: counted from memory until the ledger above has been fetched again
   const seenSales = useRef<Map<string, SaleLine>>(new Map());
@@ -225,7 +252,7 @@ export const OwnerHubPortal: React.FC = () => {
     const check = async (force = false) => {
       if (isRateLimited()) return;
       const now = Date.now();
-      if (!force && now - lastHealthAt < 8_000) return;
+      if (!force && now - lastHealthAt < 15_000) return;
       lastHealthAt = now;
       try {
         const t = sessionStorage.getItem('np_session_token');
@@ -252,18 +279,17 @@ export const OwnerHubPortal: React.FC = () => {
     const onFocusOrVisible = () => {
       if (document.visibilityState === 'visible') void check();
     };
-    void check(true);
+    const initTimer = window.setTimeout(() => { if (!stop) void check(true); }, 850);
     const id = window.setInterval(() => {
       if (document.visibilityState === 'visible') void check();
     }, 60_000);
     window.addEventListener('np-ops-updated', onOpsUpdated);
-    window.addEventListener('focus', onFocusOrVisible);
     document.addEventListener('visibilitychange', onFocusOrVisible);
     return () => {
       stop = true;
+      window.clearTimeout(initTimer);
       window.clearInterval(id);
       window.removeEventListener('np-ops-updated', onOpsUpdated);
-      window.removeEventListener('focus', onFocusOrVisible);
       document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
   }, [isOwnerLoggedIn]);
@@ -312,7 +338,7 @@ export const OwnerHubPortal: React.FC = () => {
     const fetchLiveCustomers = async (force = false) => {
       if (isRateLimited()) return;
       const now = Date.now();
-      if (!force && now - lastLiveAt < 5_000) return;
+      if (!force && now - lastLiveAt < 12_000) return;
       lastLiveAt = now;
       try {
         let tok: string | null = null;
@@ -344,28 +370,86 @@ export const OwnerHubPortal: React.FC = () => {
     };
     const onPresence = () => { if (document.visibilityState === 'visible') void fetchLiveCustomers(); };
     const onVisible = () => { if (document.visibilityState === 'visible') void fetchLiveCustomers(); };
-    void fetchLiveCustomers(true);
+    const initTimer = window.setTimeout(() => { if (!stop) void fetchLiveCustomers(true); }, 1350);
     // Live polling while visible (plus debounced SSE triggers via np-presence-updated)
     const id = window.setInterval(() => {
       if (document.visibilityState === 'visible') void fetchLiveCustomers();
-    }, 25_000);
+    }, 30_000);
     window.addEventListener('np-presence-updated', onPresence);
-    window.addEventListener('focus', onVisible);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       stop = true;
+      window.clearTimeout(initTimer);
       window.clearInterval(id);
       window.removeEventListener('np-presence-updated', onPresence);
-      window.removeEventListener('focus', onVisible);
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [isOwnerLoggedIn]);
   const [authError, setAuthError] = useState('');
+  const [authErrorShakeTick, setAuthErrorShakeTick] = useState(0);
   const [searchQuery, setSearchQuery] = usePersistedState<string>('own_q', '', (v) => typeof v === 'string');
+  const [searchErrorShakeTick, setSearchErrorShakeTick] = useState(0);
+  const [searchNoMatchFlash, setSearchNoMatchFlash] = useState(false);
+  const searchNoMatchTimerRef = useRef<number | null>(null);
+
+  const searchDissolve = useInputDissolveClear({
+    value: searchQuery,
+    onClear: () => {
+      setSearchQuery('');
+      setSearchNoMatchFlash(false);
+    },
+    inputRef: catalogSearchRef
+  });
+
+  const ownerIdDissolve = useInputDissolveClear({
+    value: ownerIdInput,
+    onClear: () => {
+      setOwnerIdInput('');
+      setAuthError('');
+    },
+    inputRef: ownerIdInputRef
+  });
+
+  useEffect(() => {
+    return () => {
+      if (searchNoMatchTimerRef.current !== null) window.clearTimeout(searchNoMatchTimerRef.current);
+    };
+  }, []);
+
+  const [catalogSort, setCatalogSort] = usePersistedState<'default' | 'newest' | 'price_asc' | 'price_desc' | 'name_asc'>(
+    'own_sort',
+    'default',
+    (v) => ['default', 'newest', 'price_asc', 'price_desc', 'name_asc'].includes(String(v))
+  );
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const sortMenuWrapRef = useRef<HTMLDivElement | null>(null);
+  const sortMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!sortMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (sortMenuWrapRef.current && e.target instanceof Node && !sortMenuWrapRef.current.contains(e.target)) {
+        setSortMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSortMenuOpen(false);
+        sortMenuTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [sortMenuOpen]);
+
   const [qrProduct, setQrProduct] = useState<any>(null);
   const [cardMenuFor, setCardMenuFor] = useState<string | null>(null); // product id whose 3-dot menu is open
   // Menu is fixed-positioned and clamped to the viewport so it can never be cut off at a screen edge.
-  const [cardMenuPos, setCardMenuPos] = useState<{ top: number; left: number } | null>(null);
+  const [cardMenuPos, setCardMenuPos] = useState<{ top: number; left: number; placement: 'top' | 'bottom' } | null>(null);
   const cardMenuElRef = useRef<HTMLDivElement | null>(null);
   const cardMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
 
@@ -415,17 +499,58 @@ export const OwnerHubPortal: React.FC = () => {
   }, [cardMenuFor]);
   const [detailsProduct, setDetailsProduct] = useState<ProductItem | null>(null); // product code/name popup (owner only)
   const [stockTargetProduct, setStockTargetProduct] = useState<ProductItem | null>(null); // product pending Out of Stock / Restock confirmation
-  const [stockToastMessage, setStockToastMessage] = useState<string | null>(null); // temporary toast feedback
-  const stockToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [restockQtyInput, setRestockQtyInput] = useState<string>(''); // optional limited stock count (empty = unlimited)
   const showStockToast = (msg: string) => {
-    if (stockToastTimerRef.current) clearTimeout(stockToastTimerRef.current);
-    setStockToastMessage(msg);
-    stockToastTimerRef.current = setTimeout(() => {
-      stockToastTimerRef.current = null;
-      setStockToastMessage(null);
-    }, 3500);
+    pushCraftToast({
+      title: 'Inventory updated',
+      message: msg,
+      tone: 'success'
+    });
   };
-  useEffect(() => () => { if (stockToastTimerRef.current) clearTimeout(stockToastTimerRef.current); }, []);
+
+  // Card Collapse & Reflow (#5) + Bulk Select Floating Action Bar (#7) + Directional Tab Drift (#15)
+  const [collapsingIds, setCollapsingIds] = useState<Set<string>>(() => new Set());
+  const [bulkSelectMode, setBulkSelectMode] = useState(false);
+  const [selectedBulkIds, setSelectedBulkIds] = useState<Set<string>>(() => new Set());
+  const [gridDriftDir, setGridDriftDir] = useState<'left' | 'right' | null>(null);
+  const [gridDriftTick, setGridDriftTick] = useState(0);
+
+  useEffect(() => {
+    const onCollapse = (e: Event) => {
+      const id = (e as CustomEvent<{ productId?: string }>)?.detail?.productId;
+      if (!id) return;
+      setCollapsingIds((prev) => {
+        const next = new Set(prev);
+        next.add(id);
+        return next;
+      });
+      window.setTimeout(() => {
+        setCollapsingIds((prev) => {
+          if (!prev.has(id)) return prev;
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      }, 650);
+    };
+    window.addEventListener(CARD_COLLAPSE_EVENT, onCollapse);
+    return () => window.removeEventListener(CARD_COLLAPSE_EVENT, onCollapse);
+  }, []);
+
+  const triggerGridDrift = (dir: 'left' | 'right') => {
+    setGridDriftDir(dir);
+    setGridDriftTick((t) => t + 1);
+  };
+
+  const toggleBulkCard = (id: string) => {
+    setSelectedBulkIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
   const [categoryFilter, setCategoryFilter] = usePersistedState<ApparelCategory | 'all'>('own_cat', 'all', (v) => typeof v === 'string');
   const [genderFilter, setGenderFilter] = usePersistedState<GenderMode | 'all'>('own_gender', 'all', (v) => typeof v === 'string');
   const [subcategoryFilter, setSubcategoryFilter] = usePersistedState<string>('own_sub', 'all', (v) => typeof v === 'string');
@@ -533,18 +658,32 @@ export const OwnerHubPortal: React.FC = () => {
 
     return matchesCat && matchesSub && matchesGen && matchesQuery && matchesStock;
   });
-  if (categoryFilter === 'new_arrivals') {
+  const itemEffectivePrice = (p: ProductItem) =>
+    isCombo(p) ? comboTotal(p.comboParts) || p.price : p.price;
+  if (catalogSort === 'newest' || (catalogSort === 'default' && categoryFilter === 'new_arrivals')) {
     const stamp = (p: ProductItem) => new Date(p.createdAt || 0).getTime() || 0;
     filteredProducts.sort((x, y) => stamp(y) - stamp(x));
+  } else if (catalogSort === 'price_asc') {
+    filteredProducts.sort((x, y) => itemEffectivePrice(x) - itemEffectivePrice(y));
+  } else if (catalogSort === 'price_desc') {
+    filteredProducts.sort((x, y) => itemEffectivePrice(y) - itemEffectivePrice(x));
+  } else if (catalogSort === 'name_asc') {
+    filteredProducts.sort((x, y) => x.name.localeCompare(y.name, undefined, { sensitivity: 'base' }));
   }
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
+    if (!ownerIdInput.trim() || !passwordInput.trim()) {
+      setAuthError('Please enter both your Owner ID and Password.');
+      setAuthErrorShakeTick((n) => n + 1);
+      return;
+    }
     const res = await loginOwner(passwordInput, ownerIdInput);
     if (res.pending) { setOwnerPending(res.pending); return; }
     if (!res.success) {
       setAuthError(res.error || 'Incorrect Owner ID or Password. Please verify your credentials.');
+      setAuthErrorShakeTick((n) => n + 1);
     } else {
       setAuthError('');
       setPasswordInput('');
@@ -580,10 +719,16 @@ export const OwnerHubPortal: React.FC = () => {
               }}
             />
           ) : (
-          <form onSubmit={handleLogin} autoComplete="off" className="space-y-4 text-left">
+          <form onSubmit={handleLogin} noValidate autoComplete="off" className="space-y-4 text-left">
             {authError && (
-              <div className="p-3 text-xs font-medium text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 rounded-xl">
-                {authError}
+              <div
+                key={`owner-auth-err-${authErrorShakeTick}`}
+                role="alert"
+                data-testid="owner-login-error-banner"
+                className="np-owner-error-shake p-3 text-xs font-medium text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 rounded-xl flex items-start gap-2"
+              >
+                <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{authError}</span>
               </div>
             )}
 
@@ -591,12 +736,17 @@ export const OwnerHubPortal: React.FC = () => {
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 Owner ID
               </label>
-              <div className="relative">
+              <div
+                key={`owner-id-wrap-${authError ? authErrorShakeTick : 0}`}
+                className={`relative ${authError ? 'np-owner-error-shake' : ''}`}
+              >
                 <input
+                  ref={ownerIdInputRef}
                   type="text"
                   required
                   value={ownerIdInput}
                   onChange={(e) => {
+                    ownerIdDissolve.cancelDissolve();
                     setOwnerIdInput(e.target.value);
                     setAuthError('');
                   }}
@@ -605,10 +755,35 @@ export const OwnerHubPortal: React.FC = () => {
                   autoCapitalize="none"
                   spellCheck={false}
                   data-lpignore="true"
-                  placeholder="Enter Owner ID"
-                  className="w-full h-10 px-3 pl-9 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600 text-slate-900 dark:text-white font-mono"
+                  placeholder={ownerIdDissolve.dissolvingText ? '' : 'Enter Owner ID'}
+                  aria-invalid={Boolean(authError)}
+                  className={`w-full h-10 px-3 pl-9 pr-9 text-sm bg-slate-50 dark:bg-slate-800 border rounded-xl focus:outline-none focus:ring-2 text-slate-900 dark:text-white font-mono transition-colors ${
+                    authError
+                      ? 'border-rose-400 dark:border-rose-500/80 focus:ring-rose-500/25 focus:border-rose-500'
+                      : 'border-slate-200 dark:border-slate-700 focus:ring-emerald-600/30 focus:border-emerald-600'
+                  }`}
                 />
+                {ownerIdDissolve.dissolvingText && (
+                  <span
+                    aria-hidden="true"
+                    className="np-input-dissolve-ghost pointer-events-none select-none absolute inset-y-0 left-9 right-9 flex items-center text-sm font-mono text-slate-900 dark:text-white truncate"
+                  >
+                    {ownerIdDissolve.dissolvingText}
+                  </span>
+                )}
                 <User className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
+                {(ownerIdInput || ownerIdDissolve.isClearing) && (
+                  <button
+                    type="button"
+                    onClick={ownerIdDissolve.triggerClear}
+                    aria-label="Clear Owner ID"
+                    className={`absolute right-2.5 top-2 w-6 h-6 rounded-md flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700/70 cursor-pointer transition-colors ${
+                      ownerIdDissolve.isClearing ? 'np-clear-btn-dissolve pointer-events-none' : 'np-clear-btn-in'
+                    }`}
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -616,7 +791,10 @@ export const OwnerHubPortal: React.FC = () => {
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 Owner Password
               </label>
-              <div className="relative">
+              <div
+                key={`owner-pw-wrap-${authError ? authErrorShakeTick : 0}`}
+                className={`relative ${authError ? 'np-owner-error-shake' : ''}`}
+              >
                 <input
                   type={showPassword ? 'text' : 'password'}
                   required
@@ -628,7 +806,12 @@ export const OwnerHubPortal: React.FC = () => {
                   autoComplete="new-password"
                   data-lpignore="true"
                   placeholder="Enter owner password"
-                  className="w-full h-10 px-3 pl-9 pr-10 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600 text-slate-900 dark:text-white"
+                  aria-invalid={Boolean(authError)}
+                  className={`w-full h-10 px-3 pl-9 pr-10 text-sm bg-slate-50 dark:bg-slate-800 border rounded-xl focus:outline-none focus:ring-2 text-slate-900 dark:text-white transition-colors ${
+                    authError
+                      ? 'border-rose-400 dark:border-rose-500/80 focus:ring-rose-500/25 focus:border-rose-500'
+                      : 'border-slate-200 dark:border-slate-700 focus:ring-emerald-600/30 focus:border-emerald-600'
+                  }`}
                 />
                 <Lock className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
                 <button
@@ -697,6 +880,7 @@ export const OwnerHubPortal: React.FC = () => {
     genderFilter !== 'all' ||
     subcategoryFilter !== 'all' ||
     stockFilter !== 'all' ||
+    catalogSort !== 'default' ||
     searchQuery.trim().length > 0;
 
   return (
@@ -710,7 +894,8 @@ export const OwnerHubPortal: React.FC = () => {
           {/* Tier 1: Unified KPI Strip (Total Sales + 4 Live Store Metrics separated by crisp hairlines) */}
           {(() => {
             const range = salesRange === 'today' ? 'Today' : salesRange === 'month' ? 'This month' : 'All time';
-            const amount = totalSales(orders, salesRange, new Date(), allSaleLines, salesResetAt).amount.toLocaleString('en-IN');
+            const rawAmount = totalSales(orders, salesRange, new Date(), allSaleLines, salesResetAt).amount;
+            const amount = rawAmount.toLocaleString('en-IN');
             const size = amount.length <= 8 ? 'text-2xl sm:text-[26px]' : amount.length <= 11 ? 'text-xl sm:text-2xl' : 'text-lg sm:text-xl';
             return (
               <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80 dark:divide-slate-800">
@@ -732,7 +917,7 @@ export const OwnerHubPortal: React.FC = () => {
                     </span>
                     <span className={`mt-1.5 block ${size} font-extrabold font-mono tabular-nums leading-none whitespace-nowrap overflow-hidden text-ellipsis text-slate-900 dark:text-white`}>
                       <span className="text-xs sm:text-sm font-bold text-emerald-700 dark:text-emerald-400 mr-1">Rs.</span>
-                      {amount}
+                      <RollingNumber value={rawAmount} format={(n) => Math.round(n).toLocaleString('en-IN')} />
                     </span>
                   </button>
                   <button
@@ -747,7 +932,7 @@ export const OwnerHubPortal: React.FC = () => {
                   </button>
                 </div>
 
-                {/* 4 Live Store Counters (clean tabular numbers without decorative icon clutter) */}
+                {/* 4 Live Store Counters (rolling odometer tabular numerals) */}
                 <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 divide-x divide-y sm:divide-y-0 divide-slate-200/80 dark:divide-slate-800">
                   {/* Products */}
                   <div className="px-3.5 py-3 flex flex-col justify-between gap-1.5 min-w-0">
@@ -755,7 +940,7 @@ export const OwnerHubPortal: React.FC = () => {
                       Products
                     </span>
                     <span className="text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white leading-none">
-                      {allProducts.length.toLocaleString('en-IN')}
+                      <RollingNumber value={allProducts.length} format={(n) => Math.round(n).toLocaleString('en-IN')} />
                     </span>
                   </div>
 
@@ -765,7 +950,7 @@ export const OwnerHubPortal: React.FC = () => {
                       Categories
                     </span>
                     <span className="text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white leading-none">
-                      {ownerCategories.length}
+                      <RollingNumber value={ownerCategories.length} />
                     </span>
                   </div>
 
@@ -785,7 +970,7 @@ export const OwnerHubPortal: React.FC = () => {
                     </div>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-lg sm:text-xl font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-300 leading-none">
-                        {liveCustomers.activeCustomers.toLocaleString('en-IN')}
+                        <RollingNumber value={liveCustomers.activeCustomers} format={(n) => Math.round(n).toLocaleString('en-IN')} />
                       </span>
                       <button
                         type="button"
@@ -808,7 +993,7 @@ export const OwnerHubPortal: React.FC = () => {
                       className="text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white leading-none"
                       data-testid="total-registered-customers"
                     >
-                      {liveCustomers.totalRegisteredCustomers.toLocaleString('en-IN')}
+                      <RollingNumber value={liveCustomers.totalRegisteredCustomers} format={(n) => Math.round(n).toLocaleString('en-IN')} />
                     </span>
                   </div>
                 </div>
@@ -963,59 +1148,41 @@ export const OwnerHubPortal: React.FC = () => {
 
         {/* ================= 2. CATALOG WORKSPACE TOOLBAR ================= */}
         <div ref={catalogSectionRef} id="owner-catalog-section" className="space-y-3">
-          {/* Catalog Header + Live Count + Quick Stock Filter */}
+          {/* Catalog Header + Live Count + Magnetic Sliding Stock Filter */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
             <div className="flex items-baseline gap-2 min-w-0">
               <h2 className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-white">
                 Catalog
               </h2>
               <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
-                {filteredProducts.length.toLocaleString('en-IN')} of {allProducts.length.toLocaleString('en-IN')} items
+                <RollingNumber value={filteredProducts.length} format={(n) => Math.round(n).toLocaleString('en-IN')} /> of{' '}
+                <RollingNumber value={allProducts.length} format={(n) => Math.round(n).toLocaleString('en-IN')} /> items
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              {(stockCounts.outOfStock > 0 || stockCounts.lowStock > 0 || stockFilter !== 'all') && (
-                <div role="group" aria-label="Filter by stock status" className="inline-flex items-center gap-1 flex-wrap">
-                  {(
-                    [
-                      { id: 'all', label: 'All Stock', count: stockCounts.all, show: true },
-                      { id: 'in_stock', label: 'In Stock', count: stockCounts.inStock, show: true },
-                      { id: 'low_stock', label: 'Low Stock', count: stockCounts.lowStock, show: stockCounts.lowStock > 0 || stockFilter === 'low_stock' },
-                      { id: 'out_of_stock', label: 'Out of Stock', count: stockCounts.outOfStock, show: stockCounts.outOfStock > 0 || stockFilter === 'out_of_stock' }
-                    ] as const
-                  )
-                    .filter((opt) => opt.show)
-                    .map((opt) => {
-                      const active = stockFilter === opt.id;
-                      const toneCls = active
-                        ? opt.id === 'out_of_stock'
-                          ? 'bg-rose-600 text-white border-rose-600'
-                          : opt.id === 'low_stock'
-                            ? 'bg-amber-600 text-white border-amber-600'
-                            : 'bg-slate-900 dark:bg-emerald-600 text-white border-slate-900 dark:border-emerald-600'
-                        : opt.id === 'out_of_stock'
-                          ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-900/70 hover:bg-rose-100 dark:hover:bg-rose-950/70'
-                          : opt.id === 'low_stock'
-                            ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-900/70 hover:bg-amber-100 dark:hover:bg-amber-950/70'
-                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800';
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          aria-pressed={active}
-                          data-testid={`owner-stock-filter-${opt.id}`}
-                          onClick={() => setStockFilter(opt.id)}
-                          className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${toneCls}`}
-                        >
-                          <span>{opt.label}</span>
-                          {opt.id !== 'all' && (
-                            <span className="font-mono tabular-nums opacity-90">{opt.count}</span>
-                          )}
-                        </button>
-                      );
-                    })}
-                </div>
-              )}
+              {(() => {
+                const stockOptions = [
+                  { id: 'all' as const, label: 'All Stock', tone: 'neutral' as const, testId: 'owner-stock-filter-all', show: true },
+                  { id: 'in_stock' as const, label: 'In Stock', count: stockCounts.inStock, tone: 'emerald' as const, testId: 'owner-stock-filter-in_stock', show: true },
+                  { id: 'low_stock' as const, label: 'Low Stock', count: stockCounts.lowStock, tone: 'amber' as const, testId: 'owner-stock-filter-low_stock', show: stockCounts.lowStock > 0 || stockFilter === 'low_stock' },
+                  { id: 'out_of_stock' as const, label: 'Out of Stock', count: stockCounts.outOfStock, tone: 'rose' as const, testId: 'owner-stock-filter-out_of_stock', show: stockCounts.outOfStock > 0 || stockFilter === 'out_of_stock' }
+                ].filter((o) => o.show);
+
+                return (
+                  <MagneticSegmentedControl
+                    options={stockOptions}
+                    value={stockFilter}
+                    onChange={(next) => {
+                      const prevIdx = stockOptions.findIndex((o) => o.id === stockFilter);
+                      const nextIdx = stockOptions.findIndex((o) => o.id === next);
+                      if (nextIdx !== prevIdx) triggerGridDrift(nextIdx > prevIdx ? 'right' : 'left');
+                      setStockFilter(next);
+                    }}
+                    ariaLabel="Filter by stock status"
+                    dataTestId="owner-stock-segmented"
+                  />
+                );
+              })()}
               {hasActiveCatalogFilter && (
                 <button
                   type="button"
@@ -1024,7 +1191,8 @@ export const OwnerHubPortal: React.FC = () => {
                     setGenderFilter('all');
                     setSubcategoryFilter('all');
                     setStockFilter('all');
-                    setSearchQuery('');
+                    setCatalogSort('default');
+                    if (searchQuery) searchDissolve.triggerClear();
                   }}
                   className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer whitespace-nowrap ml-1"
                 >
@@ -1034,23 +1202,70 @@ export const OwnerHubPortal: React.FC = () => {
             </div>
           </div>
 
-          {/* Search Bar + Gender Segmented Filter */}
+          {/* Search Bar (with Dissolve Clear & Empty-Match Error Shake) + Sort Morph Dropdown + Gender Segmented Filter */}
           <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
-            <div className="flex-1 bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl px-3.5 h-10 flex items-center gap-2.5 shadow-2xs focus-within:ring-2 focus-within:ring-emerald-600/20 focus-within:border-emerald-500">
-              <Search className="w-4 h-4 text-slate-400 shrink-0" />
-              <input
-                ref={catalogSearchRef}
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search products, codes, categories, or keywords..."
-                className="w-full bg-transparent text-xs sm:text-sm font-medium text-slate-900 dark:text-white placeholder:text-slate-400 outline-none"
+            <div
+              key={`owner-search-box-${searchErrorShakeTick}`}
+              data-testid="owner-catalog-search-box"
+              className={`flex-1 bg-white dark:bg-slate-900 border rounded-xl px-3.5 h-10 flex items-center gap-2.5 shadow-2xs transition-colors ${
+                searchNoMatchFlash
+                  ? 'np-owner-error-shake border-rose-400 dark:border-rose-500/80 ring-2 ring-rose-500/20'
+                  : 'border-slate-200/90 dark:border-slate-800 focus-within:ring-2 focus-within:ring-emerald-600/20 focus-within:border-emerald-500'
+              }`}
+            >
+              <Search
+                className={`w-4 h-4 shrink-0 transition-colors ${
+                  searchNoMatchFlash ? 'text-rose-500 dark:text-rose-400' : 'text-slate-400'
+                }`}
               />
-              {searchQuery ? (
+              <div className="relative flex-1 min-w-0 h-full flex items-center">
+                <input
+                  ref={catalogSearchRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    searchDissolve.cancelDissolve();
+                    setSearchNoMatchFlash(false);
+                    setSearchQuery(e.target.value);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && searchQuery.trim().length > 0 && filteredProducts.length === 0) {
+                      e.preventDefault();
+                      setSearchNoMatchFlash(true);
+                      setSearchErrorShakeTick((n) => n + 1);
+                      if (searchNoMatchTimerRef.current !== null) window.clearTimeout(searchNoMatchTimerRef.current);
+                      searchNoMatchTimerRef.current = window.setTimeout(() => {
+                        searchNoMatchTimerRef.current = null;
+                        setSearchNoMatchFlash(false);
+                      }, 750);
+                    } else if (e.key === 'Escape' && searchQuery) {
+                      e.preventDefault();
+                      searchDissolve.triggerClear();
+                    }
+                  }}
+                  placeholder={searchDissolve.dissolvingText ? '' : 'Search products, codes, categories, or keywords...'}
+                  aria-invalid={searchNoMatchFlash}
+                  data-testid="owner-catalog-search-input"
+                  className="w-full bg-transparent text-xs sm:text-sm font-medium text-slate-900 dark:text-white placeholder:text-slate-400 outline-none"
+                />
+                {searchDissolve.dissolvingText && (
+                  <span
+                    aria-hidden="true"
+                    data-testid="owner-search-dissolve-ghost"
+                    className="np-input-dissolve-ghost pointer-events-none select-none absolute inset-0 flex items-center text-xs sm:text-sm font-medium text-slate-900 dark:text-white truncate"
+                  >
+                    {searchDissolve.dissolvingText}
+                  </span>
+                )}
+              </div>
+              {searchQuery || searchDissolve.isClearing ? (
                 <button
                   type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-md cursor-pointer transition-colors"
+                  onClick={searchDissolve.triggerClear}
+                  data-testid="owner-search-clear-btn"
+                  className={`text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 p-1.5 rounded-lg cursor-pointer transition-colors shrink-0 ${
+                    searchDissolve.isClearing ? 'np-clear-btn-dissolve pointer-events-none' : 'np-clear-btn-in'
+                  }`}
                   aria-label="Clear search"
                 >
                   <X className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1066,33 +1281,147 @@ export const OwnerHubPortal: React.FC = () => {
               )}
             </div>
 
-            <div
-              role="group"
-              aria-label="Filter catalog by gender"
-              className="grid grid-cols-4 lg:inline-flex items-center p-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-2xs shrink-0"
-            >
-              {([
-                { id: 'all', label: 'All' },
-                { id: 'men', label: 'Men' },
-                { id: 'women', label: 'Women' },
-                { id: 'unisex', label: 'Unisex' }
-              ] as const).map((opt) => {
-                const active = genderFilter === opt.id;
+            <div className="flex items-center gap-2 shrink-0">
+              {/* Catalog Sort Drop-Down Menu Morph with Icon */}
+              {(() => {
+                const sortOptions = [
+                  { id: 'default' as const, label: 'Default order', short: 'Sort', Icon: ArrowUpDown },
+                  { id: 'newest' as const, label: 'Newest first', short: 'Newest', Icon: Clock },
+                  { id: 'price_asc' as const, label: 'Price: Low to High', short: 'Price ↑', Icon: ArrowDownNarrowWide },
+                  { id: 'price_desc' as const, label: 'Price: High to Low', short: 'Price ↓', Icon: ArrowUpWideNarrow },
+                  { id: 'name_asc' as const, label: 'Name: A to Z', short: 'A–Z', Icon: ArrowDownAZ }
+                ];
+                const activeSort = sortOptions.find((o) => o.id === catalogSort) || sortOptions[0];
+                const ActiveSortIcon = activeSort.Icon;
                 return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setGenderFilter(opt.id)}
-                    className={`h-8 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                      active
-                        ? 'bg-emerald-700 dark:bg-emerald-600 text-white shadow-2xs'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
+                  <div ref={sortMenuWrapRef} className="relative shrink-0">
+                    <button
+                      ref={sortMenuTriggerRef}
+                      type="button"
+                      onClick={() => setSortMenuOpen((o) => !o)}
+                      aria-haspopup="menu"
+                      aria-expanded={sortMenuOpen}
+                      aria-label={`Sort catalog: ${activeSort.label}`}
+                      data-testid="owner-sort-menu-trigger"
+                      className={`h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 shadow-2xs cursor-pointer transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/35 ${
+                        sortMenuOpen
+                          ? 'bg-slate-900 dark:bg-emerald-600 text-white border-slate-900 dark:border-emerald-600'
+                          : catalogSort !== 'default'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/80 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/70'
+                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200/90 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <span className="np-morph-icon-stack w-3.5 h-3.5 shrink-0" aria-hidden="true">
+                        <ActiveSortIcon
+                          className={`np-morph-icon-layer w-3.5 h-3.5 ${
+                            sortMenuOpen ? 'opacity-0 scale-50 -rotate-90' : 'opacity-100 scale-100 rotate-0'
+                          }`}
+                        />
+                        <X
+                          className={`np-morph-icon-layer w-3.5 h-3.5 absolute inset-0 ${
+                            sortMenuOpen ? 'opacity-100 scale-100 rotate-0' : 'opacity-0 scale-50 rotate-90'
+                          }`}
+                        />
+                      </span>
+                      <span>{activeSort.short}</span>
+                      <ChevronDown
+                        className={`np-morph-icon-layer w-3.5 h-3.5 shrink-0 ${
+                          sortMenuOpen ? 'rotate-180 opacity-90' : 'rotate-0 opacity-65'
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </button>
+
+                    {sortMenuOpen && (
+                      <div
+                        role="menu"
+                        aria-label="Sort catalog items"
+                        data-testid="owner-sort-menu"
+                        className="np-menu-morph-down absolute right-0 sm:left-0 lg:left-auto lg:right-0 top-[calc(100%+6px)] z-40 w-52 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700/90 shadow-xl p-1.5 space-y-0.5"
+                      >
+                        {sortOptions.map((opt, idx) => {
+                          const OptIcon = opt.Icon;
+                          const isSelected = catalogSort === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={isSelected}
+                              style={{ '--menu-idx': idx } as React.CSSProperties}
+                              onClick={() => {
+                                setCatalogSort(opt.id);
+                                setSortMenuOpen(false);
+                              }}
+                              className={`np-menu-morph-item w-full min-h-[38px] px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition-colors whitespace-nowrap ${
+                                isSelected
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <span className="inline-flex items-center gap-2 min-w-0">
+                                <OptIcon
+                                  className={`w-3.5 h-3.5 shrink-0 ${
+                                    isSelected ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                <span className="truncate">{opt.label}</span>
+                              </span>
+                              {isSelected && <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 );
-              })}
+              })()}
+
+              {/* Bulk Select Mode Toggle */}
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkSelectMode((m) => {
+                    if (m) setSelectedBulkIds(new Set());
+                    return !m;
+                  });
+                }}
+                aria-pressed={bulkSelectMode}
+                data-testid="owner-bulk-select-toggle"
+                className={`h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  bulkSelectMode
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200/90 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <CheckSquare className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{bulkSelectMode ? 'Done' : 'Select'}</span>
+              </button>
+
+              {(() => {
+                const genderOpts = [
+                  { id: 'all' as const, label: 'All', tone: 'emerald' as const },
+                  { id: 'men' as const, label: 'Men', tone: 'emerald' as const },
+                  { id: 'women' as const, label: 'Women', tone: 'emerald' as const },
+                  { id: 'unisex' as const, label: 'Unisex', tone: 'emerald' as const }
+                ];
+                return (
+                  <MagneticSegmentedControl
+                    options={genderOpts}
+                    value={genderFilter}
+                    onChange={(next) => {
+                      const prevIdx = genderOpts.findIndex((o) => o.id === genderFilter);
+                      const nextIdx = genderOpts.findIndex((o) => o.id === next);
+                      if (nextIdx !== prevIdx) triggerGridDrift(nextIdx > prevIdx ? 'right' : 'left');
+                      setGenderFilter(next);
+                    }}
+                    ariaLabel="Filter catalog by gender"
+                    dataTestId="owner-gender-segmented"
+                    className="flex-1 lg:flex-initial bg-white dark:bg-slate-900 shadow-2xs"
+                  />
+                );
+              })()}
             </div>
           </div>
 
@@ -1106,7 +1435,12 @@ export const OwnerHubPortal: React.FC = () => {
                   key={`own-tab-${tab.id}-${idx}`}
                   type="button"
                   data-cat-active={isActive ? 'true' : undefined}
-                  onClick={() => { setCategoryFilter(tab.id as any); setSubcategoryFilter('all'); }}
+                  onClick={() => {
+                    const prevIdx = allCategoryTabs.findIndex((t) => t.id === categoryFilter);
+                    if (idx !== prevIdx) triggerGridDrift(idx > prevIdx ? 'right' : 'left');
+                    setCategoryFilter(tab.id as any);
+                    setSubcategoryFilter('all');
+                  }}
                   className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 sm:gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                     isActive
                       ? 'bg-emerald-700 dark:bg-emerald-600 text-white shadow-xs'
@@ -1204,7 +1538,8 @@ export const OwnerHubPortal: React.FC = () => {
                 setGenderFilter('all');
                 setSubcategoryFilter('all');
                 setStockFilter('all');
-                setSearchQuery('');
+                setCatalogSort('default');
+                if (searchQuery) searchDissolve.triggerClear();
               }}
               className="h-9 px-4 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
             >
@@ -1212,7 +1547,16 @@ export const OwnerHubPortal: React.FC = () => {
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-1.5 sm:gap-3">
+          <div
+            key={`owner-grid-${gridDriftTick}`}
+            className={`grid grid-cols-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-1.5 sm:gap-3 ${
+              gridDriftDir === 'right'
+                ? 'np-tab-drift-right'
+                : gridDriftDir === 'left'
+                  ? 'np-tab-drift-left'
+                  : ''
+            }`}
+          >
             {filteredProducts.map((product, idx) => {
               const parentGroup = groups.find(
                 (g) => g.id === product.groupId || g.items.some((it) => it.id === product.id)
@@ -1232,21 +1576,49 @@ export const OwnerHubPortal: React.FC = () => {
               const additionalCount = !isSingleItem && allImages.length > 1 ? allImages.length - 1 : 0;
 
               const isJustSaved = recentlySavedId === product.id;
+              const isCollapsing = collapsingIds.has(product.id);
+              const isBulkSelected = selectedBulkIds.has(product.id);
 
               return (
                 <div
                   key={`own-prod-${product.id}-${idx}`}
+                  onClick={bulkSelectMode ? () => toggleBulkCard(product.id) : undefined}
                   onAnimationEnd={(e) => {
                     if (e.target === e.currentTarget && e.animationName === 'ownerCardSavedGlow') {
                       setRecentlySavedId(null);
                     }
                   }}
                   className={`bg-white dark:bg-slate-900 rounded-xl sm:rounded-2xl p-1.5 sm:p-2.5 border shadow-2xs flex flex-col justify-between min-w-0 hover:border-slate-300 dark:hover:border-slate-700 transition-colors group relative overflow-hidden ${
-                    isJustSaved
-                      ? 'owner-card-saved-flash border-emerald-500 z-10'
-                      : 'border-slate-200/90 dark:border-slate-800'
+                    bulkSelectMode ? 'cursor-pointer select-none' : ''
+                  } ${
+                    isCollapsing
+                      ? 'np-card-collapse-out'
+                      : isBulkSelected
+                        ? 'np-card-bulk-selected border-emerald-500 ring-2 ring-emerald-500/25 z-10'
+                        : isJustSaved
+                          ? 'owner-card-saved-flash border-emerald-500 z-10'
+                          : 'border-slate-200/90 dark:border-slate-800'
                   }`}
                 >
+                  {bulkSelectMode && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleBulkCard(product.id);
+                      }}
+                      aria-label={isBulkSelected ? `Deselect ${product.name}` : `Select ${product.name}`}
+                      aria-pressed={isBulkSelected}
+                      data-testid={`owner-bulk-check-${product.id}`}
+                      className={`absolute top-2 right-2 z-30 w-6 h-6 rounded-lg border flex items-center justify-center transition-all cursor-pointer shadow-xs ${
+                        isBulkSelected
+                          ? 'bg-emerald-600 border-emerald-600 text-white scale-105'
+                          : 'bg-white/95 dark:bg-slate-900/95 border-slate-300 dark:border-slate-600 text-transparent hover:border-emerald-500'
+                      }`}
+                    >
+                      <Check className="w-3.5 h-3.5 stroke-[3]" />
+                    </button>
+                  )}
                   {isJustSaved && (
                     <span
                       aria-hidden="true"
@@ -1358,10 +1730,13 @@ export const OwnerHubPortal: React.FC = () => {
                       {product.name}
                     </h3>
 
-                    {/* Price in NPR & clean gender text (identical layout for regular and combo cards) */}
+                    {/* Price in NPR & clean gender text (rolling odometer digits) */}
                     <div className="mt-0.5 sm:mt-1 flex flex-wrap items-baseline justify-between gap-x-1 gap-y-0.5">
                       <span className="text-[11px] sm:text-sm font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-                        Rs. {(isCombo(product) ? (comboTotal(product.comboParts) || product.price) : product.price).toLocaleString()}
+                        <RollingNumber
+                          prefix="Rs. "
+                          value={isCombo(product) ? (comboTotal(product.comboParts) || product.price) : product.price}
+                        />
                       </span>
                       <span className="text-[10px] sm:text-[11px] font-medium text-slate-500 dark:text-slate-400">
                         {getGenderLabel(normalizeGender(product.gender) || 'men')}
@@ -1373,14 +1748,18 @@ export const OwnerHubPortal: React.FC = () => {
                   <div className="flex items-center gap-1 sm:gap-1.5 mt-1.5 sm:mt-2.5 pt-1.5 sm:pt-2 border-t border-slate-100 dark:border-slate-800">
                     <button
                       type="button"
-                      onClick={() => setEditingItem(product)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        recordModalOrigin(e);
+                        setEditingItem(product);
+                      }}
                       className="flex-1 min-w-0 h-7 sm:h-9 px-1.5 sm:px-2 bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] sm:text-xs font-semibold rounded-lg flex items-center justify-center gap-1 sm:gap-1.5 border border-slate-200/80 dark:border-slate-700 transition-colors cursor-pointer whitespace-nowrap"
                     >
                       <Edit3 className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
                       <span>Edit</span>
                     </button>
 
-                    {/* 3-dot menu: Details, QR, Out of Stock / Restock, and Delete */}
+                    {/* 3-dot menu: Details, QR, Out of Stock / Restock, and Delete (Drop-Down Menu Morph with Icon) */}
                     <div className="relative shrink-0">
                       <button
                         type="button"
@@ -1395,30 +1774,53 @@ export const OwnerHubPortal: React.FC = () => {
                           const r = e.currentTarget.getBoundingClientRect();
                           const W = 160, H = isCombo(product) ? 184 : 148, pad = 8;
                           const left = Math.max(pad, Math.min(r.right - W, window.innerWidth - W - pad));
-                          const rawTop = r.top - H - 6 >= pad ? r.top - H - 6 : r.bottom + 6;
+                          const opensAbove = r.top - H - 6 >= pad;
+                          const rawTop = opensAbove ? r.top - H - 6 : r.bottom + 6;
                           const top = Math.max(pad, Math.min(rawTop, window.innerHeight - H - pad));
-                          setCardMenuPos({ top, left });
+                          setCardMenuPos({ top, left, placement: opensAbove ? 'top' : 'bottom' });
                           setCardMenuFor(product.id);
                         }}
                         className={`h-7 w-7 sm:h-9 sm:w-9 ${
-                          product.isOutOfStock
-                            ? 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-600 dark:text-rose-400 border-rose-200/90 dark:border-rose-800/80'
-                            : 'bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-slate-700'
+                          cardMenuFor === product.id
+                            ? 'bg-slate-900 dark:bg-emerald-600 text-white border-slate-900 dark:border-emerald-600 shadow-xs'
+                            : product.isOutOfStock
+                              ? 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-600 dark:text-rose-400 border-rose-200/90 dark:border-rose-800/80'
+                              : 'bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-slate-700'
                         } rounded-lg border transition-colors cursor-pointer flex items-center justify-center`}
-                        title="More options"
-                        aria-label="More options"
+                        title={cardMenuFor === product.id ? 'Close options' : 'More options'}
+                        aria-label={cardMenuFor === product.id ? 'Close options' : 'More options'}
                         aria-haspopup="menu"
                         aria-expanded={cardMenuFor === product.id}
                       >
-                        <MoreVertical className="w-3.5 h-3.5" />
+                        <span className="np-morph-icon-stack w-3.5 h-3.5" aria-hidden="true">
+                          <MoreVertical
+                            className={`np-morph-icon-layer w-3.5 h-3.5 ${
+                              cardMenuFor === product.id ? 'opacity-0 scale-50 rotate-90' : 'opacity-100 scale-100 rotate-0'
+                            }`}
+                          />
+                          <X
+                            className={`np-morph-icon-layer w-3.5 h-3.5 absolute inset-0 ${
+                              cardMenuFor === product.id ? 'opacity-100 scale-100 rotate-0' : 'opacity-0 scale-50 -rotate-90'
+                            }`}
+                          />
+                        </span>
                       </button>
                       {cardMenuFor === product.id && (() => {
+                        const morphClass = cardMenuPos?.placement === 'top' ? 'np-menu-morph-up' : 'np-menu-morph-down';
+                        let menuIdx = 0;
                         const menuNode = (
-                          <div ref={cardMenuElRef} role="menu" data-testid="owner-card-menu" style={{ top: cardMenuPos?.top ?? 0, left: cardMenuPos?.left ?? 0 }} className="fixed z-[61] w-40 bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-700 p-1 animate-in fade-in zoom-in-95 duration-100">
+                          <div
+                            ref={cardMenuElRef}
+                            role="menu"
+                            data-testid="owner-card-menu"
+                            style={{ top: cardMenuPos?.top ?? 0, left: cardMenuPos?.left ?? 0 }}
+                            className={`fixed z-[61] w-40 bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-700 p-1 ${morphClass}`}
+                          >
                             {isCombo(product) && (
                               <button
                                 type="button"
                                 role="menuitem"
+                                style={{ '--menu-idx': menuIdx++ } as React.CSSProperties}
                                 onClick={() => {
                                   setCardMenuFor(null);
                                   cardMenuTriggerRef.current = null;
@@ -1431,7 +1833,7 @@ export const OwnerHubPortal: React.FC = () => {
                                     isGroup: false
                                   });
                                 }}
-                                className="w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer flex items-center gap-2"
+                                className="np-menu-morph-item w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer flex items-center gap-2 transition-colors"
                               >
                                 <Layers className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                                 <span>View Set</span>
@@ -1440,8 +1842,9 @@ export const OwnerHubPortal: React.FC = () => {
                             <button
                               type="button"
                               role="menuitem"
-                              onClick={() => { setCardMenuFor(null); cardMenuTriggerRef.current = null; setDetailsProduct(product); }}
-                              className="w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer flex items-center gap-2"
+                              style={{ '--menu-idx': menuIdx++ } as React.CSSProperties}
+                              onClick={(e) => { recordModalOrigin(e); setCardMenuFor(null); cardMenuTriggerRef.current = null; setDetailsProduct(product); }}
+                              className="np-menu-morph-item w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer flex items-center gap-2 transition-colors"
                             >
                               <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                               <span>Details</span>
@@ -1449,8 +1852,9 @@ export const OwnerHubPortal: React.FC = () => {
                             <button
                               type="button"
                               role="menuitem"
-                              onClick={() => { setCardMenuFor(null); cardMenuTriggerRef.current = null; setQrProduct(product); }}
-                              className="w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer flex items-center gap-2"
+                              style={{ '--menu-idx': menuIdx++ } as React.CSSProperties}
+                              onClick={(e) => { recordModalOrigin(e); setCardMenuFor(null); cardMenuTriggerRef.current = null; setQrProduct(product); }}
+                              className="np-menu-morph-item w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer flex items-center gap-2 transition-colors"
                             >
                               <QrCode className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                               <span>QR code</span>
@@ -1458,8 +1862,9 @@ export const OwnerHubPortal: React.FC = () => {
                             <button
                               type="button"
                               role="menuitem"
-                              onClick={() => { setCardMenuFor(null); cardMenuTriggerRef.current = null; setStockTargetProduct(product); }}
-                              className={`w-full text-left px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-2 ${
+                              style={{ '--menu-idx': menuIdx++ } as React.CSSProperties}
+                              onClick={(e) => { recordModalOrigin(e); setCardMenuFor(null); cardMenuTriggerRef.current = null; setStockTargetProduct(product); }}
+                              className={`np-menu-morph-item w-full text-left px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-2 transition-colors ${
                                 product.isOutOfStock
                                   ? 'text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
                                   : 'text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40'
@@ -1480,8 +1885,9 @@ export const OwnerHubPortal: React.FC = () => {
                             <button
                               type="button"
                               role="menuitem"
-                              onClick={() => { setCardMenuFor(null); cardMenuTriggerRef.current = null; setPendingDeleteProduct(product); }}
-                              className="w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer flex items-center gap-2"
+                              style={{ '--menu-idx': menuIdx++ } as React.CSSProperties}
+                              onClick={(e) => { recordModalOrigin(e); setCardMenuFor(null); cardMenuTriggerRef.current = null; setPendingDeleteProduct(product); }}
+                              className="np-menu-morph-item w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer flex items-center gap-2 transition-colors"
                             >
                               <Trash2 className="w-3.5 h-3.5 text-rose-500 shrink-0" />
                               <span>Delete</span>
@@ -1511,14 +1917,6 @@ export const OwnerHubPortal: React.FC = () => {
         </Suspense>
       )}
 
-      {/* Stock Toast Feedback */}
-      {stockToastMessage && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[100] px-4 py-2.5 rounded-2xl bg-slate-900/95 dark:bg-slate-100/95 text-white dark:text-slate-900 text-xs font-semibold shadow-2xl backdrop-blur-md flex items-center gap-2 animate-in fade-in zoom-in-95 duration-150 border border-white/15 dark:border-slate-300">
-          <span className="px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[11px] font-mono font-bold">Stock</span>
-          <span>{stockToastMessage}</span>
-        </div>
-      )}
-
       {/* Out of Stock / Restock Confirmation Modal */}
       {stockTargetProduct && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
@@ -1543,10 +1941,58 @@ export const OwnerHubPortal: React.FC = () => {
                 : 'This will display the Out of Stock badge in the customer shop and prevent customers from adding it to cart until restocked.'}
             </p>
 
+            {stockTargetProduct.isOutOfStock && (
+              <div className="space-y-2 pt-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Stock quantity <span className="font-normal text-slate-400">(optional)</span>
+                </label>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {[
+                    { label: 'Unlimited', val: '' },
+                    { label: '3', val: '3' },
+                    { label: '5', val: '5' },
+                    { label: '10', val: '10' },
+                  ].map((opt) => {
+                    const active = restockQtyInput === opt.val;
+                    return (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        onClick={() => setRestockQtyInput(opt.val)}
+                        className={`h-8 px-2.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={3}
+                    value={restockQtyInput}
+                    onChange={(e) => {
+                      const clean = e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, 3);
+                      setRestockQtyInput(clean);
+                    }}
+                    placeholder="Custom"
+                    aria-label="Custom restock quantity"
+                    className="w-20 h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono font-semibold text-center text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                  />
+                </div>
+              </div>
+            )}
+
             <div className="flex items-center gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setStockTargetProduct(null)}
+                onClick={() => {
+                  setStockTargetProduct(null);
+                  setRestockQtyInput('');
+                }}
                 className="flex-1 h-10 px-3 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-xl transition-colors cursor-pointer"
               >
                 Cancel
@@ -1556,15 +2002,29 @@ export const OwnerHubPortal: React.FC = () => {
                 onClick={() => {
                   const target = stockTargetProduct;
                   const newStatus = !target.isOutOfStock;
+                  const rawQty = restockQtyInput.trim();
+                  const parsedQty = rawQty ? Math.min(999, Math.max(1, parseInt(rawQty, 10) || 0)) : null;
                   setStockTargetProduct(null);
+                  setRestockQtyInput('');
                   if (newStatus) {
-                    updateItem(target.id, { isOutOfStock: true });
+                    updateItem(target.id, { isOutOfStock: true, autoOutOfStock: false });
                     showStockToast(`"${target.name}" is now Out of Stock.`);
                   } else {
                     // restocking goes through the server so every customer waiting for this product is told (a plain catalog save would leave them waiting)
-                    void restockProduct(target.id).then((r) => {
-                      if (!r.ok) updateItem(target.id, { isOutOfStock: false }); // e.g. a shop without a server copy yet: fall back to the plain change
-                      showStockToast(r.ok ? `"${target.name}" restocked. ${r.customersTold || 0} waiting customer(s) informed.` : `"${target.name}" restocked and available.`);
+                    void restockProduct(target.id, parsedQty).then((r) => {
+                      if (!r.ok) {
+                        updateItem(target.id, {
+                          isOutOfStock: false,
+                          autoOutOfStock: false,
+                          ...(parsedQty !== null ? { stockQty: parsedQty } : { stockQty: undefined })
+                        });
+                      }
+                      const qtyText = parsedQty !== null ? ` (${parsedQty} in stock)` : '';
+                      showStockToast(
+                        r.ok
+                          ? `"${target.name}" restocked${qtyText}. ${r.customersTold || 0} waiting customer(s) informed.`
+                          : `"${target.name}" restocked${qtyText} and available.`
+                      );
                     });
                   }
                 }}
@@ -1611,6 +2071,95 @@ export const OwnerHubPortal: React.FC = () => {
             onClose={() => setIsAnimDebugOpen(false)}
           />
         </Suspense>
+      )}
+
+      {/* Bulk Select Floating Action Bar (#7 + #4 Hold-to-Delete + #5 Card Collapse) */}
+      {bulkSelectMode && selectedBulkIds.size > 0 && (
+        <div
+          data-testid="owner-bulk-action-bar"
+          className="np-bulk-bar-rise fixed bottom-[76px] md:bottom-20 left-1/2 -translate-x-1/2 z-[45] w-[calc(100%-24px)] max-w-xl rounded-2xl bg-slate-900/95 dark:bg-slate-100/95 text-white dark:text-slate-900 border border-white/15 dark:border-slate-300 shadow-2xl backdrop-blur-md px-3 py-2.5 flex flex-wrap items-center justify-between gap-2"
+        >
+          <div className="flex items-center gap-2">
+            <span className="px-2 py-0.5 rounded-lg bg-emerald-600 text-white text-xs font-mono font-bold tabular-nums">
+              <RollingNumber value={selectedBulkIds.size} />
+            </span>
+            <span className="text-xs font-bold whitespace-nowrap">selected</span>
+            <button
+              type="button"
+              onClick={() => {
+                if (selectedBulkIds.size === filteredProducts.length) {
+                  setSelectedBulkIds(new Set());
+                } else {
+                  setSelectedBulkIds(new Set(filteredProducts.map((p) => p.id)));
+                }
+              }}
+              className="text-[11px] font-semibold underline opacity-80 hover:opacity-100 cursor-pointer whitespace-nowrap"
+            >
+              {selectedBulkIds.size === filteredProducts.length ? 'Clear' : 'Select all'}
+            </button>
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => {
+                const ids = Array.from(selectedBulkIds);
+                ids.forEach((id) => updateItem(id, { isOutOfStock: true }));
+                setSelectedBulkIds(new Set());
+                setBulkSelectMode(false);
+                pushCraftToast({
+                  title: 'Marked Out of Stock',
+                  message: `${ids.length} item${ids.length === 1 ? '' : 's'} updated`,
+                  tone: 'warning'
+                });
+              }}
+              className="h-8 px-2.5 rounded-xl bg-amber-500/90 hover:bg-amber-500 text-slate-950 text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap"
+            >
+              Out of Stock
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const ids = Array.from(selectedBulkIds);
+                ids.forEach((id) => updateItem(id, { isOutOfStock: false }));
+                setSelectedBulkIds(new Set());
+                setBulkSelectMode(false);
+                pushCraftToast({
+                  title: 'Restocked',
+                  message: `${ids.length} item${ids.length === 1 ? '' : 's'} back in stock`,
+                  tone: 'success'
+                });
+              }}
+              className="h-8 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap"
+            >
+              Restock
+            </button>
+            <HoldConfirmButton
+              label="Hold Delete"
+              holdingLabel="Holding…"
+              confirmingLabel="Removing…"
+              icon={<Trash2 size={12} />}
+              data-testid="owner-bulk-hold-delete"
+              onConfirm={async () => {
+                const ids = Array.from(selectedBulkIds);
+                setCollapsingIds((prev) => {
+                  const next = new Set(prev);
+                  ids.forEach((id) => next.add(id));
+                  return next;
+                });
+                await new Promise((r) => window.setTimeout(r, 200));
+                ids.forEach((id) => deleteItem(id));
+                setSelectedBulkIds(new Set());
+                setBulkSelectMode(false);
+                pushCraftToast({
+                  title: 'Bulk delete complete',
+                  message: `${ids.length} product${ids.length === 1 ? '' : 's'} removed`,
+                  tone: 'success'
+                });
+              }}
+              className="h-8 px-2.5 text-[11px]"
+            />
+          </div>
+        </div>
       )}
 
       <OwnerBottomNav

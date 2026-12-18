@@ -27,7 +27,7 @@ export interface OrderActionDeps {
   isOwnerLoggedIn: boolean;
   sessionToken: string | null;
   liveRef: React.MutableRefObject<{ orders: CustomerOrder[] }>;
-  syncRef: React.MutableRefObject<{ ordersRev: number; mv: number; ov: number; gv: number }>;
+  syncRef: React.MutableRefObject<{ ordersRev: number; mv: number; ov: number; gv: number; sv: number }>;
   syncHeaders: () => Record<string, string>;
   getEffectivePrice: StoreContextType['getEffectivePrice'];
   setOrders: React.Dispatch<React.SetStateAction<CustomerOrder[]>>;
@@ -418,6 +418,7 @@ export function createOrderActions(deps: OrderActionDeps) {
       }
       syncRef.current.ov = -1;
       syncRef.current.gv = -1;
+      syncRef.current.sv = -1;
       return d;
     } catch {
       return { ok: false, error: 'Network error. Check the internet and try again.' } as T;
@@ -427,8 +428,8 @@ export function createOrderActions(deps: OrderActionDeps) {
   const markOutOfStock: StoreContextType['markOutOfStock'] = (orderId: string, productIds: string[]) =>
     stockCall('/api/stock/out-of-stock', { orderId, productIds });
 
-  const restockProduct: StoreContextType['restockProduct'] = (productId: string) =>
-    stockCall('/api/stock/restock', { productId });
+  const restockProduct: StoreContextType['restockProduct'] = (productId: string, restockQty?: number | null) =>
+    stockCall('/api/stock/restock', restockQty !== undefined ? { productId, restockQty } : { productId });
 
   const restockOrders: StoreContextType['restockOrders'] = (orderIds: string[]) =>
     stockCall('/api/stock/restock-orders', { orderIds });

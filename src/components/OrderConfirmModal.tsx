@@ -9,8 +9,6 @@ import {
   ShoppingBag,
   AlertCircle,
   Key,
-  Copy,
-  Check,
   Bell,
   Ruler,
   TicketPercent,
@@ -21,6 +19,8 @@ import {
   Pencil,
   Palette
 } from 'lucide-react';
+import { acquireSheetDepth, consumeModalOriginStyle } from '../utils/craftMotion';
+import { CopyTickButton, RollingNumber } from './CraftMotionPrimitives';
 import {
   getNotificationPermission,
   requestNotificationPermission,
@@ -31,10 +31,12 @@ import { isCombo } from '../utils/combo';
 import { deliveryFeeOf } from '../utils/delivery';
 import { resolveProductSizeChart } from '../utils/sizeChart';
 import { SizeChartModal } from './SizeChartModal';
-import { categorySaleLive, categorySaleEndingSoon, formatSaleCountdown } from '../utils/pricing';
+import { categorySaleLive, categorySaleEndingSoon, formatSaleCountdown, effectiveStockLimit } from '../utils/pricing';
 import { useSheetSwipeGesture } from '../hooks/useSheetSwipeGesture';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import { SheetGrabHandle, SheetFullScreenButton } from './SheetGrabHandle';
+import PinPickerModal from './PinPickerModal';
+import DeliveryPinCard from './DeliveryPinCard';
 
 const ORDER_CONFETTI = [
   { cx: '-34px', cy: '-28px', cr: '-45deg', c: '#10b981', d: '40ms' },
@@ -62,6 +64,8 @@ export const OrderConfirmModal: React.FC = () => {
     isEditProfileOpen,
     setIsEditProfileOpen,
     isOwnerLoggedIn,
+    activePortal,
+    currentScreen,
     setEditingItem,
     setIsStoreCustomizerOpen,
     setIsCustomerOrdersOpen,
@@ -70,6 +74,7 @@ export const OrderConfirmModal: React.FC = () => {
     getEffectivePrice,
     getPriceInfo
   } = useStore();
+  const isActiveOwner = currentScreen === 'store' && activePortal === 'owner' && isOwnerLoggedIn;
 
   const previewBoxRef = useRef<HTMLDivElement | null>(null);
   const [quantity, setQuantity] = useState(1);
@@ -77,6 +82,7 @@ export const OrderConfirmModal: React.FC = () => {
   const [showChart, setShowChart] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
   const [pinError, setPinError] = useState('');
+  const [pinPickerOpen, setPinPickerOpen] = useState(false);
   // Optional: share the phone's exact location so the delivery person gets a real pin, not just a written address
   const sharePin = () => {
     setPinError('');
@@ -96,10 +102,19 @@ export const OrderConfirmModal: React.FC = () => {
   const [orderPlacedSuccess, setOrderPlacedSuccess] = useState(false);
   const [createdOrderId, setCreatedOrderId] = useState<string | null>(null);
   const [assignedToken, setAssignedToken] = useState<string | null>(null);
-  const [copiedToken, setCopiedToken] = useState<boolean>(false);
+  const [sizePopTick, setSizePopTick] = useState(0);
+  const [promoErrorShakeTick, setPromoErrorShakeTick] = useState(0);
+  const [promoCelebrateTick, setPromoCelebrateTick] = useState(0);
+  const [originStyle, setOriginStyle] = useState<React.CSSProperties | undefined>(undefined);
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
     getNotificationPermission()
   );
+
+  useEffect(() => {
+    if (!orderTargetItem) return;
+    setOriginStyle(consumeModalOriginStyle());
+    return acquireSheetDepth();
+  }, [orderTargetItem]);
 
   const handleRequestNotif = async () => {
     const res = await requestNotificationPermission();
@@ -261,16 +276,19 @@ export const OrderConfirmModal: React.FC = () => {
       setChosenImage(designatedCover);
       setChosenChoiceItemId(active.id || null);
       setShowChart(false);
-      setQuantity(1);
+      const initialQty = Number((orderTargetItem as { initialQuantity?: number }).initialQuantity);
+      const initialLimit = effectiveStockLimit(active, settings.categorySale);
+      const safeInitial = Number.isFinite(initialQty) && initialQty >= 1 ? Math.floor(initialQty) : 1;
+      setQuantity(initialLimit !== null && initialLimit > 0 ? Math.min(initialLimit, safeInitial) : safeInitial);
       setOrderPlacedSuccess(false);
       setCreatedOrderId(null);
       setAssignedToken(null);
-      setCopiedToken(false);
       setPinError('');
       setPromoOpen(false);
       setPromoInput('');
       setPromoError('');
       setAppliedPromo(null);
+      setPromoCelebrateTick(0);
     }
   }, [orderTargetItem?.id, orderTargetItem?.imageUrl, orderTargetItem?.selectedImageUrl, orderTargetItem?.comboPartId, designatedCover]);
 
@@ -305,7 +323,6 @@ export const OrderConfirmModal: React.FC = () => {
     setOrderPlacedSuccess(false);
     setCreatedOrderId(null);
     setAssignedToken(null);
-    setCopiedToken(false);
     setChosenChoiceItemId(null);
     setPinError('');
     setQuantity(1);
@@ -403,25 +420,29 @@ export const OrderConfirmModal: React.FC = () => {
 
   const activePriceInfo = getPriceInfo(activeEffectiveProduct);
   const currentUnitPrice = activePriceInfo.price;
-  const currentSubtotal = currentUnitPrice * quantity;
-  const saleSavingsTotal = activePriceInfo.onSale ? activePriceInfo.savings * quantity : 0;
+  const saleLiveNow = categorySaleLive(settings.categorySale, saleNow);
+  const saleEndingSoon = categorySaleEndingSoon(settings.categorySale, saleNow);
+  const saleTimeLeft = saleLiveNow && settings.categorySale?.endsAt ? Math.max(0, settings.categorySale.endsAt - saleNow) : 0;
+  const stockLimit = effectiveStockLimit(activeProduct, settings.categorySale, saleNow);
+  const safeQuantity = stockLimit !== null && stockLimit > 0 ? Math.min(quantity, stockLimit) : quantity;
+  const currentSubtotal = currentUnitPrice * safeQuantity;
+  const saleSavingsTotal = activePriceInfo.onSale ? activePriceInfo.savings * safeQuantity : 0;
   const baseDeliveryFee = deliveryFeeOf(settings);
   const appliedDiscountAmount = appliedPromo ? Math.min(currentSubtotal, appliedPromo.promoDiscount) : 0;
   const effectiveDeliveryFee = appliedPromo?.freeDelivery ? 0 : baseDeliveryFee;
   const totalPayable = Math.max(0, currentSubtotal - appliedDiscountAmount) + effectiveDeliveryFee;
   const totalSavingsAll = saleSavingsTotal + appliedDiscountAmount;
-  const saleLiveNow = categorySaleLive(settings.categorySale, saleNow);
-  const saleEndingSoon = categorySaleEndingSoon(settings.categorySale, saleNow);
-  const saleTimeLeft = saleLiveNow && settings.categorySale?.endsAt ? Math.max(0, settings.categorySale.endsAt - saleNow) : 0;
 
   const applyPromoCode = async (rawCode: string, prodId: string, qty: number) => {
     const clean = rawCode.trim().toUpperCase();
     if (!clean) {
       setPromoError('Please enter a promo code.');
+      setPromoErrorShakeTick((t) => t + 1);
       return;
     }
     if (!currentCustomer) {
       setPromoError('Sign in to apply a promo code.');
+      setPromoErrorShakeTick((t) => t + 1);
       return;
     }
     setPromoChecking(true);
@@ -435,6 +456,7 @@ export const OrderConfirmModal: React.FC = () => {
     if (!res.ok || !res.code) {
       setAppliedPromo(null);
       setPromoError(res.reason || 'That promo code cannot be applied to this order.');
+      setPromoErrorShakeTick((t) => t + 1);
       return;
     }
     setAppliedPromo({
@@ -447,11 +469,16 @@ export const OrderConfirmModal: React.FC = () => {
     });
     setPromoInput(res.code);
     setPromoError('');
+    setPromoCelebrateTick((t) => t + 1);
   };
 
   const handleConfirmOrder = () => {
-    if (activeProduct?.isOutOfStock) {
+    if (activeProduct?.isOutOfStock || (stockLimit !== null && stockLimit <= 0)) {
       return;
+    }
+    const orderQty = stockLimit !== null && stockLimit > 0 ? Math.min(quantity, stockLimit) : quantity;
+    if (orderQty !== quantity) {
+      setQuantity(orderQty);
     }
     if (!currentCustomer) {
       setIsCustomerAuthOpen(true);
@@ -466,7 +493,7 @@ export const OrderConfirmModal: React.FC = () => {
         name: displayName,
         imageUrl: finalImage,
         price: activeEffectiveProduct.price,
-        quantity,
+        quantity: orderQty,
         selectedSize,
         category: activeProduct.category,
         ...(orderTargetItem?.comboPartId ? { comboPartId: orderTargetItem.comboPartId, comboPartName: orderTargetItem.comboPartName } : {})
@@ -509,9 +536,9 @@ export const OrderConfirmModal: React.FC = () => {
         role="dialog"
         aria-modal="true"
         aria-labelledby="order-confirm-modal-title"
-        style={sheet.sheetStyle}
+        style={originStyle ? { ...originStyle, ...(sheet.sheetStyle || {}) } : sheet.sheetStyle}
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col cursor-default focus:outline-none ${
+        className={`np-modal-origin-in relative w-full bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col cursor-default focus:outline-none ${
           orderPlacedSuccess ? 'max-w-[340px] sm:max-w-sm max-h-[82vh]' : 'max-w-md max-h-[92vh]'
         } ${sheet.dialogFullScreenClass}`}
       >
@@ -536,7 +563,7 @@ export const OrderConfirmModal: React.FC = () => {
           </button>
         </div>
 
-        {isOwnerLoggedIn ? (
+        {isActiveOwner ? (
           /* Owner Viewing Gate */
           <div className="text-center p-5 py-6 space-y-3 overflow-y-auto flex-1 min-h-0">
             <div className="w-12 h-12 bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 rounded-full flex items-center justify-center mx-auto">
@@ -653,20 +680,16 @@ export const OrderConfirmModal: React.FC = () => {
                     {assignedToken}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (assignedToken && (await copyText(assignedToken))) {
-                      setCopiedToken(true);
-                      setTimeout(() => setCopiedToken(false), 2000);
-                    }
-                  }}
-                  className="px-2.5 py-1.5 rounded-lg bg-amber-200/80 hover:bg-amber-300 dark:bg-amber-900/70 dark:hover:bg-amber-800 text-amber-900 dark:text-amber-100 text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                <CopyTickButton
+                  text={assignedToken}
+                  onCopy={copyText}
+                  label="Copy"
+                  copiedLabel="Copied"
+                  iconSize={13}
                   title="Copy Token"
-                >
-                  {copiedToken ? <Check size={13} className="text-emerald-600 dark:text-emerald-300" /> : <Copy size={13} />}
-                  <span>{copiedToken ? 'Copied' : 'Copy'}</span>
-                </button>
+                  ariaLabel="Copy order token"
+                  className="px-2.5 py-1.5 rounded-lg bg-amber-200/80 hover:bg-amber-300 dark:bg-amber-900/70 dark:hover:bg-amber-800 text-amber-900 dark:text-amber-100 text-[11px] font-bold shrink-0"
+                />
               </div>
             )}
 
@@ -840,7 +863,7 @@ export const OrderConfirmModal: React.FC = () => {
                   {/* OVER IT displays after discount price + red box with '°' degree tap */}
                   <div className="flex items-center gap-1.5 flex-wrap justify-center">
                     <p className="text-base font-mono-price font-black text-red-600 dark:text-red-400 tabular-nums">
-                      RS. {activePriceInfo.price * quantity}|-
+                      RS. {activePriceInfo.price * safeQuantity}|-
                     </p>
                     <span className="bg-red-600 text-white font-black text-[11px] px-1.5 py-0.5 rounded shadow-xs font-mono tabular-nums">
                       {activePriceInfo.percentOff}%° OFF
@@ -849,7 +872,7 @@ export const OrderConfirmModal: React.FC = () => {
                   {/* Cross one line in original price + You Save callout under it */}
                   <div className="flex items-center gap-2 mt-0.5 flex-wrap justify-center">
                     <span className="text-xs font-mono line-through text-slate-400 dark:text-slate-500 tabular-nums">
-                      RS. {activeEffectiveProduct.price * quantity}|-
+                      RS. {activeEffectiveProduct.price * safeQuantity}|-
                     </span>
                     {saleSavingsTotal > 0 && (
                       <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
@@ -860,7 +883,7 @@ export const OrderConfirmModal: React.FC = () => {
                 </div>
               ) : (
                 <p className="text-base font-mono-price font-extrabold text-[#ef4444] mt-0.5">
-                  RS. {activeEffectiveProduct.price * quantity}|-
+                  RS. {activeEffectiveProduct.price * safeQuantity}|-
                 </p>
               )}
 
@@ -900,66 +923,120 @@ export const OrderConfirmModal: React.FC = () => {
                   />
                 )}
                 <div className="flex flex-wrap justify-center gap-1.5" role="group" aria-label="Select your size">
-                  {availableSizes.map((sz) => (
-                    <button
-                      key={sz}
-                      type="button"
-                      aria-pressed={selectedSize === sz}
-                      onClick={() => setSelectedSize(sz)}
-                      className={`min-h-9 min-w-10 px-3 py-1.5 text-xs font-bold rounded-lg border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
-                        selectedSize === sz
-                          ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 border-slate-900 dark:border-white shadow-xs'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700'
-                      }`}
-                    >
-                      {sz}
-                    </button>
-                  ))}
+                  {availableSizes.map((sz) => {
+                    const isSelected = selectedSize === sz;
+                    return (
+                      <button
+                        key={sz}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => {
+                          setSelectedSize(sz);
+                          setSizePopTick((t) => t + 1);
+                        }}
+                        className={`relative min-h-9 min-w-10 px-3 py-1.5 text-xs font-bold rounded-lg border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+                          isSelected
+                            ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 border-slate-900 dark:border-white shadow-xs np-size-chip-pop'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        {isSelected && sizePopTick > 0 && (
+                          <span
+                            key={`sz-ring-${sz}-${sizePopTick}`}
+                            aria-hidden="true"
+                            className="np-size-ink-ring text-slate-900 dark:text-white"
+                          />
+                        )}
+                        {sz}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              {/* Quantity Controls */}
-              <div className="flex items-center gap-3 my-1.5 bg-slate-100 dark:bg-slate-800 pl-3.5 pr-1.5 py-1 rounded-full text-xs shrink-0">
-                <span className="text-slate-600 dark:text-slate-300 font-semibold">Quantity</span>
-                <button
-                  type="button"
-                  aria-label="Decrease quantity"
-                  disabled={quantity <= 1}
-                  onClick={() => {
-                    const nextQ = Math.max(1, quantity - 1);
-                    setQuantity(nextQ);
-                    if (appliedPromo && nextQ !== quantity) {
-                      void applyPromoCode(appliedPromo.code, activeProduct.id, nextQ);
-                    }
-                  }}
-                  className="w-9 h-9 rounded-full bg-white dark:bg-slate-700 flex items-center justify-center font-bold text-sm text-slate-700 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-slate-600 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-                >
-                  −
-                </button>
-                <span className="font-bold text-sm font-mono tabular-nums min-w-6 text-center text-slate-900 dark:text-white" aria-live="polite">
-                  {quantity}
-                </span>
-                <button
-                  type="button"
-                  aria-label="Increase quantity"
-                  onClick={() => {
-                    const nextQ = quantity + 1;
-                    setQuantity(nextQ);
-                    if (appliedPromo) {
-                      void applyPromoCode(appliedPromo.code, activeProduct.id, nextQ);
-                    }
-                  }}
-                  className="w-9 h-9 rounded-full bg-white dark:bg-slate-700 flex items-center justify-center font-bold text-sm text-slate-700 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-slate-600 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-                >
-                  +
-                </button>
+              {/* Quantity Controls (#18 Liquid Stepper + #2 Rolling Number) */}
+              <div className="flex flex-col items-center gap-1 my-1.5 shrink-0">
+                <div className="np-bag-stepper-morph flex items-center gap-3 bg-slate-100 dark:bg-slate-800 pl-3.5 pr-1.5 py-1 rounded-full text-xs">
+                  <span className="text-slate-600 dark:text-slate-300 font-semibold">Quantity</span>
+                  <button
+                    type="button"
+                    aria-label="Decrease quantity"
+                    disabled={safeQuantity <= 1}
+                    onClick={() => {
+                      const nextQ = Math.max(1, safeQuantity - 1);
+                      setQuantity(nextQ);
+                      if (appliedPromo && nextQ !== safeQuantity) {
+                        void applyPromoCode(appliedPromo.code, activeProduct.id, nextQ);
+                      }
+                    }}
+                    className="w-9 h-9 rounded-full bg-white dark:bg-slate-700 flex items-center justify-center font-bold text-sm text-slate-700 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-slate-600 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  >
+                    −
+                  </button>
+                  <span className="font-bold text-sm font-mono tabular-nums min-w-6 text-center text-slate-900 dark:text-white" aria-live="polite">
+                    <RollingNumber value={safeQuantity} />
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Increase quantity"
+                    disabled={Boolean(activeProduct?.isOutOfStock) || (stockLimit !== null && safeQuantity >= stockLimit)}
+                    onClick={() => {
+                      const nextQ = stockLimit !== null ? Math.min(stockLimit, safeQuantity + 1) : safeQuantity + 1;
+                      setQuantity(nextQ);
+                      if (appliedPromo && nextQ !== safeQuantity) {
+                        void applyPromoCode(appliedPromo.code, activeProduct.id, nextQ);
+                      }
+                    }}
+                    className="w-9 h-9 rounded-full bg-white dark:bg-slate-700 flex items-center justify-center font-bold text-sm text-slate-700 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-slate-600 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  >
+                    +
+                  </button>
+                </div>
+                {stockLimit !== null && stockLimit > 0 && (
+                  <span
+                    className={`text-[11px] font-semibold tabular-nums ${
+                      stockLimit <= 3 || safeQuantity >= stockLimit
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {safeQuantity >= stockLimit
+                      ? `Max available reached (${stockLimit} left in stock)`
+                      : `Only ${stockLimit} left in stock`}
+                  </span>
+                )}
               </div>
 
-              {/* Promo Code & Cash on Delivery Breakdown */}
+              {/* Promo Code (#19 Golden Shimmer Sweep + Confetti / Error Shake Pair) & Cash on Delivery Breakdown */}
               {!activeProduct?.isOutOfStock && (
                 <div className="w-full mt-2 space-y-2 shrink-0">
                   {appliedPromo ? (
-                    <div className="px-3 py-2 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/35 flex items-center justify-between gap-2 text-xs">
+                    <div
+                      key={`promo-ok-${promoCelebrateTick}`}
+                      className={`relative px-3 py-2 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/35 flex items-center justify-between gap-2 text-xs ${
+                        promoCelebrateTick > 0 ? 'np-promo-shimmer-sweep' : ''
+                      }`}
+                    >
+                      {promoCelebrateTick > 0 &&
+                        [
+                          { tx: '-26px', ty: '-18px', c: '#f59e0b', d: '0ms' },
+                          { tx: '24px', ty: '-22px', c: '#10b981', d: '30ms' },
+                          { tx: '-34px', ty: '6px', c: '#38bdf8', d: '50ms' },
+                          { tx: '34px', ty: '8px', c: '#fbbf24', d: '40ms' },
+                          { tx: '0px', ty: '-24px', c: '#34d399', d: '20ms' }
+                        ].map((dot, idx) => (
+                          <span
+                            key={`pdot-${promoCelebrateTick}-${idx}`}
+                            aria-hidden="true"
+                            className="np-promo-confetti-dot left-1/2 top-1/2"
+                            style={{
+                              backgroundColor: dot.c,
+                              animationDelay: dot.d,
+                              ['--tx' as string]: dot.tx,
+                              ['--ty' as string]: dot.ty
+                            }}
+                          />
+                        ))}
                       <div className="flex items-center gap-1.5 min-w-0">
                         <TicketPercent size={14} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
                         <span className="font-mono font-bold text-emerald-900 dark:text-emerald-200 truncate">
@@ -983,7 +1060,10 @@ export const OrderConfirmModal: React.FC = () => {
                     </div>
                   ) : promoOpen ? (
                     <div className="space-y-1.5">
-                      <div className="flex items-center gap-1.5">
+                      <div
+                        key={`promo-row-${promoErrorShakeTick}`}
+                        className={`flex items-center gap-1.5 ${promoError && promoErrorShakeTick > 0 ? 'np-owner-error-shake' : ''}`}
+                      >
                         <input
                           type="text"
                           value={promoInput}
@@ -1000,7 +1080,11 @@ export const OrderConfirmModal: React.FC = () => {
                           placeholder="Enter promo code"
                           maxLength={24}
                           data-testid="checkout-promo-input"
-                          className="flex-1 min-w-0 min-h-10 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold uppercase text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                          className={`flex-1 min-w-0 min-h-10 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border text-xs font-mono font-bold uppercase text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 ${
+                            promoError
+                              ? 'border-rose-400 dark:border-rose-600 focus:ring-rose-500'
+                              : 'border-slate-200 dark:border-slate-700 focus:ring-emerald-500'
+                          }`}
                         />
                         <button
                           type="button"
@@ -1147,7 +1231,9 @@ export const OrderConfirmModal: React.FC = () => {
                     </div>
                     <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200/80 dark:border-slate-700/70 text-slate-900 dark:text-white font-bold">
                       <span>Cash on Delivery Total</span>
-                      <span className="font-mono tabular-nums" data-testid="checkout-cod-total">Rs. {totalPayable}</span>
+                      <span className="font-mono tabular-nums" data-testid="checkout-cod-total">
+                        <RollingNumber value={totalPayable} prefix="Rs. " />
+                      </span>
                     </div>
                     {totalSavingsAll > 0 && appliedDiscountAmount > 0 && (
                       <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
@@ -1159,32 +1245,21 @@ export const OrderConfirmModal: React.FC = () => {
                 </div>
               )}
 
-              {/* Optional exact location */}
+              {/* Optional exact delivery pin preview card */}
               {!activeProduct?.isOutOfStock && (
-                <div className="w-full mt-2 text-center shrink-0" data-testid="share-pin-block">
-                  {currentCustomer?.pin ? (
-                    <div className="flex items-center justify-center flex-wrap gap-2 text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold">
-                      <span className="inline-flex items-center gap-1">
-                        <MapPin size={12} className="shrink-0" aria-hidden="true" />
-                        <span>Your exact location is shared for delivery</span>
-                      </span>
-                      <button type="button" onClick={sharePin} disabled={pinBusy} className="underline cursor-pointer">{pinBusy ? 'Updating…' : 'Update'}</button>
-                      <button type="button" onClick={removePin} className="underline text-slate-500 cursor-pointer">Remove</button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={sharePin}
-                      disabled={pinBusy}
-                      data-testid="share-pin"
-                      className="w-full py-2 px-3 rounded-xl border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 text-xs font-bold cursor-pointer active:scale-95 inline-flex items-center justify-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
-                    >
-                      <MapPin size={14} className="shrink-0" aria-hidden="true" />
-                      <span>{pinBusy ? 'Getting your location…' : 'Share my exact location (optional)'}</span>
-                    </button>
-                  )}
-                  {!currentCustomer?.pin && <p className="text-[11px] text-slate-400 mt-1">Helps the delivery person find you. Only the shop sees it.</p>}
-                  {pinError && <p className="text-[11px] text-rose-600 mt-1" role="alert">{pinError}</p>}
+                <div className="w-full mt-2.5 shrink-0">
+                  <DeliveryPinCard
+                    pin={currentCustomer?.pin}
+                    place={currentCustomer?.place}
+                    pinBusy={pinBusy}
+                    pinError={pinError}
+                    onPickOnMap={() => {
+                      setPinError('');
+                      setPinPickerOpen(true);
+                    }}
+                    onUseGps={sharePin}
+                    onRemove={removePin}
+                  />
                 </div>
               )}
             </div>
@@ -1205,13 +1280,28 @@ export const OrderConfirmModal: React.FC = () => {
                   <ShoppingBag size={16} aria-hidden="true" />
                   <span>Confirm Order</span>
                   <span aria-hidden="true" className="opacity-70">·</span>
-                  <span className="font-mono tabular-nums">Rs. {totalPayable}</span>
+                  <span className="font-mono tabular-nums">
+                    <RollingNumber value={totalPayable} prefix="Rs. " />
+                  </span>
                 </button>
               )}
             </div>
           </div>
         )}
       </div>
+      <PinPickerModal
+        open={pinPickerOpen}
+        initialPin={currentCustomer?.pin || null}
+        initialPlace={currentCustomer?.place}
+        district={currentCustomer?.district}
+        onSave={(pin, landmarkNote) =>
+          updateCustomerProfile({
+            pin,
+            ...(landmarkNote !== undefined ? { place: landmarkNote } : {})
+          })
+        }
+        onClose={() => setPinPickerOpen(false)}
+      />
     </div>
   );
 };

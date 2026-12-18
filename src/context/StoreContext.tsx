@@ -3,6 +3,7 @@ import { getDeviceId, getDeviceModelHint, setLock, clearLock, lockSecondsLeft, f
 import { usePersistedState, clearViewState } from '../utils/viewState';
 import { isExpired as isOrderExpired, isHiddenFromStaff } from '../server/orderExpiry';
 import React, { createContext, useContext, useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { setClientSessionToken } from '../utils/authSessionToken';
 import { clampGridColumns, type GridColumnCount } from '../utils/galleryPinchMath';
 import {
   ApparelCategory,
@@ -59,7 +60,7 @@ import {
 } from '../utils/animationGuardian';
 import { queueOrderNotification, setNotificationBrand, playNotificationChime } from '../utils/orderNotifications';
 import { buildClientErrorDetail, type ParsedSmtpError } from '../ops/smtpErrorParser';
-import { isRateLimited, rateLimitRemainingMs, noteRateLimit, clearRateLimit } from '../utils/rateLimitBackoff';
+import { isPreviewProxyHost, isRateLimited, rateLimitRemainingMs, noteRateLimit, noteProxyRateLimit, clearRateLimit } from '../utils/rateLimitBackoff';
 import type {
   InboxMessage,
   SizeChartAiStatus,
@@ -90,6 +91,7 @@ import { createCatalogActions, type SizeChartInferenceTask } from './storeCatalo
 import { createCategoryActions } from './storeCategoryActions';
 import { createOrderActions } from './storeOrderActions';
 import { createDirectChatActions } from './storeDirectChatActions';
+import { getBootData } from '../utils/bootData';
 
 export type {
   InboxMessage,
@@ -116,28 +118,34 @@ export const StoreContext = createContext<StoreContextType | undefined>(undefine
 const liveLink = { open: false, lastPoll: 0 };
 
 export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Settings
+  const bootData = getBootData();
+
+  // Settings (prefer instant server-injected public settings for 0ms first paint, falling back to localStorage)
   const [settings, setSettings] = useState<StoreSettings>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.SETTINGS);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        return {
-          ...INITIAL_STORE_SETTINGS,
-          ...parsed,
-          logoUrl: parsed.logoUrl && parsed.logoUrl.trim() ? parsed.logoUrl : undefined,
-          homeBannerUrl: parsed.homeBannerUrl && parsed.homeBannerUrl.trim() ? parsed.homeBannerUrl : undefined
-        };
-      }
-      return INITIAL_STORE_SETTINGS;
+      const localParsed = saved ? JSON.parse(saved) : null;
+      const merged = {
+        ...INITIAL_STORE_SETTINGS,
+        ...(localParsed && typeof localParsed === 'object' ? localParsed : {}),
+        ...(bootData?.settings && typeof bootData.settings === 'object' ? bootData.settings : {})
+      };
+      return {
+        ...merged,
+        logoUrl: merged.logoUrl && String(merged.logoUrl).trim() ? merged.logoUrl : undefined,
+        homeBannerUrl: merged.homeBannerUrl && String(merged.homeBannerUrl).trim() ? merged.homeBannerUrl : undefined
+      };
     } catch {
-      return INITIAL_STORE_SETTINGS;
+      return bootData?.settings ? { ...INITIAL_STORE_SETTINGS, ...bootData.settings } : INITIAL_STORE_SETTINGS;
     }
   });
 
-  // Staging & Catalog Groups
+  // Staging & Catalog Groups (hydrate immediately from HTML boot payload when available so products paint at 0ms)
   const [publishedGroups, setPublishedGroups] = useState<ProductGroup[]>(() => {
     try {
+      if (Array.isArray(bootData?.groups) && bootData.groups.length > 0) {
+        return sanitizeProductGroups(bootData.groups);
+      }
       const saved = localStorage.getItem(STORAGE_KEYS.GROUPS);
       if (saved !== null) {
         const parsed = sanitizeProductGroups(JSON.parse(saved));
@@ -153,7 +161,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.STAGED_GROUPS);
       if (saved !== null) {
-        return sanitizeProductGroups(JSON.parse(saved));
+        const parsedStaged = sanitizeProductGroups(JSON.parse(saved));
+        const savedPub = localStorage.getItem(STORAGE_KEYS.GROUPS);
+        // Preserve genuine owner staged drafts if local staged differs from local published; otherwise use freshest server boot catalog
+        if (savedPub !== null && saved !== savedPub && parsedStaged.length > 0) {
+          return parsedStaged;
+        }
       }
       return publishedGroups;
     } catch {
@@ -448,7 +461,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [isServiceAuthOpen, setIsServiceAuthOpen] = useState(false);
   const [isManageTitlesOpen, setIsManageTitlesOpen] = useState(false);
   const [isCategorySaleOpen, setIsCategorySaleOpen] = useState(false);
-  const [isThemeOpen, setIsThemeOpen] = useState(false);
   const [isDataResetModalOpen, setIsDataResetModalOpen] = useState(false);
   const [isPromoCodesOpen, setIsPromoCodesOpen] = useState(false);
 
@@ -511,17 +523,28 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch {}
   };
 
-  const [sessionToken, setSessionToken] = useState<string>(() => {
+  const [sessionToken, setSessionTokenState] = useState<string>(() => {
     try {
       const existing = sessionStorage.getItem('np_session_token') || '';
       if (existing && !shouldKeepSessionStorageToken()) {
         sessionStorage.removeItem('np_session_token');
       }
+      setClientSessionToken(existing);
       return existing;
     } catch {
       return '';
     }
   });
+
+  const setSessionToken = useCallback((tok: string) => {
+    const clean = String(tok || '').trim();
+    setClientSessionToken(clean);
+    setSessionTokenState(clean);
+  }, []);
+
+  useEffect(() => {
+    setClientSessionToken(sessionToken);
+  }, [sessionToken]);
 
   // Server-verified authentication state (Phase 1: Never trust localStorage alone as proof of authentication)
   const [isOwnerLoggedIn, setIsOwnerLoggedIn] = useState<boolean>(false);
@@ -604,11 +627,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             setCustomerSessionOk(false);
             setIsOwnerLoggedIn(false);
             setIsServiceLoggedIn(false);
+            setActivePortal('customer');
             setCurrentCustomer(null);
             setSessionToken('');
             try {
               sessionStorage.removeItem('np_session_token');
               localStorage.removeItem(STORAGE_KEYS.CURRENT_CUSTOMER);
+              localStorage.removeItem(STORAGE_KEYS.OWNER_SESSION);
+              localStorage.removeItem('np_active_portal_v1');
             } catch {}
             setCurrentScreen('welcome');
           }
@@ -686,9 +712,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             setIsServiceLoggedIn(false);
             setCurrentCustomer(null);
             setSessionToken('');
+            setActivePortal('customer');
             try {
               sessionStorage.removeItem('np_session_token');
               localStorage.removeItem(STORAGE_KEYS.CURRENT_CUSTOMER);
+              localStorage.removeItem(STORAGE_KEYS.OWNER_SESSION);
+              localStorage.removeItem('np_active_portal_v1');
             } catch {}
           }
         }
@@ -781,7 +810,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // same catalog, store settings and orders. If the server is unreachable the app
   // keeps working from this device's local copy exactly as before.
   // ───────────────────────────────────────────────────────────────────────────
-  const [syncReady, setSyncReady] = useState<boolean>(false);
+  const [syncReady, setSyncReady] = useState<boolean>(() => Boolean(bootData && Array.isArray(bootData.groups)));
   const [inboxMessages, setInboxMessages] = useState<InboxMessage[]>([]);
   const [customerChatThreads, setCustomerChatThreads] = useState<DirectChatThread[]>([]);
   const [customerChatChannel, setCustomerChatChannel] = useState<DirectChatChannel>('manager');
@@ -807,20 +836,32 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     let initGv = 0;
     let initGh = '';
     let initGroupsJson = '';
-    try {
-      const rawMeta = localStorage.getItem('np_store_gv_v1');
-      if (rawMeta && publishedGroups.length > 0) {
-        const parsedMeta = JSON.parse(rawMeta);
-        if (typeof parsedMeta?.gv === 'number' && parsedMeta.gv > 0 && typeof parsedMeta?.gh === 'string' && parsedMeta.gh) {
-          initGv = parsedMeta.gv;
-          initGh = parsedMeta.gh;
-          initGroupsJson = JSON.stringify(publishedGroups);
+    let initSv = 0;
+    let initSettingsJson = '';
+    if (bootData?.authenticated && typeof bootData.gv === 'number' && bootData.gv > 0 && typeof bootData.gh === 'string' && bootData.gh && publishedGroups.length > 0) {
+      initGv = bootData.gv;
+      initGh = bootData.gh;
+      initGroupsJson = JSON.stringify(publishedGroups);
+    } else {
+      try {
+        const rawMeta = localStorage.getItem('np_store_gv_v1');
+        if (rawMeta && publishedGroups.length > 0) {
+          const parsedMeta = JSON.parse(rawMeta);
+          if (typeof parsedMeta?.gv === 'number' && parsedMeta.gv > 0 && typeof parsedMeta?.gh === 'string' && parsedMeta.gh) {
+            initGv = parsedMeta.gv;
+            initGh = parsedMeta.gh;
+            initGroupsJson = JSON.stringify(publishedGroups);
+          }
         }
-      }
-    } catch { /* ignore */ }
+      } catch { /* ignore */ }
+    }
+    if (typeof bootData?.sv === 'number' && bootData.sv > 0 && bootData.settings) {
+      initSv = bootData.sv;
+      initSettingsJson = JSON.stringify(settings);
+    }
     return {
-      gv: initGv, gh: initGh, sv: 0, ov: 0, mv: -1, cv: -1, k: '',
-      groupsJson: initGroupsJson, settingsJson: '',
+      gv: initGv, gh: initGh, sv: initSv, ov: 0, mv: -1, cv: -1, k: '',
+      groupsJson: initGroupsJson, settingsJson: initSettingsJson,
       ordersSnap: new Map(),
       pushingOrders: false, pushOrdersPending: false, pushingGroups: false, pushingSettings: false, polling: false,
       groupsTimer: null, settingsTimer: null, ordersTimer: null, ordersRev: 0, catalogRev: 0, settingsRev: 0, repoll: false
@@ -1052,19 +1093,57 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
+  // Start initial catalog sync on mount only if np-boot-data did not already hydrate the public catalog
+  // (avoids firing a duplicate /api/sync right next to /api/auth/session on cold preview loads).
+  useEffect(() => {
+    const bootHydratedGuest =
+      Boolean(bootData) &&
+      bootData?.authenticated === false &&
+      Array.isArray(bootData?.groups) &&
+      typeof bootData?.gv === 'number' &&
+      bootData.gv >= 0;
+    if (bootHydratedGuest) return;
+    if (!isRateLimited() && !syncRef.current.polling) {
+      void syncPoll();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Trigger an immediate sync when a user signs in so catalog, orders, and chat threads arrive right away
   const isAnySignedIn = Boolean(isOwnerLoggedIn || isServiceLoggedIn || (customerSessionOk && currentCustomer?.customerNumber));
   const wasSignedInRef = useRef(isAnySignedIn);
+  const initialBootSyncDoneRef = useRef(false);
   useEffect(() => {
     const prev = wasSignedInRef.current;
     wasSignedInRef.current = isAnySignedIn;
-    if (!prev && isAnySignedIn) {
-      void syncPoll();
+    if (!authChecked) return;
+    if (!initialBootSyncDoneRef.current) {
+      initialBootSyncDoneRef.current = true;
+      const needsPostAuthSync =
+        isAnySignedIn || (syncRef.current.gv === -1 && !syncRef.current.polling);
+      if (needsPostAuthSync && !isRateLimited()) {
+        if (syncRef.current.polling) {
+          syncRef.current.repoll = true;
+        } else {
+          void syncPoll();
+        }
+      }
+      return;
     }
-  }, [isAnySignedIn]);
+    if (!prev && isAnySignedIn && !isRateLimited()) {
+      if (syncRef.current.polling) {
+        syncRef.current.repoll = true;
+      } else {
+        void syncPoll();
+      }
+    }
+  }, [authChecked, isAnySignedIn]);
 
-  // Real-time EventSource connection for sub-second synchronization across different phones and devices
+  // Real-time EventSource connection for sub-second synchronization across signed-in devices.
+  // Waits for authChecked and skips opening SSE for unauthenticated guests on the welcome screen
+  // so initial preview page loads never stack extra proxy connections or tear down/reconnect on boot.
   useEffect(() => {
+    if (!authChecked || !isAnySignedIn) return;
     let es: EventSource | null = null;
     let reconnectTimer: any = null;
     let jitterTimer: any = null;
@@ -1075,7 +1154,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const scheduleReconnect = () => {
       if (!active || reconnectTimer || es || connecting) return;
       if (document.visibilityState === 'hidden') return; // reconnect cleanly when the tab returns to foreground
-      const backoff = Math.min(60_000, 2500 * Math.pow(2, Math.min(failCount, 5)));
+      const jitter = Math.floor(Math.random() * 1200);
+      const backoff = Math.min(60_000, 4500 * Math.pow(2, Math.min(failCount, 4))) + jitter;
       const delay = Math.max(backoff, rateLimitRemainingMs());
       reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
@@ -1149,6 +1229,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               window.dispatchEvent(new CustomEvent('np-feedback-updated'));
             } else if (data && data.type === 'profile_photo') {
               window.dispatchEvent(new CustomEvent('np-profile-photo-updated', { detail: { customerNumber: data.customerNumber, v: data.v } }));
+            } else if (data && data.type === 'tracking') {
+              window.dispatchEvent(new CustomEvent('np-tracking-updated', { detail: { orderId: data.orderId } }));
             } else if (data && (data.gv !== undefined || data.sv !== undefined || data.ov !== undefined || data.mv !== undefined || data.cv !== undefined)) {
               const cur = syncRef.current;
               const isBehind =
@@ -1161,7 +1243,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               const isGlobalBroadcast = data.type === 'groups' || data.type === 'settings' || data.type === 'sync';
               if (isGlobalBroadcast) {
                 if (!jitterTimer) {
-                  const jitterMs = 50 + Math.floor(Math.random() * 450);
+                  const L = liveRef.current;
+                  const isStaffTab = Boolean(L.isOwnerLoggedIn || L.isServiceLoggedIn);
+                  const jitterMs = isStaffTab
+                    ? 50 + Math.floor(Math.random() * 200)
+                    : 150 + Math.floor(Math.random() * 2350);
                   jitterTimer = setTimeout(() => {
                     jitterTimer = null;
                     if (active) void syncPoll();
@@ -1180,6 +1266,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             es = null;
           }
           failCount = Math.min(failCount + 1, 6);
+          if (failCount >= 2) {
+            // EventSource hides HTTP 429 status codes; back off globally after consecutive drops so proxy recovers
+            noteProxyRateLimit(15_000);
+          }
           scheduleReconnect();
         };
       } catch {
@@ -1199,7 +1289,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     };
 
-    void connectSSE();
+    // Stagger initial SSE connection so initial page assets, /api/sync, and visible images
+    // settle first instead of colliding in a sub-second burst on upstream preview proxies.
+    const startDelay = Math.max(isPreviewProxyHost() ? 3600 : 1800, rateLimitRemainingMs());
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      void connectSSE();
+    }, startDelay);
     document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
@@ -1210,9 +1306,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (jitterTimer) clearTimeout(jitterTimer);
     };
-  }, [isOwnerLoggedIn, isServiceLoggedIn, customerSessionOk, currentCustomer?.customerNumber, sessionToken]);
+  }, [authChecked, isAnySignedIn, isOwnerLoggedIn, isServiceLoggedIn, customerSessionOk, currentCustomer?.customerNumber, sessionToken]);
 
-  // Backup check: polls gently when live stream is open, or faster fallback if stream is unavailable.
+  // Backup check: polls gently when live stream is open, or calm fallback when stream is inactive.
   useEffect(() => {
     let stopped = false;
     const tick = () => {
@@ -1225,22 +1321,36 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const staff = Boolean(L.isOwnerLoggedIn || L.isServiceLoggedIn);
       const signedIn = staff || Boolean(L.customerSessionOk && L.currentCustomer?.customerNumber);
       const gap = !liveLink.open
-        ? (!signedIn ? 15_000 : staff ? 8_000 : 12_000)
-        : (!signedIn ? 30_000 : staff ? 10_000 : 25_000);
+        ? (!signedIn ? 45_000 : staff ? 10_000 : 18_000)
+        : (!signedIn ? 120_000 : staff ? 25_000 : 90_000);
       if (Date.now() - liveLink.lastPoll >= gap) tick();
     };
-    tick();
-    const timer = setInterval(backupTick, 2000);
+    // Safety fallback if /api/auth/session takes unusually long so the storefront still populates
+    const bootFallbackTimer = window.setTimeout(() => {
+      if (!stopped && !initialBootSyncDoneRef.current && Date.now() - liveLink.lastPoll >= 1000) {
+        initialBootSyncDoneRef.current = true;
+        tick();
+      }
+    }, 1500);
+    const timer = setInterval(backupTick, 4000);
     const onVisible = () => {
-      if (document.visibilityState === 'visible' && Date.now() - liveLink.lastPoll >= 3000) {
+      if (document.visibilityState === 'visible' && Date.now() - liveLink.lastPoll >= 12_000) {
+        tick();
+      }
+    };
+    const onManualSync = () => {
+      if (Date.now() - liveLink.lastPoll >= 1500) {
         tick();
       }
     };
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('np-manual-sync', onManualSync);
     return () => {
       stopped = true;
+      window.clearTimeout(bootFallbackTimer);
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('np-manual-sync', onManualSync);
     };
   }, []);
 
@@ -1252,7 +1362,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const sendPing = (force = false) => {
       if (document.visibilityState === 'hidden' || isRateLimited()) return;
       const now = Date.now();
-      if (!force && now - lastPingAt < 8_000) return;
+      if (!force && now - lastPingAt < 15_000) return;
       lastPingAt = now;
       fetch('/api/presence/ping', {
         method: 'POST',
@@ -1280,8 +1390,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         body: payload
       }).catch(() => {});
     };
-    sendPing(true);
-    const timer = window.setInterval(() => sendPing(), 20_000);
+    const bootPing = window.setTimeout(() => sendPing(true), 2200);
+    const timer = window.setInterval(() => sendPing(), 45_000);
     const onVisible = () => { if (document.visibilityState === 'visible') sendPing(); };
     const onFocus = () => sendPing();
     window.addEventListener('pagehide', sendLeave);
@@ -1289,6 +1399,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', onFocus);
     return () => {
+      window.clearTimeout(bootPing);
       window.clearInterval(timer);
       window.removeEventListener('pagehide', sendLeave);
       window.removeEventListener('beforeunload', sendLeave);
@@ -3213,8 +3324,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setIsManageTitlesOpen,
         isCategorySaleOpen,
         setIsCategorySaleOpen,
-        isThemeOpen,
-        setIsThemeOpen,
         saveSettingsNow,
         isOwnerLoggedIn,
         catalogLoading: !syncReady && publishedGroups.length === 0,

@@ -198,8 +198,6 @@ export interface StoreContextType {
   moveSubcategory: (categoryId: string, subId: string, direction: 'up' | 'down') => CategoryResult;
   isManageTitlesOpen: boolean;
   isCategorySaleOpen: boolean;
-  isThemeOpen: boolean;
-  setIsThemeOpen: (open: boolean) => void;
   /** Saves settings and waits until the server has them (false if it could not be reached in time). */
   saveSettingsNow: (partial: Partial<StoreSettings>, opts?: { deferBeforeMs?: number }) => Promise<boolean>;
   setIsCategorySaleOpen: (open: boolean) => void;
@@ -358,7 +356,7 @@ export interface StoreContextType {
   inboxMessages: InboxMessage[];
   markInboxRead: (ids: string[]) => void;
   markOutOfStock: (orderId: string, productIds: string[]) => Promise<{ ok: boolean; error?: string; partial?: boolean; remainingCount?: number; alsoDeclined?: number; alsoPartial?: number }>;
-  restockProduct: (productId: string) => Promise<{ ok: boolean; error?: string; customersTold?: number; orders?: number }>;
+  restockProduct: (productId: string, restockQty?: number | null) => Promise<{ ok: boolean; error?: string; customersTold?: number; orders?: number; appliedQty?: number | null }>;
   restockOrders: (orderIds: string[]) => Promise<{ ok: boolean; error?: string; customersTold?: number; orders?: number; productsBack?: number }>;
   // Temporary Customer <-> Owner / Manager Direct Messaging (auto-deletes 24h after conversation stops)
   directChatThread: DirectChatThread | null;

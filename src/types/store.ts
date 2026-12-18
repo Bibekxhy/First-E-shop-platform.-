@@ -62,8 +62,10 @@ export interface ProductItem {
   comboPartId?: string; // Transient selection when ordering a single part from a combo
   comboPartName?: string;
   oosCount?: number; // how many times it ran out of stock (Sales insights)
-  isOutOfStock?: boolean; // Set by owner to temporarily halt customer purchases
-  stockQty?: number; // Optional pieces remaining (1-3 shows low-stock urgency on sale items)
+  isOutOfStock?: boolean; // Set by owner or auto-set when limited stock reaches 0
+  autoOutOfStock?: boolean; // True when isOutOfStock was triggered automatically by stock reaching 0
+  saleStockManaged?: boolean; // True when stockQty is synced with Category Sale limited stock
+  stockQty?: number; // Optional pieces remaining (auto-decrements on order reserve)
   createdAt: string;
 }
 
@@ -206,6 +208,12 @@ export interface CustomerOrder {
   rejectReason?: string;
   /** set when the manager declined the order because a product is out of stock; restockedAt is set when it came back */
   stockHold?: { products: { id: string; name: string; code: string }[]; by: string; at: string; restockedAt?: string; withOrder?: string };
+  /** units reserved from live limited stock on order placement (Option B) */
+  stockReserved?: Record<string, number>;
+  /** true once reserved units have been restored on cancel/reject */
+  stockReleased?: boolean;
+  /** true once delivered so later returns never auto-restock without owner action */
+  stockFinalized?: boolean;
   returnedAt?: string;
   serviceNotes?: string[];
   payment?: import('../payments/core').OrderPayment; // [payments] written only by the server

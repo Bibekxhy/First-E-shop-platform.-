@@ -21,8 +21,8 @@ import {
   Heart,
   Smartphone,
   Palette,
-  Image as ImageIcon,
   ChevronRight,
+  ChevronDown,
   ArrowLeft,
   UserX,
   TicketPercent,
@@ -75,10 +75,10 @@ export const SlideMenuDrawer: React.FC = () => {
     currentCustomer,
     setIsCustomerAuthOpen,
     isOwnerLoggedIn,
+    categories,
     setIsStoreCustomizerOpen,
     setIsManageTitlesOpen,
     setIsCategorySaleOpen,
-    setIsThemeOpen,
     setIsPromoCodesOpen,
     setZoomedImage,
     activePortal,
@@ -86,6 +86,7 @@ export const SlideMenuDrawer: React.FC = () => {
   } = useStore();
 
   const [activeTab, setActiveTab] = useState<'menu' | 'favourites' | 'location' | 'contact' | 'report' | 'policy'>('menu');
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const { favs, count: favCount, removeFavourite } = useFavourites();
   const [favOpenId, setFavOpenId] = useState<string | null>(null);
 
@@ -105,6 +106,7 @@ export const SlideMenuDrawer: React.FC = () => {
   const closeDrawer = useCallback(() => {
     setIsSlideMenuOpen(false);
     setActiveTab('menu');
+    setAdvancedOpen(false);
   }, [setIsSlideMenuOpen]);
 
   // Close drawer on Escape key
@@ -454,6 +456,14 @@ export const SlideMenuDrawer: React.FC = () => {
       : {}),
   };
 
+  const isOwnerDrawer = activePortal === 'owner' && isOwnerLoggedIn;
+  const activeCategoriesCount = Array.isArray(categories)
+    ? categories.filter((c) => c.id !== 'new_arrivals').length
+    : 0;
+  const guideDurationLabel = `${Math.floor(OWNER_GUIDE_VIDEO.durationSeconds / 60)}:${String(
+    OWNER_GUIDE_VIDEO.durationSeconds % 60
+  ).padStart(2, '0')}`;
+
   return (
     <div className="fixed inset-0 z-50 flex">
       {/* Backdrop */}
@@ -468,7 +478,11 @@ export const SlideMenuDrawer: React.FC = () => {
         ref={drawerRef}
         style={drawerStyle}
         aria-label="Navigation Drawer"
-        className={`relative w-[72vw] min-w-[236px] max-w-[272px] h-full border-r shadow-2xl flex flex-col z-50 overflow-y-auto overflow-x-hidden animate-in slide-in-from-left duration-200 ${
+        className={`relative h-full border-r shadow-2xl flex flex-col z-50 overflow-hidden animate-in slide-in-from-left duration-200 ${
+          isOwnerDrawer
+            ? 'w-[82vw] min-w-[272px] max-w-[304px]'
+            : 'w-[72vw] min-w-[236px] max-w-[272px]'
+        } ${
           customerDecor?.forceDark
             ? 'dark bg-[#0b0e18] text-slate-100 border-white/10'
             : 'bg-[#FAF9F7] dark:bg-[#0D1017] text-slate-900 dark:text-slate-100 border-slate-200/80 dark:border-white/[0.08]'
@@ -483,9 +497,9 @@ export const SlideMenuDrawer: React.FC = () => {
           />
         )}
 
-        {/* Clean Minimal Drawer Header (no duplicate neon marquee board) */}
+        {/* Clean Minimal Drawer Header */}
         <div
-          className={`sticky top-0 z-20 overflow-hidden backdrop-blur border-b shrink-0 ${
+          className={`relative z-20 overflow-hidden backdrop-blur border-b shrink-0 ${
             customerDecor?.hasHeaderBg ? '' : 'bg-white/95 dark:bg-[#11151E]/95 border-slate-200/80 dark:border-white/[0.08]'
           }`}
           style={
@@ -507,45 +521,68 @@ export const SlideMenuDrawer: React.FC = () => {
               compact
             />
           )}
-          <div className="relative z-10 px-3.5 py-3 flex items-center justify-between gap-2">
-            <div className="min-w-0 flex-1 truncate">
+          <div className="relative z-10 px-4 py-3 flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
               <ShopName
                 name={settings.shopName}
                 onDark={Boolean(customerDecor?.hasHeaderBg && !customerDecor.headerIsLight)}
                 sizeClass="text-sm font-bold truncate"
               />
-              {customerDecor?.hasHeaderBg && customerDecor.barTitle && (
-                <p
-                  className="text-[10px] font-bold tracking-wider uppercase inline-flex items-center gap-1 mt-0.5 truncate"
-                  style={{ color: customerDecor.theme.headerMuted }}
-                >
-                  <Sparkles size={10} className="shrink-0" aria-hidden="true" />
-                  <span>{customerDecor.barTitle}</span>
+              {isOwnerDrawer ? (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                  Owner Workspace
                 </p>
+              ) : (
+                customerDecor?.hasHeaderBg && customerDecor.barTitle && (
+                  <p
+                    className="text-[10px] font-bold tracking-wider uppercase inline-flex items-center gap-1 mt-0.5 truncate"
+                    style={{ color: customerDecor.theme.headerMuted }}
+                  >
+                    <Sparkles size={10} className="shrink-0" aria-hidden="true" />
+                    <span>{customerDecor.barTitle}</span>
+                  </p>
+                )
               )}
             </div>
-            <button
-              type="button"
-              onClick={closeDrawer}
-              className={`w-8 h-8 -mr-1 rounded-lg transition-colors flex items-center justify-center cursor-pointer shrink-0 ${
-                customerDecor?.hasHeaderBg
-                  ? customerDecor.headerIsLight
-                    ? 'bg-white/60 hover:bg-white/85 border border-black/10'
-                    : 'bg-black/20 hover:bg-white/15 border border-white/15'
-                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10'
-              }`}
-              style={customerDecor?.hasHeaderBg ? { color: customerDecor.theme.headerText } : undefined}
-              aria-label="Close Menu"
-            >
-              <X size={17} strokeWidth={2.2} />
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              {isOwnerDrawer && (
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  className="w-8 h-8 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition-colors flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  aria-label={isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+                  title={isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+                >
+                  {isDarkMode ? (
+                    <Sun size={16} className="text-amber-400" strokeWidth={2} />
+                  ) : (
+                    <Moon size={16} className="text-slate-600" strokeWidth={2} />
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={closeDrawer}
+                className={`w-8 h-8 -mr-1 rounded-lg transition-colors flex items-center justify-center cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+                  customerDecor?.hasHeaderBg
+                    ? customerDecor.headerIsLight
+                      ? 'bg-white/60 hover:bg-white/85 border border-black/10'
+                      : 'bg-black/20 hover:bg-white/15 border border-white/15'
+                    : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10'
+                }`}
+                style={customerDecor?.hasHeaderBg ? { color: customerDecor.theme.headerText } : undefined}
+                aria-label="Close Menu"
+              >
+                <X size={17} strokeWidth={2.2} />
+              </button>
+            </div>
           </div>
           {customerDecor?.hasHeaderBg && (
             <HeaderDecorTrim theme={customerDecor.theme} active={true} className="relative z-10" />
           )}
         </div>
 
-        <div className="relative z-10 flex-1 flex flex-col p-3 sm:p-3.5 gap-3.5">
+        <div className="relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col p-3.5 gap-4">
           {/* ==================== MAIN MENU ==================== */}
           {activeTab === 'menu' && (
             <>
@@ -730,13 +767,215 @@ export const SlideMenuDrawer: React.FC = () => {
                 </section>
               )}
 
-              {/* ===== 3. OWNER HUB (STORE CONFIGURATION & SYSTEM) ===== */}
-              {activePortal === 'owner' && isOwnerLoggedIn && (
-                <section className="space-y-2.5">
-                  {/* Exclusive Owner Guide Video Card (Owner Slider Only) */}
-                  <div className="space-y-2 pb-2 border-b border-slate-200/80 dark:border-white/[0.08]">
-                    <h4 className="px-0.5 text-[11px] font-semibold tracking-wide text-slate-500 dark:text-slate-400">
-                      Owner Guide Video
+              {/* ===== 3. OWNER HUB (CLEAN GROUPED COMMAND DRAWER) ===== */}
+              {isOwnerDrawer && (
+                <div className="space-y-4">
+                  {/* Group A: Balanced 2x2 Daily Store Controls */}
+                  <section className="space-y-2">
+                    <h4 className="px-0.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      Store Controls
+                    </h4>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsCategorySaleOpen(true);
+                          setIsSlideMenuOpen(false);
+                        }}
+                        className={`min-h-[80px] p-3 rounded-xl border active:scale-[0.98] flex flex-col justify-between text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+                          saleActive
+                            ? 'bg-rose-50/75 dark:bg-rose-500/10 border-rose-300/90 dark:border-rose-500/35'
+                            : 'bg-white dark:bg-[#161B24] border-slate-200/80 dark:border-white/[0.08] hover:border-emerald-300 dark:hover:border-emerald-500/40'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between w-full gap-1">
+                          <span
+                            className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                              saleActive
+                                ? 'bg-rose-100 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400'
+                                : 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                            }`}
+                          >
+                            <Percent size={15} strokeWidth={2} />
+                          </span>
+                          <span
+                            className={`text-[11px] font-semibold tabular-nums whitespace-nowrap ${
+                              saleActive
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-slate-400 dark:text-slate-500'
+                            }`}
+                          >
+                            {saleActive ? 'Live' : 'Off'}
+                          </span>
+                        </div>
+                        <div className="mt-2 min-w-0">
+                          <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            Category Sale
+                          </span>
+                          <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                            Deals &amp; stock
+                          </span>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsPromoCodesOpen(true);
+                          setIsSlideMenuOpen(false);
+                        }}
+                        data-testid="menu-promo-codes"
+                        className="min-h-[80px] p-3 rounded-xl bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] hover:border-emerald-300 dark:hover:border-emerald-500/40 active:scale-[0.98] flex flex-col justify-between text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                      >
+                        <span className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                          <TicketPercent size={15} strokeWidth={2} />
+                        </span>
+                        <div className="mt-2 min-w-0">
+                          <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            Promo Codes
+                          </span>
+                          <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                            Coupons &amp; perks
+                          </span>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsManageTitlesOpen(true);
+                          setIsSlideMenuOpen(false);
+                        }}
+                        className="min-h-[80px] p-3 rounded-xl bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] hover:border-emerald-300 dark:hover:border-emerald-500/40 active:scale-[0.98] flex flex-col justify-between text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                      >
+                        <div className="flex items-center justify-between w-full gap-1">
+                          <span className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                            <Tag size={15} strokeWidth={2} />
+                          </span>
+                          {activeCategoriesCount > 0 && (
+                            <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500">
+                              {activeCategoriesCount}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-2 min-w-0">
+                          <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            Categories
+                          </span>
+                          <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                            Titles &amp; order
+                          </span>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsStoreCustomizerOpen(true);
+                          setIsSlideMenuOpen(false);
+                        }}
+                        className="min-h-[80px] p-3 rounded-xl bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] hover:border-emerald-300 dark:hover:border-emerald-500/40 active:scale-[0.98] flex flex-col justify-between text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                      >
+                        <span className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                          <Palette size={15} strokeWidth={2} />
+                        </span>
+                        <div className="mt-2 min-w-0">
+                          <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            Colour &amp; Backup
+                          </span>
+                          <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                            Brand &amp; restore
+                          </span>
+                        </div>
+                      </button>
+                    </div>
+                  </section>
+
+                  {/* Group B: Growth & Access (Clean Hairline List) */}
+                  <section className="space-y-2">
+                    <h4 className="px-0.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      Growth &amp; Access
+                    </h4>
+                    <div className="rounded-xl bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] divide-y divide-slate-200/70 dark:divide-white/[0.06] overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          window.dispatchEvent(new Event('np-open-owner-seo'));
+                          setIsSlideMenuOpen(false);
+                        }}
+                        data-testid="menu-google-seo"
+                        className="w-full min-h-[46px] px-3 py-2.5 hover:bg-slate-50 dark:hover:bg-white/[0.03] flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                            <Globe size={14} strokeWidth={2} />
+                          </span>
+                          <div className="min-w-0">
+                            <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              Google SEO &amp; Launch
+                            </span>
+                            <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              Sitemap, Shopping feed &amp; audit
+                            </span>
+                          </div>
+                        </div>
+                        <ChevronRight size={15} className="text-slate-400 shrink-0" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          window.dispatchEvent(new Event('np-open-owner-blacklist'));
+                          setIsSlideMenuOpen(false);
+                        }}
+                        className="w-full min-h-[46px] px-3 py-2.5 hover:bg-slate-50 dark:hover:bg-white/[0.03] flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-7 h-7 rounded-lg bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                            <UserX size={14} strokeWidth={2} />
+                          </span>
+                          <div className="min-w-0">
+                            <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              Blacklist &amp; Users
+                            </span>
+                            <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              Search accounts &amp; block users
+                            </span>
+                          </div>
+                        </div>
+                        <ChevronRight size={15} className="text-slate-400 shrink-0" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          window.dispatchEvent(new Event('np-open-android-integration'));
+                          setIsSlideMenuOpen(false);
+                        }}
+                        className="w-full min-h-[46px] px-3 py-2.5 hover:bg-slate-50 dark:hover:bg-white/[0.03] flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                            <Smartphone size={14} strokeWidth={2} />
+                          </span>
+                          <div className="min-w-0">
+                            <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              Android Integration
+                            </span>
+                            <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              Mobile app &amp; API setup
+                            </span>
+                          </div>
+                        </div>
+                        <ChevronRight size={15} className="text-slate-400 shrink-0" />
+                      </button>
+                    </div>
+                  </section>
+
+                  {/* Group C: Compact Owner Guide Video Row */}
+                  <section className="space-y-2">
+                    <h4 className="px-0.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      Help &amp; Walkthrough
                     </h4>
                     <button
                       type="button"
@@ -745,360 +984,214 @@ export const SlideMenuDrawer: React.FC = () => {
                         window.dispatchEvent(new CustomEvent('np-open-guide-video', { detail: { variant: 'owner' } }));
                       }}
                       data-testid="owner-slider-guide-video-btn"
-                      className="w-full rounded-xl overflow-hidden bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] hover:border-emerald-400/80 dark:hover:border-emerald-500/45 transition-all text-left cursor-pointer group shadow-2xs"
+                      className="w-full min-h-[54px] p-2.5 rounded-xl bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] hover:border-emerald-400/80 dark:hover:border-emerald-500/45 flex items-center justify-between gap-2.5 text-left transition-all cursor-pointer group"
                     >
-                      <div className="relative aspect-video w-full bg-slate-900 overflow-hidden">
-                        <img
-                          src={OWNER_GUIDE_VIDEO.posterUrl}
-                          alt={OWNER_GUIDE_VIDEO.title}
-                          loading="lazy"
-                          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                        />
-                        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/20 to-transparent" />
-                        <span className="absolute inset-0 flex items-center justify-center">
-                          <span className="w-10 h-10 rounded-full bg-emerald-500/95 group-hover:bg-emerald-400 text-white shadow-lg ring-4 ring-white/25 flex items-center justify-center transition-transform duration-200 group-hover:scale-105">
-                            <Play size={16} className="fill-current ml-0.5" aria-hidden="true" />
-                          </span>
-                        </span>
-                        <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/75 text-white font-mono text-[10px] font-semibold tabular-nums backdrop-blur-xs">
-                          {`${Math.floor(OWNER_GUIDE_VIDEO.durationSeconds / 60)}:${String(OWNER_GUIDE_VIDEO.durationSeconds % 60).padStart(2, '0')}`}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-2 px-3 py-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                            <PlayCircle size={15} strokeWidth={2} aria-hidden="true" />
-                          </span>
-                          <div className="min-w-0">
-                            <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                              Owner Hub · Guide Video
-                            </p>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                              {OWNER_GUIDE_VIDEO.narrationLanguage} · {OWNER_GUIDE_VIDEO.updatedLabel}
-                            </p>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="relative w-12 h-9 rounded-lg overflow-hidden bg-slate-900 shrink-0 border border-slate-200/60 dark:border-white/10">
+                          <img
+                            src={OWNER_GUIDE_VIDEO.posterUrl}
+                            alt={OWNER_GUIDE_VIDEO.title}
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                          />
+                          <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
+                            <span className="w-5 h-5 rounded-full bg-emerald-500 text-white flex items-center justify-center">
+                              <Play size={10} className="fill-current ml-0.5" aria-hidden="true" />
+                            </span>
                           </div>
                         </div>
-                        <ChevronRight size={15} className="text-slate-400 group-hover:text-emerald-600 dark:group-hover:text-emerald-400 shrink-0 transition-colors" aria-hidden="true" />
+                        <div className="min-w-0">
+                          <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            Owner Guide Video
+                          </span>
+                          <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                            {OWNER_GUIDE_VIDEO.narrationLanguage} · {guideDurationLabel}
+                          </span>
+                        </div>
                       </div>
+                      <ChevronRight
+                        size={15}
+                        className="text-slate-400 group-hover:text-emerald-600 dark:group-hover:text-emerald-400 shrink-0 transition-colors"
+                        aria-hidden="true"
+                      />
                     </button>
-                  </div>
+                  </section>
 
-                  <h4 className="px-0.5 text-[11px] font-semibold tracking-wide text-slate-500 dark:text-slate-400">
-                    Store Settings &amp; Marketing
-                  </h4>
-
-                  {/* Compact 2x2 Action Grid */}
-                  <div className="grid grid-cols-2 gap-2">
+                  {/* Group D: Collapsible Display & Advanced Accordion */}
+                  <section className="rounded-xl bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] overflow-hidden">
                     <button
                       type="button"
-                      onClick={() => {
-                        setIsManageTitlesOpen(true);
-                        setIsSlideMenuOpen(false);
-                      }}
-                      className="min-h-[72px] p-2.5 rounded-xl bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] hover:border-emerald-300 dark:hover:border-emerald-500/40 active:scale-[0.98] flex flex-col justify-between text-left transition-all cursor-pointer shadow-2xs"
+                      onClick={() => setAdvancedOpen((v) => !v)}
+                      aria-expanded={advancedOpen}
+                      className="w-full min-h-[44px] px-3 py-2.5 hover:bg-slate-50 dark:hover:bg-white/[0.03] flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
                     >
-                      <span className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center">
-                        <Tag size={15} strokeWidth={2} />
-                      </span>
-                      <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-tight mt-1.5">
-                        Categories
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsCategorySaleOpen(true);
-                        setIsSlideMenuOpen(false);
-                      }}
-                      className={`min-h-[72px] p-2.5 rounded-xl border active:scale-[0.98] flex flex-col justify-between text-left transition-all cursor-pointer shadow-2xs ${
-                        saleActive
-                          ? 'bg-rose-50/70 dark:bg-rose-500/10 border-rose-300/90 dark:border-rose-500/35'
-                          : 'bg-white dark:bg-[#161B24] border-slate-200/80 dark:border-white/[0.08] hover:border-emerald-300 dark:hover:border-emerald-500/40'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between w-full">
-                        <span
-                          className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                            saleActive
-                              ? 'bg-rose-100 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400'
-                              : 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                          }`}
-                        >
-                          <Percent size={15} strokeWidth={2} />
+                      <div className="min-w-0">
+                        <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                          Display &amp; Advanced
                         </span>
-                        {saleActive && (
-                          <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400">ON</span>
+                        {chatbotHidden && !advancedOpen && (
+                          <span className="block text-[11px] font-medium text-amber-600 dark:text-amber-400 truncate">
+                            Chatbot hidden
+                          </span>
                         )}
                       </div>
-                      <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-tight mt-1.5">
-                        Category Sale
-                      </span>
+                      <ChevronDown
+                        size={15}
+                        className={`text-slate-400 shrink-0 transition-transform duration-150 ${
+                          advancedOpen ? 'rotate-180' : ''
+                        }`}
+                      />
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsThemeOpen(true);
-                        setIsSlideMenuOpen(false);
-                      }}
-                      className="min-h-[72px] p-2.5 rounded-xl bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] hover:border-emerald-300 dark:hover:border-emerald-500/40 active:scale-[0.98] flex flex-col justify-between text-left transition-all cursor-pointer shadow-2xs"
-                    >
-                      <span className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-white/[0.07] text-slate-700 dark:text-slate-300 flex items-center justify-center">
-                        <ImageIcon size={15} strokeWidth={2} />
-                      </span>
-                      <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-tight mt-1.5">
-                        Home Background
-                      </span>
-                    </button>
+                    {advancedOpen && (
+                      <div className="border-t border-slate-200/70 dark:border-white/[0.06] divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={chatbotHidden}
+                          data-testid="hide-chatbot-toggle"
+                          onClick={() => updateSetting('hideChatbot', !chatbotHidden)}
+                          className="w-full min-h-[42px] px-3 py-2 hover:bg-slate-50 dark:hover:bg-white/[0.03] text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                        >
+                          <span className="inline-flex items-center gap-2.5 min-w-0">
+                            {chatbotHidden ? (
+                              <EyeOff size={14} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                            ) : (
+                              <Eye size={14} className="text-slate-500 dark:text-slate-400 shrink-0" />
+                            )}
+                            <span className="text-slate-800 dark:text-slate-100 truncate">Hide Chatbot</span>
+                          </span>
+                          <span
+                            className={`text-[11px] font-mono font-bold tabular-nums shrink-0 ${
+                              chatbotHidden
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-slate-400 dark:text-slate-500'
+                            }`}
+                          >
+                            {chatbotHidden ? 'ON' : 'OFF'}
+                          </span>
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsStoreCustomizerOpen(true);
-                        setIsSlideMenuOpen(false);
-                      }}
-                      className="min-h-[72px] p-2.5 rounded-xl bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] hover:border-emerald-300 dark:hover:border-emerald-500/40 active:scale-[0.98] flex flex-col justify-between text-left transition-all cursor-pointer shadow-2xs"
-                    >
-                      <span className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center">
-                        <Palette size={15} strokeWidth={2} />
-                      </span>
-                      <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-tight mt-1.5">
-                        Colour &amp; Backup
-                      </span>
-                    </button>
-                  </div>
+                        <button
+                          type="button"
+                          data-testid="remove-animation-open-btn"
+                          onClick={() => {
+                            window.dispatchEvent(new Event('np-open-remove-animation'));
+                            setIsSlideMenuOpen(false);
+                          }}
+                          className="w-full min-h-[42px] px-3 py-2 hover:bg-slate-50 dark:hover:bg-white/[0.03] flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
+                        >
+                          <span className="inline-flex items-center gap-2.5 min-w-0">
+                            <Sparkles size={14} className="text-emerald-700 dark:text-emerald-400 shrink-0" />
+                            <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                              Animations
+                            </span>
+                          </span>
+                          <ChevronRight size={14} className="text-slate-400 shrink-0" />
+                        </button>
 
-                  {/* Promo Codes & Coupons Row */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsPromoCodesOpen(true);
-                      setIsSlideMenuOpen(false);
-                    }}
-                    data-testid="menu-promo-codes"
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] hover:border-emerald-300 dark:hover:border-emerald-500/40 flex items-center justify-between gap-2 text-left transition-all cursor-pointer shadow-2xs"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                        <TicketPercent size={14} strokeWidth={2} />
-                      </span>
-                      <div className="min-w-0">
-                        <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                          Promo Codes &amp; Coupons
-                        </span>
-                        <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          Create % off, Rs. off &amp; free-delivery coupons
-                        </span>
+                        <button
+                          type="button"
+                          data-testid="animation-debugger-open-btn"
+                          onClick={() => {
+                            window.dispatchEvent(new Event('np-open-anim-debug'));
+                            setIsSlideMenuOpen(false);
+                          }}
+                          className="w-full min-h-[42px] px-3 py-2 hover:bg-slate-50 dark:hover:bg-white/[0.03] flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
+                        >
+                          <span className="inline-flex items-center gap-2.5 min-w-0">
+                            <Code2 size={14} className="text-slate-500 dark:text-slate-400 shrink-0" />
+                            <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                              CSS Debug
+                            </span>
+                          </span>
+                          <ChevronRight size={14} className="text-slate-400 shrink-0" />
+                        </button>
                       </div>
-                    </div>
-                    <ChevronRight size={15} className="text-slate-400 shrink-0" />
-                  </button>
+                    )}
+                  </section>
+                </div>
+              )}
 
-                  {/* Blacklist & Registered Users Row */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      window.dispatchEvent(new Event('np-open-owner-blacklist'));
-                      setIsSlideMenuOpen(false);
-                    }}
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] hover:border-rose-300 dark:hover:border-rose-500/40 flex items-center justify-between gap-2 text-left transition-all cursor-pointer shadow-2xs"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="w-7 h-7 rounded-lg bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
-                        <UserX size={14} strokeWidth={2} />
-                      </span>
-                      <div className="min-w-0">
-                        <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                          Blacklist &amp; Users
-                        </span>
-                        <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          Search registered users &amp; block accounts
-                        </span>
-                      </div>
-                    </div>
-                    <ChevronRight size={15} className="text-slate-400 shrink-0" />
-                  </button>
+              {/* ===== 4. STORE INFO & APPEARANCE (CUSTOMER & MANAGER HUBS) ===== */}
+              {!isOwnerDrawer && (
+                <section className="space-y-2.5 pt-3 border-t border-slate-200/80 dark:border-white/[0.08]">
+                  <h4 className="px-0.5 text-[11px] font-semibold tracking-wide text-slate-500 dark:text-slate-400">
+                    Storefront &amp; Theme
+                  </h4>
 
-                  {/* Mobile / API Integration Row */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      window.dispatchEvent(new Event('np-open-android-integration'));
-                      setIsSlideMenuOpen(false);
-                    }}
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] hover:border-emerald-300 dark:hover:border-emerald-500/40 flex items-center justify-between gap-2 text-left transition-all cursor-pointer shadow-2xs"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                        <Smartphone size={14} strokeWidth={2} />
-                      </span>
-                      <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        Android Integration
-                      </span>
-                    </div>
-                    <ChevronRight size={15} className="text-slate-400 shrink-0" />
-                  </button>
-
-                  {/* Google SEO & Launch Center Row */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      window.dispatchEvent(new Event('np-open-owner-seo'));
-                      setIsSlideMenuOpen(false);
-                    }}
-                    data-testid="menu-google-seo"
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] hover:border-emerald-300 dark:hover:border-emerald-500/40 flex items-center justify-between gap-2 text-left transition-all cursor-pointer shadow-2xs"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                        <Globe size={14} strokeWidth={2} />
-                      </span>
-                      <div className="min-w-0">
-                        <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                          Google SEO &amp; Launch
-                        </span>
-                        <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          Search Console, sitemap, Shopping feed &amp; audit
-                        </span>
-                      </div>
-                    </div>
-                    <ChevronRight size={15} className="text-slate-400 shrink-0" />
-                  </button>
-
-                  {/* Display, Animations & Chatbot Controls (relocated from main dashboard overview) */}
-                  <div className="pt-2 border-t border-slate-200/80 dark:border-white/[0.08] space-y-2">
-                    <h4 className="px-0.5 text-[11px] font-semibold tracking-wide text-slate-500 dark:text-slate-400">
-                      Display &amp; Advanced
-                    </h4>
+                  {/* Location and Contact are for shoppers only: the owner and the manager do not need them */}
+                  {activePortal === 'customer' && (
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        data-testid="remove-animation-open-btn"
-                        onClick={() => {
-                          window.dispatchEvent(new Event('np-open-remove-animation'));
-                          setIsSlideMenuOpen(false);
-                        }}
-                        className="min-h-[40px] px-2.5 py-2 rounded-xl bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] hover:border-emerald-300 dark:hover:border-emerald-500/40 flex items-center gap-1.5 text-left transition-all cursor-pointer shadow-2xs"
+                        onClick={() => setActiveTab('location')}
+                        className="min-h-[42px] px-2.5 py-2 rounded-xl bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] hover:border-slate-300 dark:hover:border-white/20 active:scale-[0.98] flex items-center gap-2 text-left transition-all cursor-pointer shadow-2xs"
                       >
-                        <Sparkles size={14} className="text-emerald-700 dark:text-emerald-400 shrink-0" />
-                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">Animations</span>
+                        <MapPin size={14} className="text-slate-500 dark:text-slate-400 shrink-0" />
+                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">Location</span>
                       </button>
                       <button
                         type="button"
-                        data-testid="animation-debugger-open-btn"
-                        onClick={() => {
-                          window.dispatchEvent(new Event('np-open-anim-debug'));
-                          setIsSlideMenuOpen(false);
-                        }}
-                        className="min-h-[40px] px-2.5 py-2 rounded-xl bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] hover:border-slate-300 dark:hover:border-white/20 flex items-center gap-1.5 text-left transition-all cursor-pointer shadow-2xs"
+                        onClick={() => setActiveTab('contact')}
+                        className="min-h-[42px] px-2.5 py-2 rounded-xl bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] hover:border-slate-300 dark:hover:border-white/20 active:scale-[0.98] flex items-center gap-2 text-left transition-all cursor-pointer shadow-2xs"
                       >
-                        <Code2 size={14} className="text-slate-500 dark:text-slate-400 shrink-0" />
-                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">CSS Debug</span>
+                        <Phone size={14} className="text-slate-500 dark:text-slate-400 shrink-0" />
+                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">Contact</span>
                       </button>
                     </div>
+                  )}
+
+                  {/* Tactile Segmented Appearance Toggle */}
+                  <div className="p-1 rounded-xl bg-slate-200/70 dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] flex items-center gap-1">
                     <button
                       type="button"
-                      role="switch"
-                      aria-checked={chatbotHidden}
-                      data-testid="hide-chatbot-toggle"
-                      onClick={() => updateSetting('hideChatbot', !chatbotHidden)}
-                      className={`w-full min-h-[40px] px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                        chatbotHidden
-                          ? 'bg-amber-50/80 dark:bg-amber-950/35 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200'
-                          : 'bg-white dark:bg-[#161B24] border-slate-200/80 dark:border-white/[0.08] text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-white/20'
+                      onClick={() => { if (isDarkMode) toggleTheme(); }}
+                      aria-pressed={!isDarkMode}
+                      className={`flex-1 min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                        !isDarkMode
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >
-                      <span className="inline-flex items-center gap-2 truncate">
-                        {chatbotHidden ? (
-                          <EyeOff size={14} className="text-amber-600 dark:text-amber-400 shrink-0" />
-                        ) : (
-                          <Eye size={14} className="text-slate-500 dark:text-slate-400 shrink-0" />
-                        )}
-                        <span className="truncate">Hide Chatbot</span>
-                      </span>
-                      <span className="text-[11px] font-mono uppercase shrink-0">
-                        {chatbotHidden ? 'ON' : 'OFF'}
-                      </span>
+                      <Sun size={13} className={!isDarkMode ? 'text-amber-500' : ''} />
+                      <span>Light</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { if (!isDarkMode) toggleTheme(); }}
+                      aria-pressed={isDarkMode}
+                      className={`flex-1 min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                        isDarkMode
+                          ? 'bg-[#232A38] text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Moon size={13} className={isDarkMode ? 'text-amber-300' : ''} />
+                      <span>Dark</span>
                     </button>
                   </div>
                 </section>
               )}
 
-              {/* ===== 4. STORE INFO & APPEARANCE (EVERY HUB) ===== */}
-              <section className="space-y-2.5 pt-3 border-t border-slate-200/80 dark:border-white/[0.08]">
-                <h4 className="px-0.5 text-[11px] font-semibold tracking-wide text-slate-500 dark:text-slate-400">
-                  Storefront &amp; Theme
-                </h4>
-
-                {/* Location and Contact are for shoppers only: the owner and the manager do not need them */}
-                {activePortal === 'customer' && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('location')}
-                      className="min-h-[42px] px-2.5 py-2 rounded-xl bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] hover:border-slate-300 dark:hover:border-white/20 active:scale-[0.98] flex items-center gap-2 text-left transition-all cursor-pointer shadow-2xs"
-                    >
-                      <MapPin size={14} className="text-slate-500 dark:text-slate-400 shrink-0" />
-                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">Location</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('contact')}
-                      className="min-h-[42px] px-2.5 py-2 rounded-xl bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] hover:border-slate-300 dark:hover:border-white/20 active:scale-[0.98] flex items-center gap-2 text-left transition-all cursor-pointer shadow-2xs"
-                    >
-                      <Phone size={14} className="text-slate-500 dark:text-slate-400 shrink-0" />
-                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">Contact</span>
-                    </button>
-                  </div>
-                )}
-
-                {/* Tactile Segmented Appearance Toggle */}
-                <div className="p-1 rounded-xl bg-slate-200/70 dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] flex items-center gap-1">
+              {/* ===== 5. FOOTER ACTIONS (NON-OWNER INLINE) ===== */}
+              {!isOwnerDrawer && (
+                <div className="pt-2.5 mt-auto space-y-2 border-t border-slate-200/80 dark:border-white/[0.08]">
+                  {activePortal === 'customer' && <PWAInstallButton compact />}
                   <button
                     type="button"
-                    onClick={() => { if (isDarkMode) toggleTheme(); }}
-                    aria-pressed={!isDarkMode}
-                    className={`flex-1 min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
-                      !isDarkMode
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
+                    onClick={() => {
+                      exitCurrentPortal();
+                      closeDrawer();
+                    }}
+                    className="w-full min-h-[42px] py-2 px-3 bg-rose-600 hover:bg-rose-700 active:scale-[0.99] text-white text-xs sm:text-sm font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-all shadow-xs"
                   >
-                    <Sun size={13} className={!isDarkMode ? 'text-amber-500' : ''} />
-                    <span>Light</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { if (!isDarkMode) toggleTheme(); }}
-                    aria-pressed={isDarkMode}
-                    className={`flex-1 min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
-                      isDarkMode
-                        ? 'bg-[#232A38] text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Moon size={13} className={isDarkMode ? 'text-amber-300' : ''} />
-                    <span>Dark</span>
+                    <LogOut size={14} />
+                    <span>Exit &amp; Lock</span>
                   </button>
                 </div>
-              </section>
-
-              {/* ===== 5. FOOTER ACTIONS ===== */}
-              <div className="pt-2.5 mt-auto space-y-2 border-t border-slate-200/80 dark:border-white/[0.08]">
-                {activePortal === 'customer' && <PWAInstallButton compact />}
-                <button
-                  type="button"
-                  onClick={() => {
-                    exitCurrentPortal();
-                    closeDrawer();
-                  }}
-                  className="w-full min-h-[42px] py-2 px-3 bg-rose-600 hover:bg-rose-700 active:scale-[0.99] text-white text-xs sm:text-sm font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-all shadow-xs"
-                >
-                  <LogOut size={14} />
-                  <span>Exit &amp; Lock</span>
-                </button>
-              </div>
+              )}
             </>
           )}
 
@@ -1353,6 +1446,23 @@ export const SlideMenuDrawer: React.FC = () => {
           )}
 
         </div>
+
+        {/* Sticky Bottom Footer (Owner Hub) */}
+        {isOwnerDrawer && (
+          <div className="relative z-20 shrink-0 px-3.5 py-3 border-t border-slate-200/80 dark:border-white/[0.08] bg-white/95 dark:bg-[#11151E]/95 backdrop-blur">
+            <button
+              type="button"
+              onClick={() => {
+                exitCurrentPortal();
+                closeDrawer();
+              }}
+              className="w-full min-h-[42px] py-2 px-3 bg-rose-600 hover:bg-rose-700 active:scale-[0.99] text-white text-xs sm:text-sm font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-all shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+            >
+              <LogOut size={14} />
+              <span>Exit &amp; Lock</span>
+            </button>
+          </div>
+        )}
       </aside>
 
       {/* Right side click-outside target: closes drawer cleanly without double-tinting */}

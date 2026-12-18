@@ -14,11 +14,11 @@ export interface LimitConfig {
 }
 
 export const DEFAULT_LIMITS: LimitConfig = {
-  perIpPerMinute: 15,
-  perIpPerDay: 150,
+  perIpPerMinute: 10,
+  perIpPerDay: 30,
   globalPerMinute: 60,
-  globalPerDay: 1200,
-  maxInFlight: 8
+  globalPerDay: 3000,
+  maxInFlight: 12
 };
 
 export function limitsFromEnv(env: NodeJS.ProcessEnv = process.env): LimitConfig {

@@ -188,8 +188,9 @@ export function createSessionPersistence(deps: SessionPersistenceDeps) {
         sessionsDirty = false;
         await fs.promises.mkdir(dataDir, { recursive: true });
         const tmp = `${sessionsFile}.tmp`;
-        await fs.promises.writeFile(tmp, activeSessionsJson(), 'utf8');
+        await fs.promises.writeFile(tmp, activeSessionsJson(), { encoding: 'utf8', mode: 0o600 });
         await fs.promises.rename(tmp, sessionsFile);
+        await fs.promises.chmod(sessionsFile, 0o600).catch(() => {});
       } while (sessionsDirty);
     } catch (e) {
       console.warn('Could not save sessions file:', e);
@@ -201,8 +202,9 @@ export function createSessionPersistence(deps: SessionPersistenceDeps) {
     if (sessionsWriteTimer) { clearTimeout(sessionsWriteTimer); sessionsWriteTimer = null; }
     try {
       fs.mkdirSync(dataDir, { recursive: true });
-      fs.writeFileSync(`${sessionsFile}.tmp`, activeSessionsJson());
+      fs.writeFileSync(`${sessionsFile}.tmp`, activeSessionsJson(), { mode: 0o600 });
       fs.renameSync(`${sessionsFile}.tmp`, sessionsFile);
+      try { fs.chmodSync(sessionsFile, 0o600); } catch { /* best effort */ }
     } catch (e) {
       console.warn('Could not save sessions file:', e);
     }
@@ -214,43 +216,95 @@ export function createSessionPersistence(deps: SessionPersistenceDeps) {
     sessionsWriteTimer.unref?.();
   };
 
-  const tokenOfRequest = (req: express.Request): string => {
-    let token = req.cookies?.[SESSION_COOKIE_NAME];
-    if (!token) {
-      const h = req.header('authorization');
-      if (h && h.toLowerCase().startsWith('bearer ')) token = h.slice(7).trim();
+  const extractTokens = (req: express.Request): string[] => {
+    const out: string[] = [];
+    const authHeader =
+      typeof req.header === 'function'
+        ? req.header('authorization')
+        : (req.headers?.authorization as string | undefined);
+    if (typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('bearer ')) {
+      const b = authHeader.slice(7).trim();
+      if (b && !b.startsWith('int_')) out.push(b);
     }
-    return String(token || '');
+    const c =
+      typeof req.cookies?.[SESSION_COOKIE_NAME] === 'string'
+        ? req.cookies[SESSION_COOKIE_NAME].trim()
+        : '';
+    if (c && !out.includes(c)) out.push(c);
+    return out;
+  };
+
+  const tokenOfRequest = (req: express.Request): string => {
+    const candidates = extractTokens(req);
+    if (!candidates.length) return '';
+    for (const cand of candidates) {
+      if (sessions.has(cand)) return cand;
+    }
+    const cookieTok =
+      typeof req.cookies?.[SESSION_COOKIE_NAME] === 'string'
+        ? req.cookies[SESSION_COOKIE_NAME].trim()
+        : '';
+    return cookieTok || candidates[0];
   };
 
   const wasReplaced = (req: express.Request): boolean => {
-    const t = tokenOfRequest(req);
-    return Boolean(t) && replacedTokens.has(t) && !sessions.has(t);
+    const candidates = extractTokens(req);
+    if (candidates.some((t) => sessions.has(t))) return false;
+    return candidates.some((t) => replacedTokens.has(t));
   };
 
   const wasBlacklistedReason = (req: express.Request): { blacklisted: boolean; reason: string } => {
-    const t = tokenOfRequest(req);
-    if (!t || sessions.has(t)) return { blacklisted: false, reason: '' };
-    const hit = blacklistedTokenInfo.get(t);
-    if (!hit) return { blacklisted: false, reason: '' };
-    return { blacklisted: true, reason: hit.reason || '' };
+    const candidates = extractTokens(req);
+    for (const t of candidates) {
+      if (sessions.has(t)) {
+        const s = sessions.get(t)!;
+        if (s.role === 'customer' && s.customerNumber) {
+          const acct = findCustomerByNumber(s.customerNumber);
+          if (acct && isCustomerBlacklisted(acct)) {
+            const bl = getBlacklistInfo({ acct });
+            return { blacklisted: true, reason: bl.reason || '' };
+          }
+        }
+        return { blacklisted: false, reason: '' };
+      }
+    }
+    for (const t of candidates) {
+      const hit = blacklistedTokenInfo.get(t);
+      if (hit) return { blacklisted: true, reason: hit.reason || '' };
+    }
+    return { blacklisted: false, reason: '' };
+  };
+
+  const isHttpsRequest = (res: express.Response): boolean => {
+    const req = (res as any)?.req as express.Request | undefined;
+    if (!req) return true;
+    if (req.secure) return true;
+    const fwd = String(req.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+    if (fwd === 'https') return true;
+    if (fwd === 'http') return false;
+    const origin = String(req.headers?.origin || '').trim().toLowerCase();
+    if (origin.startsWith('https://')) return true;
+    if (origin.startsWith('http://')) return false;
+    return false;
   };
 
   const setSessionCookie = (res: express.Response, token: string) => {
+    const https = isHttpsRequest(res);
     res.cookie(SESSION_COOKIE_NAME, token, {
       httpOnly: true,
-      secure: true,
-      sameSite: 'none',
+      secure: https,
+      sameSite: https ? 'none' : 'lax',
       maxAge: SESSION_DURATION_MS,
       path: '/'
     });
   };
 
   const clearSessionCookie = (res: express.Response) => {
+    const https = isHttpsRequest(res);
     res.clearCookie(SESSION_COOKIE_NAME, {
       httpOnly: true,
-      secure: true,
-      sameSite: 'none',
+      secure: https,
+      sameSite: https ? 'none' : 'lax',
       path: '/'
     });
   };

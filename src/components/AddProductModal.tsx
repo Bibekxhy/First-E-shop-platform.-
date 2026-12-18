@@ -10,6 +10,8 @@ import { SidePhotoSlot } from './SidePhotoSlot';
 import { CompressingReader } from '../utils/image';
 import { SmartSizeChartField } from './SmartSizeChartField';
 import { generateSmartSizeChart, MAX_CHART_TEXT } from '../utils/sizeChart';
+import { MorphActionButton, type MorphActionPhase } from './CraftMotionPrimitives';
+import { pushCraftToast } from '../utils/craftMotion';
 
 const SAMPLE_PRESET_IMAGES: Record<string, string[]> = {
   men: [
@@ -64,6 +66,8 @@ export const AddProductModal: React.FC = () => {
   const [extraAngles, setExtraAngles] = useState<string[]>([]);
   const [selectedSizes, setSelectedSizes] = useState<string[]>([]);
   const [sizeChart, setSizeChart] = useState<string>('');
+  const [angleDragOver, setAngleDragOver] = useState(false);
+  const [savePhase, setSavePhase] = useState<MorphActionPhase>('idle');
 
   React.useEffect(() => {
     if (!isAddProductOpen) return;
@@ -131,7 +135,8 @@ export const AddProductModal: React.FC = () => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!ready) return;
+    if (!ready || savePhase !== 'idle') return;
+    setSavePhase('success');
     const cleanAngles = extraAngles.filter(Boolean);
     const finalSizes = sizesToSave(profile, selectedSizes);
     const autoChart = generateSmartSizeChart({
@@ -143,9 +148,10 @@ export const AddProductModal: React.FC = () => {
       availableSizes: finalSizes
     }).chart;
     const finalChart = (sizeChart.trim() || autoChart).slice(0, MAX_CHART_TEXT);
+    const addedName = name.trim();
     addNewProduct({
       groupId: `single-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      name: name.trim(),
+      name: addedName,
       price: Number(price),
       imageUrl: front,
       images: [front],
@@ -157,12 +163,18 @@ export const AddProductModal: React.FC = () => {
       gender,
       availableSizes: finalSizes
     });
+    pushCraftToast({
+      title: 'Product uploaded',
+      message: addedName,
+      tone: 'success'
+    });
     setName('');
     setFront('');
     setBack('');
     setExtraAngles([]);
     setSizeChart('');
     setPrice(0);
+    window.setTimeout(() => setSavePhase('idle'), 350);
   };
 
   return (
@@ -172,7 +184,7 @@ export const AddProductModal: React.FC = () => {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[90vh] cursor-default"
+        className="np-modal-origin-in w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[90vh] cursor-default"
         role="dialog"
         aria-modal="true"
       >
@@ -213,7 +225,8 @@ export const AddProductModal: React.FC = () => {
                   {extraAngles.map((angUrl, idx) => (
                     <div
                       key={`sp-ang-${idx}`}
-                      className="relative w-16 h-16 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 overflow-hidden shrink-0 shadow-2xs"
+                      style={{ '--thumb-idx': idx } as React.CSSProperties}
+                      className="np-thumb-settle relative w-16 h-16 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 overflow-hidden shrink-0 shadow-2xs"
                       data-testid={`sp-angle-${idx}`}
                     >
                       <label className="block w-full h-full cursor-pointer" title="Replace angle photo">
@@ -246,10 +259,24 @@ export const AddProductModal: React.FC = () => {
 
                   <label
                     data-testid="sp-add-angle"
-                    className="h-16 px-3.5 rounded-xl border-2 border-dashed border-sky-400 dark:border-sky-600 bg-sky-50/70 dark:bg-sky-950/30 hover:bg-sky-100/80 dark:hover:bg-sky-900/40 text-sky-700 dark:text-sky-300 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors"
+                    onDragEnter={(e) => { e.preventDefault(); setAngleDragOver(true); }}
+                    onDragOver={(e) => { e.preventDefault(); if (!angleDragOver) setAngleDragOver(true); }}
+                    onDragLeave={() => setAngleDragOver(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setAngleDragOver(false);
+                      readSquareFiles(e.dataTransfer?.files || null, (urls) => {
+                        setExtraAngles((prev) => [...prev, ...urls]);
+                      });
+                    }}
+                    className={`np-dropzone-lift h-16 px-3.5 rounded-xl border-2 border-dashed text-sky-700 dark:text-sky-300 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
+                      angleDragOver
+                        ? 'np-dropzone-lift--active border-sky-500 bg-sky-100 dark:bg-sky-900/50'
+                        : 'border-sky-400 dark:border-sky-600 bg-sky-50/70 dark:bg-sky-950/30 hover:bg-sky-100/80 dark:hover:bg-sky-900/40'
+                    }`}
                   >
                     <Plus size={16} strokeWidth={2.5} />
-                    <span>Plus Angle</span>
+                    <span>{angleDragOver ? 'Drop Angles' : 'Plus Angle'}</span>
                     <input
                       type="file"
                       accept="image/*"
@@ -372,18 +399,19 @@ export const AddProductModal: React.FC = () => {
               >
                 Cancel
               </button>
-              <button
+              <MorphActionButton
                 type="submit"
+                phase={savePhase}
+                idleLabel="Save"
+                successLabel="Uploaded"
+                idleIcon={<Plus className="w-4 h-4" />}
                 disabled={!ready}
-                className={`px-6 py-2.5 text-sm font-bold rounded-lg shadow-sm transition-colors flex items-center gap-1.5 ${
+                className={`px-6 py-2.5 text-sm rounded-lg shadow-sm ${
                   ready
-                    ? 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white cursor-pointer'
-                    : 'bg-slate-300 dark:bg-slate-700 text-slate-500 dark:text-slate-400 cursor-not-allowed shadow-none'
+                    ? 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white'
+                    : 'bg-slate-300 dark:bg-slate-700 text-slate-500 dark:text-slate-400 shadow-none'
                 }`}
-              >
-                <Plus className="w-4 h-4" />
-                <span>Save</span>
-              </button>
+              />
             </div>
           </div>
         </form>

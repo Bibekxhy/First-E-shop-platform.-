@@ -1,51 +1,39 @@
 /**
- * Composites all 14 LIVE recorded interactive browser video clips into sleek
- * 16:9 HD device bezels (Desktop + Mobile), crossfades all scenes smoothly,
- * muxes the preserved Nepali narration + soft ambient audio track, and writes:
- *   - public/guide/customer-guide.mp4
- *   - public/guide/customer-guide-poster.jpg
+ * Customer Hub Walkthrough V3 — HD Dual-Layout Compositor & Nepali Acoustic Mixer
+ * Composites:
+ *  - Customer chapters (01–04, 06–07): Desktop + Mobile split-screen frame
+ *  - Manager chapter (05): SOLO Manager Orders Hub full-width frame ONLY (no customer screen)
+ * Mixes loudnorm-mastered energetic Nepali MALE voiceover + soft Himalayan pentatonic Nepali
+ * acoustic background bed, writes millisecond-exact Nepali & English WebVTT captions, creates
+ * a fresh live poster thumbnail, and updates CUSTOMER_GUIDE_VIDEO in src/data/guideVideo.ts.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import sharp from 'sharp';
-import { GUIDE_SCENES, type GuideSceneSpec } from './storyboard.ts';
-import { SCENE_CLIP_DURATIONS } from './record_live_clips.ts';
+import { GUIDE_SCENES, type CustomerGuideSceneSpec } from './storyboard.ts';
+import type { SceneAudioTimeline } from './generate_tts.ts';
 
-const CLIPS_DIR = path.resolve(process.cwd(), '.guide_tmp/clips');
-const SHOTS_DIR = path.resolve(process.cwd(), '.guide_tmp/shots');
-const AUDIO_PATH = path.resolve(process.cwd(), '.guide_tmp/audio/master_audio.m4a');
-const RENDER_DIR = path.resolve(process.cwd(), '.guide_tmp/render_live');
+const TMP_ROOT = '/tmp/guide_v3_tmp';
+const CLIPS_DIR = path.join(TMP_ROOT, 'clips');
+const SHOTS_DIR = path.join(TMP_ROOT, 'shots');
+const AUDIO_DIR = path.join(TMP_ROOT, 'audio');
+const RENDER_DIR = path.join(TMP_ROOT, 'render');
 const OUT_DIR = path.resolve(process.cwd(), 'public/guide');
 
 const W = 1280;
 const H = 720;
 const FPS = 30;
-const FADE_SEC = 0.35;
+const FADE_SEC = 0.3;
+const LEAD_SILENCE = 0.25;
+const TAIL_SILENCE = 0.35;
 
-interface FrameRect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
+// Split-screen Customer rects
+const DESK_RECT = { x: 40, y: 120, w: 836, h: 470 };
+const MOB_RECT = { x: 946, y: 74, w: 276, h: 596 };
 
-const SCENE_VIDEO_MAP: Record<string, { primary: string; secondary?: string }> = {
-  '01a_welcome': { primary: 'welcome_desktop', secondary: 'welcome_mobile' },
-  '01b_auth': { primary: 'auth_login_mobile', secondary: 'auth_register_mobile' },
-  '02a_home': { primary: 'home_desktop', secondary: 'home_mobile' },
-  '02b_search_categories': { primary: 'filters_desktop', secondary: 'search_cat_mobile' },
-  '03a_product_zoom': { primary: 'product_card_mobile', secondary: 'product_zoom_mobile' },
-  '03b_combo_sizes': { primary: 'combo_desktop', secondary: 'size_guide_mobile' },
-  '04a_order_modal': { primary: 'order_modal_mobile' },
-  '04b_order_placed': { primary: 'order_placed_desktop', secondary: 'order_placed_mobile' },
-  '05a_manager_flow': { primary: 'manager_flow_desktop' },
-  '06a_my_orders': { primary: 'my_orders_desktop', secondary: 'my_orders_progress_mobile' },
-  '06b_tracking_review': { primary: 'my_orders_tracking_mobile', secondary: 'my_orders_completed_mobile' },
-  '07a_ai_assistant': { primary: 'ai_chat_mobile' },
-  '07b_menu_tools': { primary: 'menu_drawer_desktop', secondary: 'menu_drawer_mobile' },
-  '07c_closing': { primary: 'closing_desktop', secondary: 'closing_mobile' }
-};
+// Solo Manager full-width centered rect (16:9 preserving full crisp Orders Hub)
+const MGR_RECT = { x: 112, y: 92, w: 1056, h: 594 };
 
 function escapeXml(str: string): string {
   return str
@@ -54,6 +42,15 @@ function escapeXml(str: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
+}
+
+function formatVttTime(sec: number): string {
+  const safe = Math.max(0, sec);
+  const h = Math.floor(safe / 3600);
+  const m = Math.floor((safe % 3600) / 60);
+  const s = Math.floor(safe % 60);
+  const ms = Math.min(999, Math.round((safe - Math.floor(safe)) * 1000));
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
 }
 
 async function createRoundedMaskPng(outPath: string, w: number, h: number, radius: number): Promise<void> {
@@ -79,74 +76,19 @@ async function roundClipImage(imgPath: string, targetW: number, targetH: number,
     .toBuffer();
 }
 
-function buildBackdropSvg(
-  scene: GuideSceneSpec,
-  frames: Array<{ kind: 'desktop' | 'phone'; rect: FrameRect }>,
-  showArrowBetween?: { x: number; y: number }
-): Buffer {
-  const frameDefs = frames
-    .map((f) => {
-      const pad = f.kind === 'phone' ? 8 : 6;
-      const topBar = f.kind === 'desktop' ? 22 : 0;
-      const rx = f.kind === 'phone' ? 28 : 14;
-      const bx = f.rect.x - pad;
-      const by = f.rect.y - pad - topBar;
-      const bw = f.rect.w + pad * 2;
-      const bh = f.rect.h + pad * 2 + topBar;
+function buildSplitBackdropSvg(scene: CustomerGuideSceneSpec): Buffer {
+  const dPad = 6;
+  const dTopBar = 22;
+  const dbx = DESK_RECT.x - dPad;
+  const dby = DESK_RECT.y - dPad - dTopBar;
+  const dbw = DESK_RECT.w + dPad * 2;
+  const dbh = DESK_RECT.h + dPad * 2 + dTopBar;
 
-      const chrome =
-        f.kind === 'desktop'
-          ? `
-            <circle cx="${bx + 15}" cy="${by + 13}" r="4" fill="#ef4444" opacity="0.85"/>
-            <circle cx="${bx + 29}" cy="${by + 13}" r="4" fill="#f59e0b" opacity="0.85"/>
-            <circle cx="${bx + 43}" cy="${by + 13}" r="4" fill="#10b981" opacity="0.85"/>
-            <rect x="${bx + 68}" y="${by + 6}" width="${Math.min(260, bw - 120)}" height="13" rx="6" fill="rgba(255,255,255,0.08)"/>
-          `
-          : `
-            <rect x="${bx + bw / 2 - 28}" y="${by + 4}" width="56" height="4" rx="2" fill="rgba(255,255,255,0.2)"/>
-          `;
-
-      return `
-        <rect x="${bx + 4}" y="${by + 10}" width="${bw}" height="${bh}" rx="${rx}" fill="rgba(0,0,0,0.45)" filter="url(#shadow)"/>
-        <rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="${rx}" fill="#17202e" stroke="rgba(255,255,255,0.16)" stroke-width="1.5"/>
-        ${chrome}
-      `;
-    })
-    .join('\n');
-
-  const arrowSvg = showArrowBetween
-    ? `
-      <g transform="translate(${showArrowBetween.x}, ${showArrowBetween.y})">
-        <circle cx="0" cy="0" r="22" fill="rgba(16,185,129,0.16)" stroke="rgba(16,185,129,0.55)" stroke-width="1.5"/>
-        <path d="M -8 0 L 7 0 M 2 -6 L 8 0 L 2 6" fill="none" stroke="#34d399" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-      </g>
-    `
-    : '';
-
-  const wrapTwoLines = (text: string): [string, string] => {
-    if (text.includes('·')) {
-      const idx = text.indexOf('·');
-      return [text.slice(0, idx).trim(), text.slice(idx + 1).trim()];
-    }
-    if (text.length <= 22) return [text, ''];
-    const mid = text.lastIndexOf(' ', 22);
-    if (mid > 0) return [text.slice(0, mid).trim(), text.slice(mid + 1).trim()];
-    return [text, ''];
-  };
-
-  const [line1, line2] = wrapTwoLines(scene.label);
-  const sideCallout =
-    scene.layout === 'mobile-focus'
-      ? `
-        <g transform="translate(72, 232)">
-          <rect x="0" y="0" width="320" height="2" fill="url(#accentLine)"/>
-          <text x="0" y="42" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="14" font-weight="700" fill="#34d399" letter-spacing="1.6">CHAPTER ${escapeXml(scene.chapterIndex)}</text>
-          <text x="0" y="82" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="30" font-weight="800" fill="#ffffff">${escapeXml(line1)}</text>
-          ${line2 ? `<text x="0" y="118" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="24" font-weight="600" fill="#e2e8f0">${escapeXml(line2)}</text>` : ''}
-          <text x="0" y="${line2 ? 156 : 122}" font-family="Noto Sans Devanagari, sans-serif" font-size="19" font-weight="600" fill="#94a3b8">${escapeXml(scene.labelNe)}</text>
-        </g>
-      `
-      : '';
+  const mPad = 8;
+  const mbx = MOB_RECT.x - mPad;
+  const mby = MOB_RECT.y - mPad;
+  const mbw = MOB_RECT.w + mPad * 2;
+  const mbh = MOB_RECT.h + mPad * 2;
 
   const svg = `
     <svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
@@ -156,18 +98,14 @@ function buildBackdropSvg(
           <stop offset="55%" stop-color="#111a28"/>
           <stop offset="100%" stop-color="#0a1618"/>
         </linearGradient>
-        <radialGradient id="glow1" cx="20%" cy="18%" r="45%">
+        <radialGradient id="glow1" cx="22%" cy="18%" r="48%">
           <stop offset="0%" stop-color="rgba(16,185,129,0.14)"/>
           <stop offset="100%" stop-color="rgba(16,185,129,0)"/>
         </radialGradient>
-        <radialGradient id="glow2" cx="85%" cy="80%" r="45%">
-          <stop offset="0%" stop-color="rgba(20,184,166,0.12)"/>
+        <radialGradient id="glow2" cx="85%" cy="82%" r="45%">
+          <stop offset="0%" stop-color="rgba(20,184,166,0.13)"/>
           <stop offset="100%" stop-color="rgba(20,184,166,0)"/>
         </radialGradient>
-        <linearGradient id="accentLine" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stop-color="#10b981"/>
-          <stop offset="100%" stop-color="rgba(16,185,129,0)"/>
-        </linearGradient>
         <filter id="shadow" x="-10%" y="-10%" width="125%" height="125%">
           <feGaussianBlur stdDeviation="14"/>
         </filter>
@@ -177,30 +115,93 @@ function buildBackdropSvg(
       <rect width="${W}" height="${H}" fill="url(#glow1)"/>
       <rect width="${W}" height="${H}" fill="url(#glow2)"/>
 
-      <!-- Quiet Minimal Header Bar -->
       <line x1="36" y1="46" x2="${W - 36}" y2="46" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
       <text x="36" y="31" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="14" font-weight="700" fill="#34d399">${escapeXml(scene.chapterIndex)}</text>
       <text x="64" y="31" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="14" font-weight="600" fill="#f1f5f9">${escapeXml(scene.label)}</text>
-      <text x="${W - 36}" y="31" text-anchor="end" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="13" font-weight="500" fill="#94a3b8">Trend Ware Nepal · Live Guide</text>
+      <text x="${W - 36}" y="31" text-anchor="end" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="13" font-weight="500" fill="#94a3b8">Trend Ware Nepal · Live Customer Guide</text>
 
-      ${sideCallout}
-      ${frameDefs}
-      ${arrowSvg}
+      <rect x="${dbx + 4}" y="${dby + 10}" width="${dbw}" height="${dbh}" rx="14" fill="rgba(0,0,0,0.48)" filter="url(#shadow)"/>
+      <rect x="${dbx}" y="${dby}" width="${dbw}" height="${dbh}" rx="14" fill="#17202e" stroke="rgba(255,255,255,0.16)" stroke-width="1.5"/>
+      <circle cx="${dbx + 15}" cy="${dby + 13}" r="4" fill="#ef4444" opacity="0.85"/>
+      <circle cx="${dbx + 29}" cy="${dby + 13}" r="4" fill="#f59e0b" opacity="0.85"/>
+      <circle cx="${dbx + 43}" cy="${dby + 13}" r="4" fill="#10b981" opacity="0.85"/>
+      <rect x="${dbx + 68}" y="${dby + 6}" width="240" height="13" rx="6" fill="rgba(255,255,255,0.08)"/>
+      <text x="${dbx + 322}" y="${dby + 16}" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="10.5" font-weight="600" fill="#94a3b8">Desktop Storefront</text>
+
+      <text x="${DESK_RECT.x}" y="${DESK_RECT.y + DESK_RECT.h + 32}" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="13" font-weight="600" fill="#cbd5e1">Customer Hub</text>
+      <text x="${DESK_RECT.x + 108}" y="${DESK_RECT.y + DESK_RECT.h + 32}" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="13" font-weight="500" fill="#34d399">·  ${escapeXml(scene.syncNote)}</text>
+
+      <rect x="${mbx + 4}" y="${mby + 10}" width="${mbw}" height="${mbh}" rx="28" fill="rgba(0,0,0,0.48)" filter="url(#shadow)"/>
+      <rect x="${mbx}" y="${mby}" width="${mbw}" height="${mbh}" rx="28" fill="#17202e" stroke="rgba(255,255,255,0.18)" stroke-width="1.5"/>
+      <rect x="${mbx + mbw / 2 - 28}" y="${mby + 4}" width="56" height="4" rx="2" fill="rgba(255,255,255,0.22)"/>
+
+      <text x="${MOB_RECT.x + MOB_RECT.w / 2}" y="${MOB_RECT.y + MOB_RECT.h + 30}" text-anchor="middle" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="12.5" font-weight="600" fill="#94a3b8">Mobile Shop</text>
     </svg>
   `;
   return Buffer.from(svg);
 }
 
-async function createPosterThumbnail(): Promise<void> {
-  const deskImg = path.join(SHOTS_DIR, 'home_desktop.png');
-  const mobImg = path.join(SHOTS_DIR, 'home_mobile.png');
-  if (!fs.existsSync(deskImg) || !fs.existsSync(mobImg)) return;
+/**
+ * SOLO Manager Interface Backdrop (Chapter 05 ONLY — zero customer phone/screen!)
+ */
+function buildSoloManagerBackdropSvg(scene: CustomerGuideSceneSpec): Buffer {
+  const pad = 6;
+  const topBar = 24;
+  const bx = MGR_RECT.x - pad;
+  const by = MGR_RECT.y - pad - topBar;
+  const bw = MGR_RECT.w + pad * 2;
+  const bh = MGR_RECT.h + pad * 2 + topBar;
 
-  const deskRect: FrameRect = { x: 46, y: 152, w: 784, h: 441 };
-  const mobRect: FrameRect = { x: 896, y: 82, w: 266, h: 576 };
+  const svg = `
+    <svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="mbg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#09131f"/>
+          <stop offset="55%" stop-color="#0e1c2e"/>
+          <stop offset="100%" stop-color="#091922"/>
+        </linearGradient>
+        <radialGradient id="mglow" cx="50%" cy="15%" r="55%">
+          <stop offset="0%" stop-color="rgba(14,165,233,0.16)"/>
+          <stop offset="100%" stop-color="rgba(14,165,233,0)"/>
+        </radialGradient>
+        <filter id="mshadow" x="-10%" y="-10%" width="125%" height="125%">
+          <feGaussianBlur stdDeviation="16"/>
+        </filter>
+      </defs>
 
-  const deskBuf = await roundClipImage(deskImg, deskRect.w, deskRect.h, 10);
-  const mobBuf = await roundClipImage(mobImg, mobRect.w, mobRect.h, 22);
+      <rect width="${W}" height="${H}" fill="url(#mbg)"/>
+      <rect width="${W}" height="${H}" fill="url(#mglow)"/>
+
+      <line x1="36" y1="44" x2="${W - 36}" y2="44" stroke="rgba(255,255,255,0.09)" stroke-width="1"/>
+      <text x="36" y="30" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="14" font-weight="700" fill="#38bdf8">${escapeXml(scene.chapterIndex)}</text>
+      <text x="64" y="30" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="14" font-weight="600" fill="#f1f5f9">${escapeXml(scene.label)}</text>
+      <text x="${W - 36}" y="30" text-anchor="end" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="13" font-weight="600" fill="#38bdf8">Solo Manager View · Orders Hub</text>
+
+      <rect x="${bx + 4}" y="${by + 10}" width="${bw}" height="${bh}" rx="14" fill="rgba(0,0,0,0.52)" filter="url(#mshadow)"/>
+      <rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="14" fill="#162233" stroke="rgba(56,189,248,0.28)" stroke-width="1.5"/>
+      <circle cx="${bx + 16}" cy="${by + 14}" r="4" fill="#ef4444" opacity="0.85"/>
+      <circle cx="${bx + 30}" cy="${by + 14}" r="4" fill="#f59e0b" opacity="0.85"/>
+      <circle cx="${bx + 44}" cy="${by + 14}" r="4" fill="#10b981" opacity="0.85"/>
+      <rect x="${bx + 70}" y="${by + 7}" width="260" height="13" rx="6" fill="rgba(255,255,255,0.08)"/>
+      <text x="${bx + 344}" y="${by + 17}" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="11" font-weight="600" fill="#94a3b8">Manager Orders Hub — Live Verification &amp; Confirmation</text>
+    </svg>
+  `;
+  return Buffer.from(svg);
+}
+
+async function createCustomerPosterThumbnail(): Promise<void> {
+  const deskImg = path.join(SHOTS_DIR, 'poster_v3_desktop.jpg');
+  const mobImg = path.join(SHOTS_DIR, 'poster_v3_mobile.jpg');
+  if (!fs.existsSync(deskImg) || !fs.existsSync(mobImg)) {
+    fs.mkdirSync(SHOTS_DIR, { recursive: true });
+    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-ss', '1.0', '-i', path.join(CLIPS_DIR, '02_storefront_search_grid_desktop.mp4'), '-vframes', '1', deskImg]);
+    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-ss', '1.0', '-i', path.join(CLIPS_DIR, '02_storefront_search_grid_mobile.mp4'), '-vframes', '1', mobImg]);
+  }
+
+  const dRect = { x: 44, y: 152, w: 786, h: 442 };
+  const mRect = { x: 904, y: 80, w: 268, h: 578 };
+  const deskBuf = await roundClipImage(deskImg, dRect.w, dRect.h, 10);
+  const mobBuf = await roundClipImage(mobImg, mRect.w, mRect.h, 22);
 
   const svg = Buffer.from(`
     <svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
@@ -215,139 +216,300 @@ async function createPosterThumbnail(): Promise<void> {
         </filter>
       </defs>
       <rect width="${W}" height="${H}" fill="url(#pbg)"/>
-      <text x="48" y="64" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="14" font-weight="700" fill="#34d399" letter-spacing="2">CUSTOMER SHOPPING GUIDE · नेपाली</text>
-      <text x="48" y="108" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="36" font-weight="800" fill="#ffffff">How to Shop on Trend Ware Nepal</text>
-      <rect x="${deskRect.x - 4}" y="${deskRect.y - 18}" width="${deskRect.w + 12}" height="${deskRect.h + 30}" rx="14" fill="rgba(0,0,0,0.45)" filter="url(#pshadow)"/>
-      <rect x="${deskRect.x - 6}" y="${deskRect.y - 26}" width="${deskRect.w + 12}" height="${deskRect.h + 32}" rx="14" fill="#182231" stroke="rgba(255,255,255,0.18)" stroke-width="1.5"/>
-      <circle cx="${deskRect.x + 10}" cy="${deskRect.y - 13}" r="4" fill="#ef4444"/>
-      <circle cx="${deskRect.x + 24}" cy="${deskRect.y - 13}" r="4" fill="#f59e0b"/>
-      <circle cx="${deskRect.x + 38}" cy="${deskRect.y - 13}" r="4" fill="#10b981"/>
-      <rect x="${mobRect.x - 6}" y="${mobRect.y - 4}" width="${mobRect.w + 16}" height="${mobRect.h + 20}" rx="28" fill="rgba(0,0,0,0.45)" filter="url(#pshadow)"/>
-      <rect x="${mobRect.x - 8}" y="${mobRect.y - 8}" width="${mobRect.w + 16}" height="${mobRect.h + 16}" rx="28" fill="#182231" stroke="rgba(255,255,255,0.2)" stroke-width="1.5"/>
+      <text x="46" y="64" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="14" font-weight="700" fill="#34d399" letter-spacing="2">LIVE CUSTOMER WALKTHROUGH · नेपाली</text>
+      <text x="46" y="108" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="35" font-weight="800" fill="#ffffff">How to Shop on Trend Ware Nepal</text>
+      <rect x="${dRect.x - 4}" y="${dRect.y - 18}" width="${dRect.w + 12}" height="${dRect.h + 30}" rx="14" fill="rgba(0,0,0,0.45)" filter="url(#pshadow)"/>
+      <rect x="${dRect.x - 6}" y="${dRect.y - 26}" width="${dRect.w + 12}" height="${dRect.h + 32}" rx="14" fill="#182231" stroke="rgba(255,255,255,0.18)" stroke-width="1.5"/>
+      <circle cx="${dRect.x + 10}" cy="${dRect.y - 13}" r="4" fill="#ef4444"/>
+      <circle cx="${dRect.x + 24}" cy="${dRect.y - 13}" r="4" fill="#f59e0b"/>
+      <circle cx="${dRect.x + 38}" cy="${dRect.y - 13}" r="4" fill="#10b981"/>
+      <rect x="${mRect.x - 6}" y="${mRect.y - 4}" width="${mRect.w + 16}" height="${mRect.h + 20}" rx="28" fill="rgba(0,0,0,0.45)" filter="url(#pshadow)"/>
+      <rect x="${mRect.x - 8}" y="${mRect.y - 8}" width="${mRect.w + 16}" height="${mRect.h + 16}" rx="28" fill="#182231" stroke="rgba(255,255,255,0.2)" stroke-width="1.5"/>
     </svg>
   `);
 
   await sharp(svg)
     .composite([
-      { input: deskBuf, left: deskRect.x, top: deskRect.y },
-      { input: mobBuf, left: mobRect.x, top: mobRect.y }
+      { input: deskBuf, left: dRect.x, top: dRect.y },
+      { input: mobBuf, left: mRect.x, top: mRect.y }
     ])
-    .jpeg({ quality: 90, mozjpeg: true })
+    .jpeg({ quality: 88, mozjpeg: true })
     .toFile(path.join(OUT_DIR, 'customer-guide-poster.jpg'));
-  console.log('[assemble-live] Updated public/guide/customer-guide-poster.jpg');
+  console.log('[cust-assemble-v3] Created fresh public/guide/customer-guide-poster.jpg');
 }
 
-async function renderCompositeScene(scene: GuideSceneSpec, clipDur: number, outMp4: string): Promise<void> {
-  const map = SCENE_VIDEO_MAP[scene.id];
-  if (!map) throw new Error(`Missing clip map for scene ${scene.id}`);
-  const primaryClip = path.join(CLIPS_DIR, `${map.primary}.mp4`);
-  const secondaryClip = map.secondary ? path.join(CLIPS_DIR, `${map.secondary}.mp4`) : null;
-  if (!fs.existsSync(primaryClip)) throw new Error(`Missing recorded clip: ${primaryClip}`);
-
-  const frames: Array<{ kind: 'desktop' | 'phone'; rect: FrameRect; radius: number }> = [];
-  let arrowPt: { x: number; y: number } | undefined;
-
-  if (scene.layout === 'split-desktop-mobile' && secondaryClip && fs.existsSync(secondaryClip)) {
-    frames.push({ kind: 'desktop', rect: { x: 46, y: 124, w: 832, h: 468 }, radius: 8 });
-    frames.push({ kind: 'phone', rect: { x: 944, y: 74, w: 274, h: 592 }, radius: 22 });
-  } else if (scene.layout === 'dual-mobile' && secondaryClip && fs.existsSync(secondaryClip)) {
-    frames.push({ kind: 'phone', rect: { x: 294, y: 72, w: 276, h: 596 }, radius: 22 });
-    frames.push({ kind: 'phone', rect: { x: 710, y: 72, w: 276, h: 596 }, radius: 22 });
-    arrowPt = { x: 640, y: 370 };
-  } else if (scene.layout === 'mobile-focus') {
-    frames.push({ kind: 'phone', rect: { x: 610, y: 68, w: 280, h: 604 }, radius: 22 });
-  } else {
-    frames.push({ kind: 'desktop', rect: { x: 144, y: 98, w: 992, h: 558 }, radius: 8 });
+function buildExactBeatCaptionsVtt(
+  timeline: Array<{
+    scene: CustomerGuideSceneSpec;
+    speechStart: number;
+    beats: Array<{ id: string; startSec: number; endSec: number }>;
+  }>,
+  lang: 'ne' | 'en'
+): string {
+  const out: string[] = ['WEBVTT', ''];
+  let idx = 1;
+  for (const item of timeline) {
+    for (let i = 0; i < item.scene.beats.length; i++) {
+      const beatSpec = item.scene.beats[i];
+      const timing = item.beats[i];
+      if (!timing) continue;
+      const cueStart = item.speechStart + timing.startSec;
+      const cueEnd = item.speechStart + timing.endSec;
+      out.push(String(idx++));
+      out.push(`${formatVttTime(cueStart)} --> ${formatVttTime(cueEnd)}`);
+      out.push(lang === 'ne' ? beatSpec.captionNe : beatSpec.captionEn);
+      out.push('');
+    }
   }
+  return out.join('\n');
+}
 
-  const bgPath = path.join(RENDER_DIR, `${scene.id}_bg.png`);
-  const backdropSvg = buildBackdropSvg(scene, frames, arrowPt);
-  await sharp(backdropSvg).png().toFile(bgPath);
+function updateCustomerManifestInSource(
+  finalDur: number,
+  chapters: Array<{ id: string; index: string; title: string; titleNe: string; startSec: number; summary: string }>
+): void {
+  const filePath = path.resolve(process.cwd(), 'src/data/guideVideo.ts');
+  const src = fs.readFileSync(filePath, 'utf8');
+  const custMarker = 'export const CUSTOMER_GUIDE_VIDEO: GuideVideoMeta = {';
+  const ownerMarker = 'export const OWNER_GUIDE_VIDEO: GuideVideoMeta = {';
+  const startIdx = src.indexOf(custMarker);
+  const ownerIdx = src.indexOf(ownerMarker);
+  if (startIdx === -1 || ownerIdx === -1) throw new Error('Could not locate CUSTOMER_GUIDE_VIDEO block in src/data/guideVideo.ts');
 
-  const mask1Path = path.join(RENDER_DIR, `${scene.id}_m1.png`);
-  await createRoundedMaskPng(mask1Path, frames[0].rect.w, frames[0].rect.h, frames[0].radius);
+  const before = src.slice(0, startIdx);
+  const after = src.slice(ownerIdx);
+  const vTag = 'v=4';
 
-  const args: string[] = [
-    '-y',
-    '-loop', '1', '-t', clipDur.toFixed(3), '-i', bgPath,
-    '-i', primaryClip,
-    '-loop', '1', '-t', clipDur.toFixed(3), '-i', mask1Path
-  ];
+  const updatedCust = `export const CUSTOMER_GUIDE_VIDEO: GuideVideoMeta = {
+  id: 'customer-hub-walkthrough-v4',
+  variant: 'customer',
+  title: \`How to Shop on \${SHOP.appName}\`,
+  titleNe: 'ट्रेन्ड वेयर नेपालमा सपिङ गर्ने तरिका',
+  subtitle: 'Live-action Desktop + Mobile walkthrough with solo Manager confirmation & visual pointers in energetic Nepali',
+  videoUrl: '/guide/customer-guide.mp4?${vTag}',
+  posterUrl: '/guide/customer-guide-poster.jpg?${vTag}',
+  downloadFilename: 'trend-ware-nepal-customer-guide.mp4',
+  durationSeconds: ${Math.round(finalDur)},
+  updatedLabel: 'Live Action Walkthrough',
+  narrationLanguage: 'नेपाली अडियो',
+  captions: [
+    {
+      code: 'ne',
+      label: 'नेपाली',
+      shortLabel: 'नेपाली',
+      srclang: 'ne',
+      src: '/guide/captions-ne.vtt?${vTag}',
+      default: true
+    },
+    {
+      code: 'en',
+      label: 'English',
+      shortLabel: 'EN',
+      srclang: 'en',
+      src: '/guide/captions-en.vtt?${vTag}'
+    }
+  ],
+  chapters: ${JSON.stringify(chapters, null, 2).replace(/\n/g, '\n  ')}
+};
 
-  let filterComplex = '';
-  const r0 = frames[0].rect;
+`;
 
-  if (frames.length === 2 && secondaryClip) {
-    const r1 = frames[1].rect;
-    const mask2Path = path.join(RENDER_DIR, `${scene.id}_m2.png`);
-    await createRoundedMaskPng(mask2Path, r1.w, r1.h, frames[1].radius);
-    args.push('-i', secondaryClip, '-loop', '1', '-t', clipDur.toFixed(3), '-i', mask2Path);
+  fs.writeFileSync(filePath, before + updatedCust + after, 'utf8');
+  console.log('[cust-assemble-v3] Synced CUSTOMER_GUIDE_VIDEO in src/data/guideVideo.ts');
+}
 
-    filterComplex =
-      `[0:v]fps=${FPS},format=rgba[bg];` +
-      `[1:v]fps=${FPS},scale=${r0.w}:${r0.h}:force_original_aspect_ratio=increase,crop=${r0.w}:${r0.h}:(in_w-${r0.w})/2:0,format=rgba[v1raw];` +
-      `[2:v]format=gray[m1];` +
-      `[v1raw][m1]alphamerge[v1];` +
-      `[3:v]fps=${FPS},scale=${r1.w}:${r1.h}:force_original_aspect_ratio=increase,crop=${r1.w}:${r1.h}:(in_w-${r1.w})/2:0,format=rgba[v2raw];` +
-      `[4:v]format=gray[m2];` +
-      `[v2raw][m2]alphamerge[v2];` +
-      `[bg][v1]overlay=x=${r0.x}:y=${r0.y}:shortest=1[tmp];` +
-      `[tmp][v2]overlay=x=${r1.x}:y=${r1.y}:shortest=1,format=yuv420p[vout]`;
-  } else {
-    filterComplex =
-      `[0:v]fps=${FPS},format=rgba[bg];` +
-      `[1:v]fps=${FPS},scale=${r0.w}:${r0.h}:force_original_aspect_ratio=increase,crop=${r0.w}:${r0.h}:(in_w-${r0.w})/2:0,format=rgba[v1raw];` +
-      `[2:v]format=gray[m1];` +
-      `[v1raw][m1]alphamerge[v1];` +
-      `[bg][v1]overlay=x=${r0.x}:y=${r0.y}:shortest=1,format=yuv420p[vout]`;
-  }
+/**
+ * Generates a warm, gentle Nepali Himalayan pentatonic acoustic music bed
+ * (E-major pentatonic bansuri-like soft melody over warm tanpura-inspired E2+B2 acoustic drone).
+ */
+function buildNepaliAcousticBgm(outWav: string, totalDur: number): void {
+  const fadeOutStart = Math.max(1, totalDur - 2.4);
+  // Himalayan E-pentatonic folk notes: E4(329.63), F#4(369.99), G#4(415.30), B4(493.88), C#5(554.37)
+  // Soft flowing phrase cycling every 8 seconds with gentle breath vibrato + warm fifth drone (E3=164.81, B3=246.94)
+  const melodyFreq =
+    `if(lt(mod(t,8),1.6),329.63,` +
+    `if(lt(mod(t,8),3.0),369.99,` +
+    `if(lt(mod(t,8),4.6),415.30,` +
+    `if(lt(mod(t,8),6.0),493.88,` +
+    `if(lt(mod(t,8),7.0),415.30,369.99)))))`;
+
+  const noteEnv = `sin(PI*mod(t,1.6)/1.6)*sin(PI*mod(t,1.6)/1.6)`;
+  const flute = `0.11*sin(2*PI*(${melodyFreq})*t + 0.06*sin(2*PI*4.8*t))*(0.35+0.65*(${noteEnv}))`;
+  const drone =
+    `0.15*sin(2*PI*164.81*t)*(0.7+0.3*sin(2*PI*0.12*t))` +
+    `+0.11*sin(2*PI*246.94*t)*(0.65+0.35*sin(2*PI*0.09*t+1.2))` +
+    `+0.07*sin(2*PI*329.63*t)*(0.6+0.4*sin(2*PI*0.07*t+2.1))`;
+  // Subtle plucked folk pulse every 0.8s (gentle acoustic rhythm)
+  const pluck = `0.06*sin(2*PI*246.94*t)*exp(-4.5*mod(t,0.8))`;
+
+  const leftExpr = `${drone}+${flute}+${pluck}`;
+  const rightExpr = `${drone}+0.92*(${flute})+0.85*(${pluck})`;
 
   execFileSync(
     'ffmpeg',
     [
-      ...args,
-      '-filter_complex', filterComplex,
-      '-map', '[vout]',
-      '-t', clipDur.toFixed(3),
-      '-c:v', 'libx264',
-      '-preset', 'fast',
-      '-crf', '20',
-      '-pix_fmt', 'yuv420p',
-      '-an',
-      outMp4
+      '-y',
+      '-f', 'lavfi',
+      '-i', `aevalsrc='${leftExpr}|${rightExpr}':s=48000:d=${(totalDur + 0.5).toFixed(3)}`,
+      '-af', `lowpass=f=960,highpass=f=95,aecho=0.8:0.75:45:0.22,afade=t=in:st=0:d=1.6,afade=t=out:st=${fadeOutStart.toFixed(2)}:d=2.2,volume=0.14`,
+      outWav
     ],
     { stdio: 'pipe' }
   );
-  console.log(`[assemble-live] Composited live scene ${scene.id} (${clipDur.toFixed(2)}s)`);
 }
 
 async function run(): Promise<void> {
   fs.mkdirSync(RENDER_DIR, { recursive: true });
   fs.mkdirSync(OUT_DIR, { recursive: true });
-  if (!fs.existsSync(AUDIO_PATH)) {
-    throw new Error(`Missing preserved audio file: ${AUDIO_PATH}`);
-  }
 
-  await createPosterThumbnail();
+  const beatsPath = path.join(AUDIO_DIR, 'beats_timeline.json');
+  if (!fs.existsSync(beatsPath)) throw new Error(`Missing ${beatsPath}`);
+  const beatsMap = JSON.parse(fs.readFileSync(beatsPath, 'utf8')) as Record<string, SceneAudioTimeline>;
+
+  await createCustomerPosterThumbnail();
+
+  const deskMask = path.join(RENDER_DIR, 'mask_desk.png');
+  const mobMask = path.join(RENDER_DIR, 'mask_mob.png');
+  const mgrMask = path.join(RENDER_DIR, 'mask_mgr.png');
+  await createRoundedMaskPng(deskMask, DESK_RECT.w, DESK_RECT.h, 8);
+  await createRoundedMaskPng(mobMask, MOB_RECT.w, MOB_RECT.h, 22);
+  await createRoundedMaskPng(mgrMask, MGR_RECT.w, MGR_RECT.h, 10);
 
   const clipMp4s: string[] = [];
   const clipDurs: number[] = [];
+  const paddedWavs: string[] = [];
+  const timeline: Array<{
+    scene: CustomerGuideSceneSpec;
+    sceneStart: number;
+    speechStart: number;
+    beats: Array<{ id: string; startSec: number; endSec: number }>;
+  }> = [];
+  let timelineCursor = 0;
 
-  const forceAll = process.argv.includes('--force');
-  for (const scene of GUIDE_SCENES) {
-    const dur = SCENE_CLIP_DURATIONS[scene.id as keyof typeof SCENE_CLIP_DURATIONS];
+  const preservedAudioPath = path.join(AUDIO_DIR, 'preserved_mix.m4a');
+  const usePreservedAudio = fs.existsSync(preservedAudioPath) && !fs.existsSync(path.join(AUDIO_DIR, `${GUIDE_SCENES[0].id}.wav`));
+
+  for (let i = 0; i < GUIDE_SCENES.length; i++) {
+    const scene = GUIDE_SCENES[i];
+    const isLast = i === GUIDE_SCENES.length - 1;
+    const sceneAudio = beatsMap[scene.id];
+    if (!sceneAudio) throw new Error(`Missing beat timeline for ${scene.id}`);
+
+    const spokenWindowDur = sceneAudio.totalSpeechSec + LEAD_SILENCE + TAIL_SILENCE;
+    const videoClipDur = isLast ? spokenWindowDur : spokenWindowDur + FADE_SEC;
+    const wavIn = path.join(AUDIO_DIR, `${scene.id}.wav`);
     const sceneOut = path.join(RENDER_DIR, `${scene.id}.mp4`);
-    if (forceAll || !fs.existsSync(sceneOut) || fs.statSync(sceneOut).size < 10_000) {
-      await renderCompositeScene(scene, dur, sceneOut);
+
+    if (scene.layout === 'manager') {
+      const mgrClip = path.join(CLIPS_DIR, `${scene.id}_manager.mp4`);
+      if (!fs.existsSync(mgrClip) || (!usePreservedAudio && !fs.existsSync(wavIn))) {
+        throw new Error(`Missing solo manager assets for scene ${scene.id}`);
+      }
+      const bgPath = path.join(RENDER_DIR, `${scene.id}_bg.png`);
+      await sharp(buildSoloManagerBackdropSvg(scene)).png().toFile(bgPath);
+
+      const filterComplex =
+        `[0:v]fps=${FPS},format=rgba[bg];` +
+        `[1:v]mpdecimate=max=4:hi=768:lo=320:frac=0.04,minterpolate=fps=${FPS}:mi_mode=blend,scale=${MGR_RECT.w}:${MGR_RECT.h}:flags=lanczos:force_original_aspect_ratio=increase,crop=${MGR_RECT.w}:${MGR_RECT.h}:(in_w-${MGR_RECT.w})/2:0,format=rgba[vmraw];` +
+        `[2:v]format=gray[mm];` +
+        `[vmraw][mm]alphamerge[vm];` +
+        `[bg][vm]overlay=x=${MGR_RECT.x}:y=${MGR_RECT.y}:shortest=1,format=yuv420p[vout]`;
+
+      execFileSync(
+        'ffmpeg',
+        [
+          '-y',
+          '-loop', '1', '-t', videoClipDur.toFixed(3), '-i', bgPath,
+          '-i', mgrClip,
+          '-loop', '1', '-t', videoClipDur.toFixed(3), '-i', mgrMask,
+          '-filter_complex', filterComplex,
+          '-map', '[vout]',
+          '-vsync', 'cfr',
+          '-r', String(FPS),
+          '-t', videoClipDur.toFixed(3),
+          '-c:v', 'libx264',
+          '-preset', 'veryfast',
+          '-crf', '18',
+          '-pix_fmt', 'yuv420p',
+          '-an',
+          sceneOut
+        ],
+        { stdio: 'pipe' }
+      );
     } else {
-      console.log(`[assemble-live] Reusing cached composite ${scene.id}`);
+      const deskClip = path.join(CLIPS_DIR, `${scene.id}_desktop.mp4`);
+      const mobClip = path.join(CLIPS_DIR, `${scene.id}_mobile.mp4`);
+      if (!fs.existsSync(deskClip) || !fs.existsSync(mobClip) || (!usePreservedAudio && !fs.existsSync(wavIn))) {
+        throw new Error(`Missing split assets for scene ${scene.id}`);
+      }
+
+      const bgPath = path.join(RENDER_DIR, `${scene.id}_bg.png`);
+      await sharp(buildSplitBackdropSvg(scene)).png().toFile(bgPath);
+
+      const filterComplex =
+        `[0:v]fps=${FPS},format=rgba[bg];` +
+        `[1:v]mpdecimate=max=4:hi=768:lo=320:frac=0.04,minterpolate=fps=${FPS}:mi_mode=blend,scale=${DESK_RECT.w}:${DESK_RECT.h}:flags=lanczos:force_original_aspect_ratio=increase,crop=${DESK_RECT.w}:${DESK_RECT.h}:(in_w-${DESK_RECT.w})/2:0,format=rgba[v1raw];` +
+        `[2:v]format=gray[m1];` +
+        `[v1raw][m1]alphamerge[v1];` +
+        `[3:v]mpdecimate=max=4:hi=768:lo=320:frac=0.04,minterpolate=fps=${FPS}:mi_mode=blend,scale=${MOB_RECT.w}:${MOB_RECT.h}:flags=lanczos:force_original_aspect_ratio=increase,crop=${MOB_RECT.w}:${MOB_RECT.h}:(in_w-${MOB_RECT.w})/2:0,format=rgba[v2raw];` +
+        `[4:v]format=gray[m2];` +
+        `[v2raw][m2]alphamerge[v2];` +
+        `[bg][v1]overlay=x=${DESK_RECT.x}:y=${DESK_RECT.y}:shortest=1[tmp];` +
+        `[tmp][v2]overlay=x=${MOB_RECT.x}:y=${MOB_RECT.y}:shortest=1,format=yuv420p[vout]`;
+
+      execFileSync(
+        'ffmpeg',
+        [
+          '-y',
+          '-loop', '1', '-t', videoClipDur.toFixed(3), '-i', bgPath,
+          '-i', deskClip,
+          '-loop', '1', '-t', videoClipDur.toFixed(3), '-i', deskMask,
+          '-i', mobClip,
+          '-loop', '1', '-t', videoClipDur.toFixed(3), '-i', mobMask,
+          '-filter_complex', filterComplex,
+          '-map', '[vout]',
+          '-vsync', 'cfr',
+          '-r', String(FPS),
+          '-t', videoClipDur.toFixed(3),
+          '-c:v', 'libx264',
+          '-preset', 'veryfast',
+          '-crf', '18',
+          '-pix_fmt', 'yuv420p',
+          '-an',
+          sceneOut
+        ],
+        { stdio: 'pipe' }
+      );
     }
+
+    const audioWindow = isLast ? videoClipDur : spokenWindowDur;
+    if (!usePreservedAudio) {
+      const paddedWav = path.join(RENDER_DIR, `${scene.id}_pad.wav`);
+      const leadMs = Math.round(LEAD_SILENCE * 1000);
+      const afChain = `aresample=48000,aformat=channel_layouts=stereo,adelay=${leadMs}|${leadMs},apad=whole_dur=${audioWindow.toFixed(3)}`;
+      execFileSync('ffmpeg', ['-y', '-i', wavIn, '-af', afChain, '-t', audioWindow.toFixed(3), paddedWav], { stdio: 'pipe' });
+      paddedWavs.push(paddedWav);
+    }
+
+    const sceneStart = timelineCursor;
+    const speechStart = sceneStart + LEAD_SILENCE;
+    timeline.push({
+      scene,
+      sceneStart,
+      speechStart,
+      beats: sceneAudio.beats.map((b) => ({ id: b.id, startSec: b.startSec, endSec: b.endSec }))
+    });
+    timelineCursor += audioWindow;
+
     clipMp4s.push(sceneOut);
-    clipDurs.push(dur);
+    clipDurs.push(videoClipDur);
+    console.log(`[cust-assemble-v3] Composited smooth ${scene.layout} scene ${scene.id} (${videoClipDur.toFixed(2)}s @ ${sceneStart.toFixed(2)}s)`);
   }
 
-  // Crossfade all 14 live scenes smoothly with 0.35s transitions
-  const videoOnlyPath = path.join(RENDER_DIR, 'video_stitched_live.mp4');
+  const totalDur = timelineCursor;
+
+  // Crossfade all 7 scenes cleanly
+  const videoOnlyPath = path.join(RENDER_DIR, 'customer_v3_stitched.mp4');
   const vInputs: string[] = [];
   for (const p of clipMp4s) vInputs.push('-i', p);
 
@@ -363,7 +525,7 @@ async function run(): Promise<void> {
     prevLabel = outLabel;
   }
 
-  console.log('[assemble-live] Crossfading all 14 live interactive scenes into HD video...');
+  console.log('[cust-assemble-v3] Crossfading all 7 smooth 30fps scenes (split Customer + solo Manager)...');
   execFileSync(
     'ffmpeg',
     [
@@ -372,45 +534,105 @@ async function run(): Promise<void> {
       '-filter_complex', filterParts.join(';'),
       '-map', '[vout]',
       '-c:v', 'libx264',
+      '-profile:v', 'main',
+      '-level', '4.0',
       '-preset', 'medium',
-      '-crf', '22',
-      '-pix_fmt', 'yuv420p',
+      '-crf', '23',
+      '-maxrate', '900k',
+      '-bufsize', '1800k',
+      '-g', '60',
+      '-keyint_min', '30',
+      '-bf', '2',
+      '-vsync', 'cfr',
       '-r', String(FPS),
+      '-pix_fmt', 'yuv420p',
       videoOnlyPath
     ],
     { stdio: 'pipe' }
   );
 
-  // Mux live HD video with preserved Nepali audio track (+faststart for instant web streaming)
   const finalMp4 = path.join(OUT_DIR, 'customer-guide.mp4');
-  console.log('[assemble-live] Muxing live video + Nepali audio into public/guide/customer-guide.mp4...');
-  execFileSync(
-    'ffmpeg',
-    [
-      '-y',
-      '-i', videoOnlyPath,
-      '-i', AUDIO_PATH,
-      '-map', '0:v:0',
-      '-map', '1:a:0',
-      '-c:v', 'copy',
-      '-c:a', 'copy',
-      '-movflags', '+faststart',
-      '-shortest',
-      finalMp4
-    ],
-    { stdio: 'pipe' }
-  );
+  if (usePreservedAudio) {
+    console.log('[cust-assemble-v3] Muxing preserved studio Nepali MALE voiceover + Nepali acoustic BGM...');
+    execFileSync(
+      'ffmpeg',
+      [
+        '-y',
+        '-i', videoOnlyPath,
+        '-i', preservedAudioPath,
+        '-map', '0:v:0',
+        '-map', '1:a:0',
+        '-c:v', 'copy',
+        '-c:a', 'copy',
+        '-movflags', '+faststart',
+        '-shortest',
+        finalMp4
+      ],
+      { stdio: 'pipe' }
+    );
+  } else {
+    // Concatenate energetic Nepali MALE voiceover track
+    const concatList = path.join(RENDER_DIR, 'audio_concat.txt');
+    fs.writeFileSync(concatList, paddedWavs.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n'));
+    const voiceTrackPath = path.join(RENDER_DIR, 'customer_male_voice_full.wav');
+    execFileSync('ffmpeg', ['-y', '-f', 'concat', '-safe', '0', '-i', concatList, '-c', 'copy', voiceTrackPath], { stdio: 'pipe' });
+
+    // Synthesize soft Nepali pentatonic acoustic BGM bed
+    const bgmPath = path.join(RENDER_DIR, 'nepali_acoustic_bgm.wav');
+    buildNepaliAcousticBgm(bgmPath, totalDur);
+
+    // Final mux -> public/guide/customer-guide.mp4 (+faststart)
+    console.log('[cust-assemble-v3] Mixing energetic Nepali MALE voiceover + soft Nepali acoustic BGM...');
+    execFileSync(
+      'ffmpeg',
+      [
+        '-y',
+        '-i', videoOnlyPath,
+        '-i', voiceTrackPath,
+        '-i', bgmPath,
+        '-filter_complex',
+        '[1:a]loudnorm=I=-16:TP=-1.5:LRA=11[vo];[2:a]volume=0.36[bg];[vo][bg]amix=inputs=2:duration=first:dropout_transition=2,alimiter=limit=0.95[aout]',
+        '-map', '0:v:0',
+        '-map', '[aout]',
+        '-c:v', 'copy',
+        '-c:a', 'aac',
+        '-b:a', '96k',
+        '-ar', '48000',
+        '-movflags', '+faststart',
+        '-shortest',
+        finalMp4
+      ],
+      { stdio: 'pipe' }
+    );
+  }
+
+  // Write exact beat-locked Nepali & English WebVTT captions
+  fs.writeFileSync(path.join(OUT_DIR, 'captions-ne.vtt'), buildExactBeatCaptionsVtt(timeline, 'ne'), 'utf8');
+  fs.writeFileSync(path.join(OUT_DIR, 'captions-en.vtt'), buildExactBeatCaptionsVtt(timeline, 'en'), 'utf8');
+  console.log('[cust-assemble-v3] Wrote exact beat-locked captions-ne.vtt & captions-en.vtt');
 
   const finalDurStr = execFileSync(
     'ffprobe',
     ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', finalMp4],
     { encoding: 'utf8' }
   ).trim();
+  const finalDur = parseFloat(finalDurStr) || totalDur;
+
+  const chapters = timeline.map((item) => ({
+    id: item.scene.chapterId,
+    index: item.scene.chapterIndex,
+    title: item.scene.chapterTitle,
+    titleNe: item.scene.chapterTitleNe,
+    startSec: Number(item.sceneStart.toFixed(1)),
+    summary: item.scene.chapterSummary
+  }));
+  updateCustomerManifestInSource(finalDur, chapters);
+
   const sizeMb = (fs.statSync(finalMp4).size / (1024 * 1024)).toFixed(2);
-  console.log(`[assemble-live] SUCCESS! public/guide/customer-guide.mp4 (${Number(finalDurStr).toFixed(1)}s, ${sizeMb} MB)`);
+  console.log(`[cust-assemble-v3] SUCCESS! public/guide/customer-guide.mp4 (${finalDur.toFixed(1)}s, ${sizeMb} MB)`);
 }
 
 run().catch((err) => {
-  console.error('[assemble-live] Fatal error:', err);
+  console.error('[cust-assemble-v3] Fatal error:', err);
   process.exit(1);
 });
