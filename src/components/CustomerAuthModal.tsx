@@ -8,6 +8,7 @@ import { useStore, type OwnerApprovalPending } from '../context/StoreContext';
 import { DISTRICT_NAMES, getWardsForLocalUnit, getSortedLocalUnits, hasVerifiedWards } from '../data/nepalLocations';
 import { PinField, isValidPinShape, isValidEmailShape } from './CustomerSecurity';
 import { GoogleGmailPickerField, type SelectedGoogleGmail } from './GoogleGmailPickerField';
+import { vibrateOnWrongCredentials } from '../utils/authHaptics';
 import {
   X,
   ArrowLeft,
@@ -118,10 +119,16 @@ export const CustomerAuthModal: React.FC = () => {
   const availableWards = getWardsForLocalUnit(district, localUnitOptions.includes(selectedUnit) ? selectedUnit : '');
 
   const isPhoneValid = isValidNepalPhone(phone);
-  const canSubmitLogin = loginIdentifier.trim().length > 0 && !isSubmitting;
+  const hasLoginId = loginIdentifier.trim().length > 0;
+  const loginPasswordLength = loginPassword.trim().length;
+  const hasMinLoginPassword = loginPasswordLength >= 4;
+  const isLoginPasswordTooShort = loginPasswordLength > 0 && loginPasswordLength < 4;
+  const isLoginReady = hasLoginId && hasMinLoginPassword;
+  const canSubmitLogin = isLoginReady && !isSubmitting;
 
   const forgotIsEmailMode = /[a-zA-Z@]/.test(forgotPhone);
   const isForgotIdentifierValid = forgotIsEmailMode ? isValidEmailShape(forgotPhone) : isValidNepalPhone(forgotPhone);
+  const isForgotResetReady = /^\d{6}$/.test(forgotCode) && isValidPinShape(forgotPin) && forgotPin === forgotPin2;
 
   const isRegisterFormValid =
     name.trim().length >= 2 &&
@@ -154,6 +161,10 @@ export const CustomerAuthModal: React.FC = () => {
       setLoginError('Please enter your mobile number or email.');
       return;
     }
+    if (loginPassword.trim().length < 4) {
+      setLoginError('Password must be at least 4 characters.');
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -171,7 +182,11 @@ export const CustomerAuthModal: React.FC = () => {
           setLoginError('');
           setLoginBlacklistedReason(null);
         } else {
-          setLoginError(res.error || 'Invalid login details. Please check your credentials and try again.');
+          const msg = res.error || 'Invalid login details. Please check your credentials and try again.';
+          setLoginError(msg);
+          if (!res.needsPin) {
+            vibrateOnWrongCredentials(msg);
+          }
         }
       }
     } catch {
@@ -358,7 +373,7 @@ export const CustomerAuthModal: React.FC = () => {
   return (
     <div
       onClick={handleClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-in fade-in duration-150 cursor-pointer overflow-y-auto"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-in fade-in duration-150 cursor-pointer overflow-y-auto"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -519,7 +534,7 @@ export const CustomerAuthModal: React.FC = () => {
                 <div>
                   <label
                     htmlFor={loginIdInputId}
-                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5"
                   >
                     Mobile Number or Email *
                   </label>
@@ -540,13 +555,17 @@ export const CustomerAuthModal: React.FC = () => {
                     autoCorrect="off"
                     spellCheck={false}
                     autoFocus
-                    className="w-full px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-2xs"
+                    className={`w-full min-h-11 px-3.5 py-2.5 text-sm bg-white dark:bg-zinc-900 border rounded-xl text-zinc-950 dark:text-zinc-50 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 transition-colors focus:outline-none focus:ring-2 ${
+                      isLoginReady
+                        ? 'border-emerald-500 dark:border-emerald-500/80 focus:ring-emerald-500/60 focus:border-emerald-500'
+                        : 'border-zinc-300 dark:border-zinc-700 focus:ring-zinc-900 dark:focus:ring-zinc-100 focus:border-transparent'
+                    }`}
                   />
                 </div>
 
                 <div>
                   <PinField
-                    label="Password"
+                    label="Password *"
                     placeholder="Enter password"
                     value={loginPassword}
                     onChange={(v) => {
@@ -554,8 +573,23 @@ export const CustomerAuthModal: React.FC = () => {
                       setLoginError('');
                     }}
                     autoComplete="current-password"
+                    required
+                    validationState={
+                      isLoginReady
+                        ? 'valid'
+                        : isLoginPasswordTooShort
+                        ? 'invalid'
+                        : 'neutral'
+                    }
                   />
-                  <div className="flex justify-end mt-1">
+                  <div className="flex items-center justify-between gap-2 mt-1.5">
+                    {isLoginPasswordTooShort ? (
+                      <span className="text-[11px] font-medium text-red-600 dark:text-red-400">
+                        Minimum 4 characters ({loginPasswordLength}/4)
+                      </span>
+                    ) : (
+                      <span />
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -564,7 +598,7 @@ export const CustomerAuthModal: React.FC = () => {
                         }
                         setMode('forgot');
                       }}
-                      className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 underline cursor-pointer"
+                      className="text-xs font-semibold text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 underline underline-offset-2 transition-colors cursor-pointer"
                     >
                       Forgot password?
                     </button>
@@ -659,14 +693,18 @@ export const CustomerAuthModal: React.FC = () => {
                       }}
                       autoFocus
                       aria-label="Registered mobile number"
-                      className={`w-full ${forgotIsEmailMode ? 'pl-3.5' : 'pl-14'} pr-3 py-2 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono tracking-wide shadow-2xs`}
+                      className={`w-full ${forgotIsEmailMode ? 'pl-3.5' : 'pl-14'} pr-3 py-2 text-sm bg-white dark:bg-zinc-900 border rounded-xl text-zinc-950 dark:text-zinc-50 transition-colors focus:outline-none focus:ring-2 font-mono tracking-wide ${
+                        isForgotIdentifierValid
+                          ? 'border-emerald-500 dark:border-emerald-500/80 focus:ring-emerald-500/60 focus:border-emerald-500'
+                          : 'border-zinc-300 dark:border-zinc-700 focus:ring-zinc-900 dark:focus:ring-zinc-100 focus:border-transparent'
+                      }`}
                     />
                   </div>
                 </div>
                 <button
                   type="submit"
                   disabled={!isForgotIdentifierValid || isSubmitting}
-                  className={`w-full py-2.5 px-4 font-bold rounded-xl text-sm ${
+                  className={`w-full py-2.5 px-4 font-bold rounded-xl text-sm transition-all ${
                     isForgotIdentifierValid && !isSubmitting
                       ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
                       : 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
@@ -696,7 +734,11 @@ export const CustomerAuthModal: React.FC = () => {
                     }}
                     autoFocus
                     aria-label="Reset code"
-                    className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono tracking-[0.35em]"
+                    className={`w-full px-3 py-2 text-sm bg-white dark:bg-zinc-900 border rounded-xl text-zinc-950 dark:text-zinc-50 transition-colors focus:outline-none focus:ring-2 font-mono tracking-[0.35em] ${
+                      /^\d{6}$/.test(forgotCode)
+                        ? 'border-emerald-500 dark:border-emerald-500/80 focus:ring-emerald-500/60 focus:border-emerald-500'
+                        : 'border-zinc-300 dark:border-zinc-700 focus:ring-zinc-900 dark:focus:ring-zinc-100 focus:border-transparent'
+                    }`}
                   />
                 </div>
                 <PinField
@@ -706,6 +748,13 @@ export const CustomerAuthModal: React.FC = () => {
                   value={forgotPin}
                   onChange={setForgotPin}
                   autoComplete="new-password"
+                  validationState={
+                    isValidPinShape(forgotPin)
+                      ? 'valid'
+                      : forgotPin.trim().length > 0
+                      ? 'invalid'
+                      : 'neutral'
+                  }
                 />
                 <PinField
                   label="Confirm new password"
@@ -713,11 +762,22 @@ export const CustomerAuthModal: React.FC = () => {
                   value={forgotPin2}
                   onChange={setForgotPin2}
                   autoComplete="new-password"
+                  validationState={
+                    forgotPin2.length > 0
+                      ? isValidPinShape(forgotPin) && forgotPin === forgotPin2
+                        ? 'valid'
+                        : 'invalid'
+                      : 'neutral'
+                  }
                 />
                 <button
                   type="submit"
-                  disabled={isSubmitting}
-                  className="w-full py-2.5 px-4 font-bold rounded-xl text-sm bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer disabled:opacity-60"
+                  disabled={!isForgotResetReady || isSubmitting}
+                  className={`w-full py-2.5 px-4 font-bold rounded-xl text-sm transition-all ${
+                    isForgotResetReady && !isSubmitting
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
+                      : 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+                  }`}
                 >
                   {isSubmitting ? 'Checking...' : 'Set new password and sign in'}
                 </button>
@@ -769,7 +829,7 @@ export const CustomerAuthModal: React.FC = () => {
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full px-3 py-1.5 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500"
+                className="w-full px-3 py-1.5 text-sm bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-950 dark:text-zinc-50 focus:outline-none focus:ring-2 focus:ring-zinc-900 dark:focus:ring-zinc-100"
               />
             </div>
 
@@ -798,7 +858,11 @@ export const CustomerAuthModal: React.FC = () => {
                     setPhone(digits);
                     setRegisterError('');
                   }}
-                  className="w-full pl-14 pr-3 py-1.5 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 font-mono tracking-wide"
+                  className={`w-full pl-14 pr-3 py-1.5 text-sm bg-white dark:bg-zinc-900 border rounded-lg text-zinc-950 dark:text-zinc-50 focus:outline-none focus:ring-2 font-mono tracking-wide ${
+                    isPhoneValid
+                      ? 'border-emerald-500 dark:border-emerald-500/80 focus:ring-emerald-500/60'
+                      : 'border-zinc-300 dark:border-zinc-700 focus:ring-zinc-900 dark:focus:ring-zinc-100'
+                  }`}
                 />
               </div>
             </div>
@@ -820,7 +884,7 @@ export const CustomerAuthModal: React.FC = () => {
                     setSelectedUnit(defaultUnit);
                     setWardNo('1');
                   }}
-                  className="w-full appearance-none px-3 py-1.5 pr-8 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500"
+                  className="w-full appearance-none px-3 py-1.5 pr-8 text-sm bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-950 dark:text-zinc-50 focus:outline-none focus:ring-2 focus:ring-zinc-900 dark:focus:ring-zinc-100"
                 >
                   {DISTRICT_NAMES.map((d) => (
                     <option key={d} value={d}>
@@ -847,7 +911,7 @@ export const CustomerAuthModal: React.FC = () => {
                     setSelectedUnit(e.target.value);
                     setWardNo('1');
                   }}
-                  className="w-full appearance-none px-3 py-1.5 pr-8 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500"
+                  className="w-full appearance-none px-3 py-1.5 pr-8 text-sm bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-950 dark:text-zinc-50 focus:outline-none focus:ring-2 focus:ring-zinc-900 dark:focus:ring-zinc-100"
                 >
                   {localUnitOptions.map((unit) => (
                     <option key={unit} value={unit}>
@@ -877,7 +941,7 @@ export const CustomerAuthModal: React.FC = () => {
                   value={wardNo}
                   onChange={(e) => setWardNo(e.target.value)}
                   required
-                  className="w-full appearance-none px-3 py-1.5 pr-8 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 font-medium"
+                  className="w-full appearance-none px-3 py-1.5 pr-8 text-sm bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-950 dark:text-zinc-50 focus:outline-none focus:ring-2 focus:ring-zinc-900 dark:focus:ring-zinc-100 font-medium"
                 >
                   {availableWards.map((w) => (
                     <option key={w} value={w.toString()}>
@@ -901,7 +965,7 @@ export const CustomerAuthModal: React.FC = () => {
                 type="text"
                 value={place}
                 onChange={(e) => setPlace(e.target.value)}
-                className="w-full px-3 py-1.5 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 placeholder-slate-400"
+                className="w-full px-3 py-1.5 text-sm bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-950 dark:text-zinc-50 focus:outline-none focus:ring-2 focus:ring-zinc-900 dark:focus:ring-zinc-100 placeholder-zinc-400"
               />
             </div>
 
@@ -917,6 +981,13 @@ export const CustomerAuthModal: React.FC = () => {
                 }}
                 autoComplete="new-password"
                 hint="4–64 characters: numbers, letters, and special characters (e.g. @, #, !) are allowed."
+                validationState={
+                  isValidPinShape(regPin)
+                    ? 'valid'
+                    : regPin.trim().length > 0
+                    ? 'invalid'
+                    : 'neutral'
+                }
               />
               <PinField
                 label="Confirm password *"
@@ -924,9 +995,16 @@ export const CustomerAuthModal: React.FC = () => {
                 value={regPin2}
                 onChange={setRegPin2}
                 autoComplete="new-password"
+                validationState={
+                  regPin2.length > 0
+                    ? isValidPinShape(regPin) && regPin === regPin2
+                      ? 'valid'
+                      : 'invalid'
+                    : 'neutral'
+                }
               />
               {regPin2.length > 0 && regPin !== regPin2 && (
-                <p className="text-[11px] text-amber-600 dark:text-amber-400 -mt-1">
+                <p className="text-[11px] text-red-600 dark:text-red-400 -mt-1 font-medium">
                   The two passwords do not match yet.
                 </p>
               )}

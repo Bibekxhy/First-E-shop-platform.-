@@ -1,5 +1,10 @@
 import React, { lazy } from 'react';
-import { isRateLimited, rateLimitRemainingMs } from './rateLimitBackoff';
+import {
+  isPreviewProxyHost,
+  isRateLimited,
+  rateLimitRemainingMs,
+  wasRecentlyRateLimited
+} from './rateLimitBackoff';
 
 const getErrorMessage = (err: unknown): string => {
   if (err instanceof Error) return err.message;
@@ -29,7 +34,7 @@ export const tryRecoverChunkError = (
   storageKey = 'np_chunk_reload'
 ): boolean => {
   if (!isChunkOrReactMismatchError(error)) return false;
-  if (isRateLimited()) return false;
+  if (isRateLimited() || (isPreviewProxyHost() && wasRecentlyRateLimited(45_000))) return false;
   try {
     const lastReload = Number(sessionStorage.getItem(storageKey) || '0');
     if (!lastReload || Date.now() - lastReload > 15_000) {

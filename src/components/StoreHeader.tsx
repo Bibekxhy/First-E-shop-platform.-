@@ -19,6 +19,15 @@ import {
   MessageSquare
 } from 'lucide-react';
 import { RollingNumber } from './CraftMotionPrimitives';
+import { getBagTotalCount, useShoppingBag } from '../utils/shoppingBag';
+import { playGridStageAudio, unlockGridAudio } from '../utils/customGridAudio';
+import { getCustomGridPackById } from '../data/customGridPacks';
+import { isAnimationRemoved } from '../utils/animations';
+import {
+  cancelWorldBlast,
+  getWorldStyleFromPack,
+  triggerWorldBlast,
+} from '../utils/worldBlastOrchestrator';
 
 export const StoreHeader: React.FC = () => {
   const {
@@ -147,11 +156,22 @@ export const StoreHeader: React.FC = () => {
   const hasHeaderBg = Boolean(customerDecor?.hasHeaderBg);
   const headerIsLight = Boolean(customerDecor?.headerIsLight);
 
+  const bagEntries = useShoppingBag();
+  const bagCount = getBagTotalCount(bagEntries);
+
   const activeCartCount = customerOrders.reduce((sum, o) => {
     if (o.status !== 'pending' && o.status !== 'accepted' && o.status !== 'out_for_delivery') return sum;
     const items = Array.isArray(o.items) ? o.items : [];
     return sum + items.reduce((s, it) => (it.outOfStock ? s : s + Math.max(1, Number(it.quantity) || 1)), 0);
   }, 0);
+
+  const headerBadgeCount = bagCount > 0 ? bagCount + activeCartCount : activeCartCount;
+  const headerBagLabel =
+    bagCount > 0 && activeCartCount > 0
+      ? `Shopping Bag (${bagCount}) & Active Orders (${activeCartCount})`
+      : bagCount > 0
+      ? `Shopping Bag (${bagCount} ${bagCount === 1 ? 'item' : 'items'})`
+      : 'View My Placed Orders';
 
   return (
     <header
@@ -295,8 +315,8 @@ export const StoreHeader: React.FC = () => {
                       : 'bg-black/25 hover:bg-white/20 border-white/30 text-white'
                     : 'bg-white dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-slate-700 border-emerald-600/80 text-emerald-600 dark:text-emerald-400'
                 } ${isBagBouncing ? 'np-bag-land-bounce' : ''}`}
-                title="View My Placed Orders"
-                aria-label="View My Placed Orders"
+                title={headerBagLabel}
+                aria-label={headerBagLabel}
               >
                 {isCartPulsing && (
                   <span
@@ -341,10 +361,10 @@ export const StoreHeader: React.FC = () => {
                   } ${
                     isBadgePopping ? 'cart-badge-pop' : ''
                   } ${
-                    activeCartCount > 0 ? 'bg-emerald-600' : 'bg-slate-500'
+                    bagCount > 0 ? 'bg-[#1d6eed]' : activeCartCount > 0 ? 'bg-emerald-600' : 'bg-slate-500'
                   }`}
                 >
-                  <RollingNumber value={activeCartCount} />
+                  <RollingNumber value={headerBadgeCount} />
                 </span>
               </button>
 
@@ -398,9 +418,108 @@ export const StoreHeader: React.FC = () => {
                     <button
                       key={n}
                       type="button"
-                      onClick={() => setProductGridColumns(n)}
+                      onClick={(ev) => {
+                        const sameSlot = productGridColumns === n;
+                        const popupOpen =
+                          activePortal === 'customer' &&
+                          Boolean(currentCustomer) &&
+                          !(currentCustomer?.preferences?.closeGridPopup ?? true);
+                        const animsOn = popupOpen && Boolean(currentCustomer?.preferences?.gridAnimations);
+                        const musicOn = popupOpen && Boolean(currentCustomer?.preferences?.gridMusic);
+                        const transitionsRemoved = isAnimationRemoved(settings, 'pageTransitions');
+
+                        if (musicOn) {
+                          unlockGridAudio();
+                        }
+
+                        if (n !== 4) {
+                          cancelWorldBlast();
+                          setProductGridColumns(n);
+                          try {
+                            window.dispatchEvent(
+                              new CustomEvent('np-grid-slot-tap', {
+                                detail: { slot: n, sameSlot }
+                              })
+                            );
+                          } catch {
+                            /* ignore */
+                          }
+                          return;
+                        }
+
+                        const activePack = getCustomGridPackById(settings?.customGridPackId);
+                        const worldStyle = getWorldStyleFromPack(activePack);
+                        const useAtomicWebGLBlast = Boolean(
+                          animsOn &&
+                          !transitionsRemoved &&
+                          activePack &&
+                          worldStyle &&
+                          activePack.worldAnimation?.triggerSlot === 4
+                        );
+
+                        if (useAtomicWebGLBlast && activePack && worldStyle) {
+                          const rect = ev.currentTarget.getBoundingClientRect();
+                          const originX = rect.width > 0
+                            ? Math.round(rect.left + rect.width / 2)
+                            : Math.round((window.innerWidth || 390) * 0.5);
+                          const originY = rect.height > 0
+                            ? Math.round(rect.top + rect.height / 2)
+                            : 88;
+
+                          // Start Slot 4 climax audio SYNCHRONOUSLY inside user gesture (0ms React effect delay!)
+                          const audioToken = musicOn
+                            ? playGridStageAudio(activePack, 4, { enabled: true })
+                            : 0;
+
+                          // Fire HUD pop-up & Hinata split-approach immediately while holding 4-col catalog reflow until opaque peak
+                          try {
+                            window.dispatchEvent(
+                              new CustomEvent('np-grid-slot-tap', {
+                                detail: {
+                                  slot: 4,
+                                  sameSlot,
+                                  deferredCommit: !sameSlot,
+                                  atomicBlastTriggered: true,
+                                  originX,
+                                  originY,
+                                }
+                              })
+                            );
+                          } catch {
+                            /* ignore */
+                          }
+
+                          triggerWorldBlast({
+                            world: worldStyle,
+                            pack: activePack,
+                            originX,
+                            originY,
+                            musicEnabled: musicOn,
+                            audioToken,
+                            isReplay: sameSlot,
+                            onAtomicSwap: () => {
+                              if (!sameSlot) {
+                                setProductGridColumns(4);
+                              }
+                            },
+                          });
+                          return;
+                        }
+
+                        setProductGridColumns(n);
+                        try {
+                          window.dispatchEvent(
+                            new CustomEvent('np-grid-slot-tap', {
+                              detail: { slot: n, sameSlot }
+                            })
+                          );
+                        } catch {
+                          /* ignore */
+                        }
+                      }}
                       aria-pressed={active}
                       data-testid={`cust-cols-btn-${n}`}
+                      data-grid-col-btn={n}
                       title={n === 1 ? '1 column (Full width)' : `${n} columns`}
                       className={`min-w-[26px] sm:min-w-[28px] h-7 px-2 rounded-md flex items-center justify-center transition-all cursor-pointer select-none ${
                         active

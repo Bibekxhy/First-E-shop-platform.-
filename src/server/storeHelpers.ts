@@ -35,6 +35,10 @@ export function publicSettings(s: any, forOwner = false, forStaff = false) {
 }
 
 export function publicCustomer(c: any) {
+  const closeGridPopup =
+    typeof c?.preferences?.closeGridPopup === 'boolean'
+      ? c.preferences.closeGridPopup
+      : true;
   return {
     customerNumber: c.customerNumber,
     username: c.username,
@@ -48,6 +52,11 @@ export function publicCustomer(c: any) {
     email: c.email || '',
     emailVerified: Boolean(c.emailVerified),
     hasLoginPin: Boolean(c.loginPinHash),
+    preferences: {
+      closeGridPopup,
+      gridAnimations: closeGridPopup ? false : Boolean(c?.preferences?.gridAnimations),
+      gridMusic: closeGridPopup ? false : Boolean(c?.preferences?.gridMusic)
+    },
     createdAt: c.createdAt
   };
 }

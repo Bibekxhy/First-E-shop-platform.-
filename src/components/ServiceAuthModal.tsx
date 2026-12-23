@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { EmailErrorBanner } from './EmailErrorBanner';
 import { buildClientErrorDetail, type ParsedSmtpError } from '../ops/smtpErrorParser';
 import { useStore } from '../context/StoreContext';
+import { vibrateOnWrongCredentials } from '../utils/authHaptics';
 import { X, Headphones, Truck, Eye, EyeOff, KeyRound, User, Mail, Check, Send } from 'lucide-react';
 
 export const ServiceAuthModal: React.FC = () => {
@@ -65,6 +66,8 @@ export const ServiceAuthModal: React.FC = () => {
     }
   };
 
+  const isServiceLoginReady = staffId.trim().length > 0 && passkeyInput.trim().length >= 4;
+
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     clearErrors();
@@ -74,8 +77,8 @@ export const ServiceAuthModal: React.FC = () => {
       return;
     }
 
-    if (!passkeyInput.trim()) {
-      setErrorMsg('Please enter the Manager passkey.');
+    if (passkeyInput.trim().length < 4) {
+      setErrorMsg('Manager passkey must be at least 4 characters.');
       return;
     }
 
@@ -89,7 +92,9 @@ export const ServiceAuthModal: React.FC = () => {
         setPasskeyInput('');
         setStaffId('');
       } else {
-        setErrorMsg(res.error || 'Invalid Manager ID/Phone or Passkey. Please verify your credentials.');
+        const msg = res.error || 'Invalid Manager ID/Phone or Passkey. Please verify your credentials.';
+        setErrorMsg(msg);
+        vibrateOnWrongCredentials(msg);
       }
     } catch {
       setErrorMsg('Network error communicating with authentication server.');
@@ -356,7 +361,7 @@ export const ServiceAuthModal: React.FC = () => {
                     clearErrors();
                     setSuccessMsg('');
                   }}
-                  className="text-xs text-teal-600 hover:text-teal-700 dark:text-teal-400 font-medium hover:underline cursor-pointer"
+                  className="text-xs text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 font-semibold underline underline-offset-2 transition-colors cursor-pointer"
                 >
                   Forgot Passkey?
                 </button>
@@ -368,7 +373,7 @@ export const ServiceAuthModal: React.FC = () => {
                   value={passkeyInput}
                   onChange={(e) => setPasskeyInput(e.target.value)}
                   placeholder="Enter manager passkey"
-                  className="w-full px-3 py-2 pl-9 pr-10 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500 font-mono"
+                  className="w-full px-3 py-2 pl-9 pr-10 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-zinc-900 dark:focus:ring-zinc-100 font-mono"
                 />
                 <KeyRound size={16} className="absolute left-3 top-2.5 text-slate-400" />
                 <button
@@ -384,8 +389,12 @@ export const ServiceAuthModal: React.FC = () => {
             {/* Submit Button */}
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="w-full py-2.5 px-4 bg-teal-700 hover:bg-teal-800 active:scale-[0.98] disabled:opacity-50 text-white font-bold rounded-lg shadow transition-all text-sm cursor-pointer flex items-center justify-center gap-2 mt-2"
+              disabled={!isServiceLoginReady || isSubmitting}
+              className={`w-full py-2.5 px-4 font-bold rounded-lg shadow transition-all text-sm flex items-center justify-center gap-2 mt-2 ${
+                isServiceLoginReady && !isSubmitting
+                  ? 'bg-teal-700 hover:bg-teal-800 active:scale-[0.98] text-white cursor-pointer'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed shadow-none'
+              }`}
             >
               <Headphones size={16} />
               <span>{isSubmitting ? 'Authenticating...' : 'Enter Manager Hub'}</span>

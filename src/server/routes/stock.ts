@@ -518,6 +518,30 @@ export function registerStockAndReviewRoutes(app: any, deps: StockAndReviewRoute
       reviews: publicReviews(list, pid, viewerCustomerNumber)
     });
   });
+  const reviewWriteHits = new Map<string, number[]>();
+  const REVIEW_WRITE_WINDOW_MS = 10 * 60_000;
+  const MAX_REVIEW_WRITES_PER_WINDOW = 12;
+  const MIN_REVIEW_EDIT_GAP_MS = 5_000;
+  const allowReviewWrite = (customerNumber: string, isEdit: boolean): boolean => {
+    const now = Date.now();
+    const recent = (reviewWriteHits.get(customerNumber) || []).filter((t) => now - t < REVIEW_WRITE_WINDOW_MS);
+    if (recent.length >= MAX_REVIEW_WRITES_PER_WINDOW) {
+      reviewWriteHits.set(customerNumber, recent);
+      return false;
+    }
+    if (isEdit && recent.length > 0 && now - recent[recent.length - 1] < MIN_REVIEW_EDIT_GAP_MS) {
+      reviewWriteHits.set(customerNumber, recent);
+      return false;
+    }
+    recent.push(now);
+    reviewWriteHits.set(customerNumber, recent);
+    if (reviewWriteHits.size > 5000) {
+      for (const [k, list] of reviewWriteHits) {
+        if (!list.some((t) => now - t < REVIEW_WRITE_WINDOW_MS)) reviewWriteHits.delete(k);
+      }
+    }
+    return true;
+  };
   app.post('/api/feedback', async (req: any, res: any) => {
     const session = feedbackSession(req);
     if (!session || session.role !== 'customer' || !session.customerNumber) return res.status(401).json({ ok: false, error: 'Please sign in as a customer to leave a review.' });
@@ -527,9 +551,15 @@ export function registerStockAndReviewRoutes(app: any, deps: StockAndReviewRoute
     if (!Array.isArray(shared.feedback)) shared.feedback = [];
     // only a customer whose order with this product was delivered (completed) can review it
     const verified = isVerifiedBuyer(shared.orders, session.customerNumber, c.productId);
-    const had = shared.feedback.some((f: any) => f.customerNumber === session.customerNumber && f.productId === c.productId);
+    const existing = shared.feedback.find((f: any) => f.customerNumber === session.customerNumber && f.productId === c.productId);
+    const had = Boolean(existing);
     if (!verified && !had) return res.status(403).json({ ok: false, error: 'You can review a product after your order with it is delivered.' });  // (a delivered order is kept 7 days; a review already written can still be edited after that)
-    if (!had && tooManyReviews(shared.feedback, session.customerNumber)) return res.status(429).json({ ok: false, error: 'You sent many reviews just now. Please try again a little later.' });
+    if (existing && existing.rating === c.rating && existing.comment === c.comment) {
+      return res.json({ ok: true, id: existing.id, canReview: true, summary: summarizeFeedback(shared.feedback, c.productId), reviews: publicReviews(shared.feedback, c.productId, session.customerNumber) });
+    }
+    if ((!had && tooManyReviews(shared.feedback, session.customerNumber)) || !allowReviewWrite(session.customerNumber, had)) {
+      return res.status(429).json({ ok: false, error: 'You sent many reviews just now. Please wait a moment and try again.' });
+    }
     const prevFeedback = [...shared.feedback];
     const acct = lookupCustomerByNumber(session.customerNumber);
     const { review } = saveReview(shared.feedback, { ...c, customerNumber: session.customerNumber, customerName: acct?.name || session.username || '', verified });

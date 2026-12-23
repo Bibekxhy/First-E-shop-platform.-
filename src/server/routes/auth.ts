@@ -401,15 +401,27 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
     return res.status(400).json({ ok: false, error: 'Invalid login role specified.' });
   });
 
-  // Logout endpoint
+  // Logout endpoint (revokes both Bearer token and session cookie if both are present)
   app.post('/api/auth/logout', (req: any, res: any) => {
+    const toRevoke = new Set<string>();
     const session = getSessionFromRequest(req);
-    if (session) {
-      sessions.delete(session.token);
+    if (session && !session.token.startsWith('api:')) toRevoke.add(session.token);
+    const authHeader = typeof req.header === 'function' ? req.header('authorization') : req.headers?.authorization;
+    if (typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('bearer ')) {
+      const b = authHeader.slice(7).trim();
+      if (b && !b.startsWith('int_') && sessions.has(b)) toRevoke.add(b);
+    }
+    const cookieTok = typeof req.cookies?.np_session === 'string' ? req.cookies.np_session.trim() : '';
+    if (cookieTok && sessions.has(cookieTok)) toRevoke.add(cookieTok);
+
+    const revoked: string[] = [];
+    for (const tok of toRevoke) {
+      if (sessions.delete(tok)) revoked.push(tok);
+    }
+    if (revoked.length > 0) {
       persistSessions();
       if (isSupabaseConfigured()) {
-        const tok = session.token;
-        enqueueSupabaseWrite(`session_del:${tok}`, () => deleteAuthSessionsInSupabase([tok]), { label: 'logoutDeleteSession' });
+        enqueueSupabaseWrite(`session_del:${revoked[0]}`, () => deleteAuthSessionsInSupabase(revoked), { label: 'logoutDeleteSession' });
       }
     }
     clearSessionCookie(res);

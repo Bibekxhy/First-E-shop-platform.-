@@ -5,9 +5,11 @@ import {
   resetFailedLazyChunks
 } from '../utils/lazyRetry';
 import {
+  isPreviewProxyHost,
   isRateLimited,
   noteRateLimit,
-  rateLimitRemainingMs
+  rateLimitRemainingMs,
+  wasRecentlyRateLimited
 } from '../utils/rateLimitBackoff';
 
 const STORAGE_KEY = 'np_smart_agent_patterns_v1';
@@ -136,6 +138,11 @@ class SmartAgentService {
   private activeBoundaries = new Set<string>();
   private recentEvents: SmartAgentRecoveryEvent[] = [];
   private inFlightRecoveries = new Set<string>();
+  private backgroundPreloadDepth = 0;
+
+  setBackgroundPreloading(active: boolean): void {
+    this.backgroundPreloadDepth = Math.max(0, this.backgroundPreloadDepth + (active ? 1 : -1));
+  }
 
   start(): () => void {
     if (typeof window === 'undefined') return () => {};
@@ -189,6 +196,9 @@ class SmartAgentService {
     };
 
     const onVitePreloadError = (event: Event) => {
+      // Skip automatic reload handling for optional silent idle preloads so a background
+      // hiccup never disrupts or reloads a tab the customer is actively browsing.
+      if (this.backgroundPreloadDepth > 0) return;
       // Do NOT call event.preventDefault() here: in Vite's __vitePreload helper,
       // calling preventDefault() suppresses the thrown error and causes import() to
       // resolve to `undefined`, which breaks lazyRetry's retry loop with a false
@@ -348,6 +358,10 @@ class SmartAgentService {
         if (loadedVersions.size === 1) {
           const loadedVersion = Array.from(loadedVersions)[0];
           const mainRes = await fetch('/src/main.tsx', { cache: 'no-store' });
+          if (mainRes.status === 429) {
+            noteRateLimit(mainRes);
+            return 'rate-limited';
+          }
           if (mainRes.ok) {
             const mainCode = await mainRes.text();
             let m: RegExpExecArray | null;
@@ -582,6 +596,12 @@ class SmartAgentService {
           };
           window.addEventListener('online', onOnline, { once: true });
         }
+        return;
+      }
+
+      if (isRateLimited() || (isPreviewProxyHost() && wasRecentlyRateLimited(60_000))) {
+        store[signature] = rec;
+        writePatternStore(store);
         return;
       }
 

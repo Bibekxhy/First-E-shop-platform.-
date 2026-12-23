@@ -9,29 +9,58 @@ import { useSheetSwipeGesture } from '../hooks/useSheetSwipeGesture';
 import { SheetGrabHandle, SheetFullScreenButton } from './SheetGrabHandle';
 
 // The customer's messages live on the server against the account, so they show on any device. Only the signed-in customer sees them.
-const SHOWN_KEY = 'np_inbox_shown_v1';
-const readShown = (): Set<string> => {
+const LEGACY_SHOWN_KEY = 'np_inbox_shown_v1';
+const INBOX_SHOWN_PREFIX = 'np_inbox_shown_v2:';
+const REFUSED_SHOWN_PREFIX = 'np_refused_shown_v1:';
+
+const customerKeyOf = (customerNumber?: string | null): string =>
+  (customerNumber && customerNumber.trim()) ? customerNumber.trim() : 'guest';
+
+const readSetFromKeys = (keys: string[]): Set<string> => {
   const out = new Set<string>();
-  try {
-    const localRaw = localStorage.getItem(SHOWN_KEY);
-    if (localRaw) {
-      const parsed = JSON.parse(localRaw);
-      if (Array.isArray(parsed)) parsed.forEach((id) => id && out.add(String(id)));
-    }
-  } catch { /* ignore */ }
-  try {
-    const sessRaw = sessionStorage.getItem(SHOWN_KEY);
-    if (sessRaw) {
-      const parsed = JSON.parse(sessRaw);
-      if (Array.isArray(parsed)) parsed.forEach((id) => id && out.add(String(id)));
-    }
-  } catch { /* ignore */ }
+  for (const key of keys) {
+    try {
+      const localRaw = localStorage.getItem(key);
+      if (localRaw) {
+        const parsed = JSON.parse(localRaw);
+        if (Array.isArray(parsed)) parsed.forEach((id) => id && out.add(String(id)));
+      }
+    } catch { /* ignore */ }
+    try {
+      const sessRaw = sessionStorage.getItem(key);
+      if (sessRaw) {
+        const parsed = JSON.parse(sessRaw);
+        if (Array.isArray(parsed)) parsed.forEach((id) => id && out.add(String(id)));
+      }
+    } catch { /* ignore */ }
+  }
   return out;
 };
-const writeShown = (s: Set<string>) => {
+
+const writeSetToKey = (key: string, s: Set<string>) => {
   const list = [...s].slice(-400);
-  try { localStorage.setItem(SHOWN_KEY, JSON.stringify(list)); } catch { /* ignore */ }
-  try { sessionStorage.setItem(SHOWN_KEY, JSON.stringify(list)); } catch { /* ignore */ }
+  try { localStorage.setItem(key, JSON.stringify(list)); } catch { /* ignore */ }
+  try { sessionStorage.setItem(key, JSON.stringify(list)); } catch { /* ignore */ }
+};
+
+const inboxShownKey = (customerKey: string) => `${INBOX_SHOWN_PREFIX}${customerKey}`;
+const refusedShownKey = (customerKey: string) => `${REFUSED_SHOWN_PREFIX}${customerKey}`;
+
+const readInboxShown = (customerKey: string): Set<string> =>
+  readSetFromKeys([inboxShownKey(customerKey), LEGACY_SHOWN_KEY]);
+
+const writeInboxShown = (customerKey: string, s: Set<string>) =>
+  writeSetToKey(inboxShownKey(customerKey), s);
+
+const readRefusedShown = (customerKey: string): Set<string> =>
+  readSetFromKeys([refusedShownKey(customerKey)]);
+
+const writeRefusedShown = (customerKey: string, s: Set<string>) =>
+  writeSetToKey(refusedShownKey(customerKey), s);
+
+const messageFingerprint = (m: InboxMessage): string => {
+  const ids = Array.isArray(m.orderIds) ? [...m.orderIds].filter(Boolean).sort().join(',') : '';
+  return `fp::${m.kind}::${ids}::${(m.title || '').trim()}::${(m.text || '').trim()}`;
 };
 
 const KIND: Record<InboxMessage['kind'], { icon: React.ReactNode; tile: string; ring: string }> = {
@@ -210,27 +239,44 @@ export const InboxBell: React.FC = () => {
 export const InboxToaster: React.FC = () => {
   const { currentCustomer, inboxMessages, markInboxRead } = useStore();
   const [queue, setQueue] = useState<InboxMessage[]>([]);
-  const shown = useRef<Set<string>>(readShown());
+  const activeCustomerKey = customerKeyOf(currentCustomer?.customerNumber);
+  const shown = useRef<Set<string>>(readInboxShown(activeCustomerKey));
+  const shownForKeyRef = useRef<string>(activeCustomerKey);
 
   useEffect(() => {
+    const key = inboxShownKey(activeCustomerKey);
     const onStorage = (e: StorageEvent) => {
-      if (e.key !== SHOWN_KEY) return;
-      const latest = readShown();
+      if (e.key !== key && e.key !== LEGACY_SHOWN_KEY) return;
+      const latest = readInboxShown(activeCustomerKey);
       latest.forEach((id) => shown.current.add(id));
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, []);
+  }, [activeCustomerKey]);
 
   useEffect(() => {
-    if (!currentCustomer?.customerNumber) { setQueue([]); return; }
-    // Merge latest persisted IDs across tabs/reloads before deciding what is new
-    readShown().forEach((id) => shown.current.add(id));
+    if (!currentCustomer?.customerNumber) {
+      setQueue([]);
+      shownForKeyRef.current = 'guest';
+      shown.current = new Set();
+      return;
+    }
+    const custKey = customerKeyOf(currentCustomer.customerNumber);
+    if (shownForKeyRef.current !== custKey) {
+      shownForKeyRef.current = custKey;
+      shown.current = readInboxShown(custKey);
+      setQueue([]);
+    } else {
+      // Merge latest persisted IDs across tabs/reloads before deciding what is new
+      readInboxShown(custKey).forEach((id) => shown.current.add(id));
+    }
     const notified = getNotifiedMap();
     const fresh: InboxMessage[] = [];
     const silent: string[] = [];
+    const seenInBatch = new Set<string>();
     for (const m of inboxMessages) {
-      if (m.readAt || shown.current.has(m.id) || m.kind === 'rate') continue; // 'rate' messages wait quietly in the bell (no second pop-up after 'delivered')
+      const fp = messageFingerprint(m);
+      if (m.readAt || shown.current.has(m.id) || shown.current.has(fp) || seenInBatch.has(fp) || m.kind === 'rate') continue; // 'rate' messages wait quietly in the bell (no second pop-up after 'delivered')
       const ids = Array.isArray(m.orderIds) ? m.orderIds.filter(Boolean) : [];
       // accepted / delivered that this browser already announced live: no second pop-up
       if (ids.length > 0 && (
@@ -239,24 +285,28 @@ export const InboxToaster: React.FC = () => {
       )) {
         silent.push(m.id);
         shown.current.add(m.id);
+        shown.current.add(fp);
         continue;
       }
       if (m.kind === 'accepted' || m.kind === 'delivered') {
         markOrdersNotified(ids, m.kind);
       }
       fresh.push(m);
+      seenInBatch.add(fp);
       shown.current.add(m.id);
+      shown.current.add(fp);
     }
     if (silent.length) markInboxRead(silent);
     if (fresh.length) {
-      writeShown(shown.current);
+      writeInboxShown(custKey, shown.current);
       setQueue((q) => {
         const existingIds = new Set(q.map((x) => x.id));
-        const toAdd = fresh.filter((m) => !existingIds.has(m.id));
+        const existingFps = new Set(q.map((x) => messageFingerprint(x)));
+        const toAdd = fresh.filter((m) => !existingIds.has(m.id) && !existingFps.has(messageFingerprint(m)));
         return toAdd.length ? [...q, ...toAdd] : q;
       });
     } else if (silent.length) {
-      writeShown(shown.current);
+      writeInboxShown(custKey, shown.current);
     }
   }, [inboxMessages, currentCustomer?.customerNumber]);
 
@@ -315,8 +365,29 @@ export const InboxToaster: React.FC = () => {
 
 /** Tells the customer, in words, when the shop could not change an order (for example cancelling one that was already accepted). */
 export const OrderRefusedToast: React.FC = () => {
+  const { currentCustomer } = useStore();
   const [msg, setMsg] = useState<string | null>(null);
   const [topBusy, setTopBusy] = useState(false);
+  const activeCustomerKeyRef = useRef<string>(customerKeyOf(currentCustomer?.customerNumber));
+  activeCustomerKeyRef.current = customerKeyOf(currentCustomer?.customerNumber);
+  const shownRefusedRef = useRef<Set<string>>(readRefusedShown(activeCustomerKeyRef.current));
+  const shownRefusedKeyRef = useRef<string>(activeCustomerKeyRef.current);
+
+  useEffect(() => {
+    const custKey = customerKeyOf(currentCustomer?.customerNumber);
+    if (shownRefusedKeyRef.current !== custKey) {
+      shownRefusedKeyRef.current = custKey;
+      shownRefusedRef.current = readRefusedShown(custKey);
+    }
+    const storageKey = refusedShownKey(custKey);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== storageKey) return;
+      readRefusedShown(custKey).forEach((k) => shownRefusedRef.current.add(k));
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [currentCustomer?.customerNumber]);
+
   useEffect(() => {
     let banner = false;
     let inbox = false;
@@ -330,16 +401,17 @@ export const OrderRefusedToast: React.FC = () => {
       window.removeEventListener('np-inbox-toast-open', onInbox);
     };
   }, []);
+
   useEffect(() => {
     let t: number | undefined;
     let tick: number | undefined;
     const on = (e: Event) => {
       const d = (e as CustomEvent).detail || {};
-      window.clearTimeout(t);
-      window.clearInterval(tick);
       const until = Number(d.until) || 0;
       if (until > Date.now()) {
         // waiting between two orders: a live countdown (5 second left, 4 second left ...)
+        window.clearTimeout(t);
+        window.clearInterval(tick);
         const show = () => {
           const left = Math.ceil((until - Date.now()) / 1000);
           if (left <= 0) { window.clearInterval(tick); setMsg(null); return; }
@@ -349,16 +421,49 @@ export const OrderRefusedToast: React.FC = () => {
         tick = window.setInterval(show, 250);
         return;
       }
-      setMsg(String(d.message || 'The shop could not change this order.'));
+
+      const nextMsg = String(d.message || 'The shop could not change this order.').trim();
+      const eventCustKey = customerKeyOf(
+        typeof d.customerKey === 'string' && d.customerKey.trim()
+          ? d.customerKey
+          : activeCustomerKeyRef.current
+      );
+      const dedupeKey = `${eventCustKey}::${d.id ? String(d.id).trim() : 'msg'}::${nextMsg}`;
+      const persisted = eventCustKey === shownRefusedKeyRef.current
+        ? shownRefusedRef.current
+        : readRefusedShown(eventCustKey);
+      readRefusedShown(eventCustKey).forEach((k) => persisted.add(k));
+
+      // Strict once-per-customer rule: ignore duplicates completely so the toast never repeats or extends its timer
+      if (persisted.has(dedupeKey)) return;
+      persisted.add(dedupeKey);
+      writeRefusedShown(eventCustKey, persisted);
+      if (eventCustKey === shownRefusedKeyRef.current) {
+        shownRefusedRef.current = persisted;
+      }
+
+      window.clearTimeout(t);
+      window.clearInterval(tick);
+      setMsg(nextMsg);
       t = window.setTimeout(() => setMsg(null), 6000);
     };
     window.addEventListener('np-order-refused', on);
     return () => { window.removeEventListener('np-order-refused', on); window.clearTimeout(t); window.clearInterval(tick); };
   }, []);
+
   if (!msg) return null;
   return createPortal(
     <div role="alert" className={`fixed left-3 right-3 ${topBusy ? 'top-24' : 'top-3'} z-[320] mx-auto max-w-sm rounded-2xl bg-slate-900 text-white shadow-2xl px-4 py-3 text-xs font-semibold flex items-start gap-2 transition-[top] duration-200 cursor-pointer`} onClick={() => setMsg(null)}>
-      <span aria-hidden="true">{msg.startsWith('Next order') ? '⏳' : '⚠️'}</span><span className="flex-1">{msg}</span>
+      <span aria-hidden="true">{msg.startsWith('Next order') ? '⏳' : '⚠️'}</span>
+      <span className="flex-1">{msg}</span>
+      <button
+        type="button"
+        aria-label="Dismiss notification"
+        onClick={(e) => { e.stopPropagation(); setMsg(null); }}
+        className="w-5 h-5 rounded-full hover:bg-white/15 flex items-center justify-center shrink-0 opacity-75 hover:opacity-100 cursor-pointer"
+      >
+        <X size={13} />
+      </button>
     </div>,
     document.body
   );

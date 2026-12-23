@@ -4,6 +4,7 @@ import { useStore } from '../context/StoreContext';
 import { CompressingReader } from '../utils/image';
 import { comboTotal, MAX_COMBO_PARTS } from '../utils/combo';
 import type { ComboPart, GenderMode } from '../types/store';
+import { ProductDescriptionField } from './ProductDescriptionField';
 
 const SUBS: { name: string; gender: GenderMode }[] = [
   { name: "Men's Combo", gender: 'men' },
@@ -36,6 +37,7 @@ export const ComboUploadModal: React.FC<Props> = ({ isOpen, onClose, defaultSubc
   const [mainBack, setMainBack] = useState('');
   const [mainAngles, setMainAngles] = useState<string[]>([]);
   const [productName, setProductName] = useState('');
+  const [description, setDescription] = useState('');
   const [parts, setParts] = useState<(ComboPart & { text: string; partName: string })[]>([]);
   const [sub, setSub] = useState<string>(SUBS.some((s) => s.name === defaultSubcategory) ? (defaultSubcategory as string) : '');
   const [busy, setBusy] = useState(false);
@@ -48,6 +50,7 @@ export const ComboUploadModal: React.FC<Props> = ({ isOpen, onClose, defaultSubc
       setMainBack('');
       setMainAngles([]);
       setProductName('');
+      setDescription('');
       setParts([]);
       setBusy(false);
       setSub(SUBS.some((s) => s.name === defaultSubcategory) ? (defaultSubcategory as string) : '');
@@ -121,10 +124,12 @@ export const ComboUploadModal: React.FC<Props> = ({ isOpen, onClose, defaultSubc
   const confirm = () => {
     if (!partsReady || !subInfo || !trimmedName) return;
     const cleanAngles = mainAngles.filter(Boolean);
+    const trimmedDescription = description.trim();
     addNewProduct({
       groupId: `single-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       name: trimmedName,
       price: total,
+      ...(trimmedDescription ? { description: trimmedDescription } : {}),
       imageUrl: main,
       images: [main],
       backImages: [mainBack],
@@ -269,6 +274,14 @@ export const ComboUploadModal: React.FC<Props> = ({ isOpen, onClose, defaultSubc
                   </p>
                 )}
               </div>
+
+              {/* Full-screen Description */}
+              <ProductDescriptionField
+                value={description}
+                onChange={setDescription}
+                labelClassName="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5"
+                testId="combo-description"
+              />
 
               <button type="button" disabled={!mainReady} onClick={() => mainReady && setStep(2)} className={btn(mainReady)} data-testid="combo-next">
                 Next: Add Pieces

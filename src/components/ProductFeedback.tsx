@@ -175,11 +175,12 @@ const ago = (iso: string) => { const d = new Date(iso); return isNaN(d.getTime()
 export const FeedbackModal: React.FC<{ product: ProductItem; canWrite?: boolean; onClose: () => void }> = ({ product, onClose }) => {
   const { currentCustomer, isOwnerLoggedIn, isCustomerAuthenticated, customerOrders, activePortal, currentScreen } = useStore();
   const isActiveOwner = currentScreen === 'store' && activePortal === 'owner' && isOwnerLoggedIn;
-  const isCustomer = Boolean(currentCustomer?.customerNumber) && !isActiveOwner;
+  const isCustomer = isCustomerAuthenticated && Boolean(currentCustomer?.customerNumber) && !isActiveOwner;
   const hasDeliveredOrder = useMemo(
     () =>
       Boolean(
-        currentCustomer?.customerNumber &&
+        isCustomer &&
+          currentCustomer?.customerNumber &&
           (customerOrders || []).some(
             (o) =>
               o?.status === 'completed' &&
@@ -262,6 +263,7 @@ export const FeedbackModal: React.FC<{ product: ProductItem; canWrite?: boolean;
   const mine = reviews.find((r) => r.mine);
   const hasReviewChanges = !mine || rating !== mine.rating || comment.trim() !== (mine.comment || '').trim();
   const submit = async () => {
+    if (!isCustomer) { setNote({ ok: false, text: 'Please sign in as a customer first.' }); return; }
     if (rating < 1) { setNote({ ok: false, text: 'Please choose 1 to 5 stars.' }); return; }
     if (mine && !hasReviewChanges) return;
     setBusy(true); setNote(null);
@@ -277,6 +279,7 @@ export const FeedbackModal: React.FC<{ product: ProductItem; canWrite?: boolean;
     setBusy(false);
   };
   const remove = async (id: string) => {
+    if (!isCustomer && !isActiveOwner) { setNote({ ok: false, text: 'Please sign in first.' }); return; }
     setBusy(true); setNote(null);
     try {
       const r = await call(`/api/feedback/${encodeURIComponent(id)}`, 'DELETE');

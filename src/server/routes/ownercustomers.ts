@@ -14,14 +14,51 @@ export function registerOwnerCustomerRoutes(app: any, deps: OwnerCustomerRoutesD
     typeof findCustomerByNumber === 'function'
       ? findCustomerByNumber(num)
       : (shared.customers || []).find((c: any) => c.customerNumber === num) || null;
+  const MAX_TABS_PER_CUSTOMER = 15;
+  const PRESENCE_TAB_TTL_MS = 120_000;
+  const PRESENCE_PING_WINDOW_MS = 60_000;
+  const MAX_PRESENCE_PINGS_PER_MIN = 60;
+  const presencePingHits = new Map<string, number[]>();
+  const allowPresencePing = (customerNumber: string, now: number): boolean => {
+    const recent = (presencePingHits.get(customerNumber) || []).filter((t) => now - t < PRESENCE_PING_WINDOW_MS);
+    if (recent.length >= MAX_PRESENCE_PINGS_PER_MIN) {
+      presencePingHits.set(customerNumber, recent);
+      return false;
+    }
+    recent.push(now);
+    presencePingHits.set(customerNumber, recent);
+    if (presencePingHits.size > 5000) {
+      for (const [k, list] of presencePingHits) {
+        if (!list.some((t) => now - t < PRESENCE_PING_WINDOW_MS)) presencePingHits.delete(k);
+      }
+    }
+    return true;
+  };
   app.use('/api/presence/ping', requireNotBlacklisted);
   app.post('/api/presence/ping', (req: any, res: any) => {
     const session = getSessionFromRequest(req);
     if (!session || session.role !== 'customer' || !session.customerNumber) return res.status(401).json({ ok: false });
     const num = String(session.customerNumber), now = Date.now();
+    if (!allowPresencePing(num, now)) return res.status(429).json({ ok: false });
     const had = presence.has(num);
     const p = presence.get(num) || { since: now, lastSeen: now, tabs: new Map<string, number>() };
-    p.lastSeen = now; p.tabs.set(cleanCid(req.body?.cid), now);
+    const cid = cleanCid(req.body?.cid);
+    for (const [k, ts] of p.tabs) {
+      if (now - ts > PRESENCE_TAB_TTL_MS) p.tabs.delete(k);
+    }
+    if (!p.tabs.has(cid) && p.tabs.size >= MAX_TABS_PER_CUSTOMER) {
+      let oldestKey = '';
+      let oldestTs = Infinity;
+      for (const [k, ts] of p.tabs) {
+        if (ts < oldestTs) {
+          oldestTs = ts;
+          oldestKey = k;
+        }
+      }
+      if (oldestKey) p.tabs.delete(oldestKey);
+    }
+    p.lastSeen = now;
+    p.tabs.set(cid, now);
     presence.set(num, p);
     if (!had) broadcastRealtimeSync({ type: 'presence' });
     return res.json({ ok: true });

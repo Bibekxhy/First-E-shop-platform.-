@@ -20,6 +20,8 @@ import {
 } from '../utils/galleryPinchMath';
 import { computeNewArrivalRanks } from '../utils/newArrivals';
 import { SwipeHint } from './SwipeHint';
+import { CustomerGridPopupHud } from './CustomerGridPopupHud';
+import { getCustomGridPackById, type GridColumnSlot } from '../data/customGridPacks';
 import { useStore } from '../context/StoreContext';
 import { consumePendingFeedbackOpen } from '../utils/authSessionToken';
 import {
@@ -66,7 +68,11 @@ import { LazyProductImage } from './LazyProductImage';
 import { toOptimizedImgUrl } from '../utils/thumbUrl';
 import { CatalogSkeleton } from './CatalogSkeleton';
 import { CatalogFilterSidebar, type AvailabilityFilter } from './CatalogFilterSidebar';
-import { recordModalOrigin } from '../utils/craftMotion';
+import { recordModalOrigin, prefersReducedMotionNow } from '../utils/craftMotion';
+import {
+  smoothScrollTo,
+  type SmoothScrollHandle
+} from '../utils/smoothScroll';
 
 const SizeChartModal = lazyNamed(() => import('./SizeChartModal'), 'SizeChartModal');
 const FeedbackModal = lazyNamed(() => import('./ProductFeedback'), 'FeedbackModal');
@@ -217,12 +223,16 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
   // "Order now" on a back-in-stock message in the inbox opens the order screen for that product (same as the Order button on its card)
   useEffect(() => {
     const on = (e: Event) => {
+      if (guestMode || !isCustomerAuthenticated) {
+        setIsCustomerAuthOpen(true);
+        return;
+      }
       const id = String((e as CustomEvent).detail?.productId || '');
       for (const g of groups) { const hit = (g.items || []).find((it) => it.id === id); if (hit) { handleAddToCart(hit); return; } }
     };
     window.addEventListener('np-order-product', on);
     return () => window.removeEventListener('np-order-product', on);
-  }, [groups]);
+  }, [groups, guestMode, isCustomerAuthenticated]);
   // "Rate now" in the customer's inbox or orders modal opens the reviews box for that product
   useEffect(() => {
     const openFor = (id: string, write: boolean) => {
@@ -230,7 +240,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
       for (const g of groups) {
         const hit = (g.items || []).find((it) => it.id === id);
         if (hit) {
-          setFeedbackWrite(write);
+          setFeedbackWrite(!guestMode && isCustomerAuthenticated && write);
           setFeedbackProduct(hit);
           return true;
         }
@@ -250,7 +260,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
     };
     window.addEventListener('np-open-feedback', on);
     return () => window.removeEventListener('np-open-feedback', on);
-  }, [groups]);
+  }, [groups, guestMode, isCustomerAuthenticated]);
   const feedbackSessionKey = `${currentCustomer?.customerNumber || (isOwnerLoggedIn ? 'owner' : isServiceLoggedIn ? 'service' : 'public')}:${isCustomerAuthenticated ? '1' : '0'}:${isOwnerLoggedIn ? '1' : '0'}:${isServiceLoggedIn ? '1' : '0'}`;
   const ratingSummary = useFeedbackSummary(true, feedbackSessionKey);
   const myRatings = useMyProductRatings();
@@ -272,6 +282,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
     item: ProductItem;
     initialImageIndex: number;
     initialFrameIndex?: number;
+    initialComboPartIndex?: number;
     group: ProductGroup;
   } | null>(null);
 
@@ -300,6 +311,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
             item: hit,
             initialImageIndex: typeof detail.initialImageIndex === 'number' ? detail.initialImageIndex : (cardActiveIndexRef.current[hit.id] ?? 0),
             initialFrameIndex: typeof detail.initialFrameIndex === 'number' ? detail.initialFrameIndex : undefined,
+            initialComboPartIndex: typeof detail.initialComboPartIndex === 'number' ? detail.initialComboPartIndex : undefined,
             group: g
           };
           if (!hit.isOutOfStock && !detail.skipDelay) {
@@ -653,6 +665,54 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
     gestureFocalRef.current = null;
   }, []);
 
+  const [hudChangeKey, setHudChangeKey] = useState(0);
+  const [btnHud, setBtnHud] = useState<{ visible: boolean; cols: GridColumnSlot }>({
+    visible: false,
+    cols: columns as GridColumnSlot
+  });
+  const btnHudTimerRef = useRef<number | null>(null);
+  const prevColumnsRef = useRef<number>(columns);
+  const lastPinchCommitAtRef = useRef<number>(0);
+  const deferredSlot4HudAtRef = useRef<number>(0);
+
+  // Strictly isolate home screen (guestMode) and logged-out views from all custom anime grid effects & audio.
+  const isSignedInCustomerShop = !guestMode && isCustomerAuthenticated && Boolean(currentCustomer);
+  const effectiveCustomGridPackId = isSignedInCustomerShop ? settings?.customGridPackId : undefined;
+  const accountCloseGridPopup = isSignedInCustomerShop
+    ? (currentCustomer?.preferences?.closeGridPopup ?? true)
+    : false;
+  const accountAnimationsEnabled =
+    isSignedInCustomerShop &&
+    !accountCloseGridPopup &&
+    Boolean(currentCustomer?.preferences?.gridAnimations);
+  const accountMusicEnabled =
+    isSignedInCustomerShop &&
+    !accountCloseGridPopup &&
+    Boolean(currentCustomer?.preferences?.gridMusic);
+
+  const getGridHudHoldMs = useCallback(
+    (nextCols: GridColumnSlot, isPinch: boolean): number => {
+      const pack = getCustomGridPackById(effectiveCustomGridPackId);
+      const baseHold = pack && pack.peakSlot === nextCols ? (isPinch ? 1400 : 1500) : (isPinch ? 950 : 1050);
+      if (
+        accountAnimationsEnabled &&
+        pack?.worldAnimation &&
+        pack.worldAnimation.triggerSlot === nextCols
+      ) {
+        const blastDelayMs = accountMusicEnabled
+          ? pack.worldAnimation.musicSyncDelayMs
+          : pack.worldAnimation.silentDelayMs;
+        // If the world blast fires earlier than the standard peak hold (e.g. Jiraiya's 600ms choir drop),
+        // shrink the 4th pop-up right INTO the opaque Sakuga impact flash for perfectly balanced timing.
+        if (blastDelayMs < baseHold) {
+          return Math.max(320, blastDelayMs - 210);
+        }
+      }
+      return baseHold;
+    },
+    [effectiveCustomGridPackId, accountAnimationsEnabled, accountMusicEnabled]
+  );
+
   const {
     gridContainerRef,
     isPinching,
@@ -663,13 +723,73 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
     hudColumns
   } = useGalleryPinchGrid<HTMLDivElement>({
     columns,
-    onColumnsChange: (nextCols) => setProductGridColumns(nextCols),
+    onColumnsChange: (nextCols) => {
+      lastPinchCommitAtRef.current = Date.now();
+      setHudChangeKey((k) => k + 1);
+      setProductGridColumns(nextCols);
+    },
     enabled: !chartFor && !feedbackProduct && !isAddTileOpen,
     reducedMotion: animationsDisabled,
     onPinchStart: handlePinchStart,
     onBeforeColumnChange: captureFocalCard,
-    onPinchEnd: handlePinchEnd
+    onPinchEnd: handlePinchEnd,
+    getHudDurationMs: (nextCols) => getGridHudHoldMs(nextCols, true)
   });
+
+  useEffect(() => {
+    return () => {
+      if (btnHudTimerRef.current !== null) window.clearTimeout(btnHudTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const prev = prevColumnsRef.current;
+    if (prev === columns) return;
+    prevColumnsRef.current = columns;
+    // Skip duplicate timer when the change just came from useGalleryPinchGrid (which already drives hudVisible)
+    if (Date.now() - lastPinchCommitAtRef.current < 120) return;
+    // Skip duplicate pop-up when the Grid 4 HUD already fired immediately on tap before the atomic flash commit
+    if (columns === 4 && Date.now() - deferredSlot4HudAtRef.current < 2600) {
+      deferredSlot4HudAtRef.current = 0;
+      return;
+    }
+    const nextCols = columns as GridColumnSlot;
+    gestureFocalRef.current = null;
+    setHudChangeKey((k) => k + 1);
+    setBtnHud({ visible: true, cols: nextCols });
+    if (btnHudTimerRef.current !== null) window.clearTimeout(btnHudTimerRef.current);
+    const holdMs = getGridHudHoldMs(nextCols, false);
+    btnHudTimerRef.current = window.setTimeout(() => {
+      setBtnHud((curr) => ({ ...curr, visible: false }));
+      btnHudTimerRef.current = null;
+    }, holdMs);
+  }, [columns, getGridHudHoldMs]);
+
+  useEffect(() => {
+    if (!isSignedInCustomerShop || typeof window === 'undefined') return;
+    const onSlotTap = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{ slot?: number; sameSlot?: boolean; deferredCommit?: boolean }>
+      ).detail;
+      if (!detail?.sameSlot && !detail?.deferredCommit) return;
+      const tappedSlot = Number(detail.slot);
+      if (![1, 2, 3, 4].includes(tappedSlot)) return;
+      if (detail.deferredCommit && tappedSlot === 4) {
+        deferredSlot4HudAtRef.current = Date.now();
+      }
+      const nextCols = tappedSlot as GridColumnSlot;
+      setHudChangeKey((k) => k + 1);
+      setBtnHud({ visible: true, cols: nextCols });
+      if (btnHudTimerRef.current !== null) window.clearTimeout(btnHudTimerRef.current);
+      const holdMs = getGridHudHoldMs(nextCols, false);
+      btnHudTimerRef.current = window.setTimeout(() => {
+        setBtnHud((curr) => ({ ...curr, visible: false }));
+        btnHudTimerRef.current = null;
+      }, holdMs);
+    };
+    window.addEventListener('np-grid-slot-tap', onSlotTap);
+    return () => window.removeEventListener('np-grid-slot-tap', onSlotTap);
+  }, [isSignedInCustomerShop, getGridHudHoldMs]);
 
   useLayoutEffect(() => {
     const anchor = pendingScrollAnchorRef.current;
@@ -733,6 +853,150 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
   // ── Category Active Animation & Subcategories Horizontal Swipe Navigation ─────
   const [catBarAnimCat, setCatBarAnimCat] = useState<string | null>(null);
   const [catStickerAnimCat, setCatStickerAnimCat] = useState<string | null>(null);
+  const categorySectionRef = useRef<HTMLDivElement | null>(null);
+  const [catalogTransitionPhase, setCatalogTransitionPhase] = useState<'idle' | 'gliding' | 'revealing'>('idle');
+  const categoryScrollHandleRef = useRef<SmoothScrollHandle | null>(null);
+  const categorySwitchTokenRef = useRef<number>(0);
+  const categoryRevealTimerRef = useRef<number | null>(null);
+  const categoryRevealRafRef = useRef<number | null>(null);
+  const internalCategoryChangeRef = useRef<boolean>(false);
+  const prevCategorySigRef = useRef<string>(`${selectedCategory}::${selectedSubcategory}`);
+
+  const cancelCategoryTransition = useCallback(() => {
+    if (categoryScrollHandleRef.current) {
+      categoryScrollHandleRef.current.cancel();
+      categoryScrollHandleRef.current = null;
+    }
+    if (categoryRevealTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(categoryRevealTimerRef.current);
+      categoryRevealTimerRef.current = null;
+    }
+    if (categoryRevealRafRef.current !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(categoryRevealRafRef.current);
+      categoryRevealRafRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => cancelCategoryTransition();
+  }, [cancelCategoryTransition]);
+
+  const triggerCatalogRevealFade = useCallback(() => {
+    if (typeof window === 'undefined' || prefersReducedMotionNow() || animationsDisabled) {
+      setCatalogTransitionPhase('idle');
+      return;
+    }
+    if (categoryRevealTimerRef.current !== null) {
+      window.clearTimeout(categoryRevealTimerRef.current);
+      categoryRevealTimerRef.current = null;
+    }
+    if (categoryRevealRafRef.current !== null) {
+      window.cancelAnimationFrame(categoryRevealRafRef.current);
+      categoryRevealRafRef.current = null;
+    }
+    // Reset class for 1 frame so rapid consecutive switches replay cleanly without unmounting cards
+    setCatalogTransitionPhase('idle');
+    categoryRevealRafRef.current = window.requestAnimationFrame(() => {
+      categoryRevealRafRef.current = null;
+      setCatalogTransitionPhase('revealing');
+      categoryRevealTimerRef.current = window.setTimeout(() => {
+        categoryRevealTimerRef.current = null;
+        setCatalogTransitionPhase('idle');
+      }, 280);
+    });
+  }, [animationsDisabled]);
+
+  const getCategoryAnchorTop = useCallback((anchorEl: HTMLElement | null) => {
+    if (typeof window === 'undefined' || !anchorEl) return 0;
+    const rectTop = anchorEl.getBoundingClientRect().top + (window.scrollY || 0);
+    return Math.max(0, Math.round(rectTop - (getStickyHeaderClearance() + 10)));
+  }, [getStickyHeaderClearance]);
+
+  const switchCategorySmoothly = useCallback(
+    (nextCategory: ApparelCategory, nextSub?: string) => {
+      const token = ++categorySwitchTokenRef.current;
+      cancelCategoryTransition();
+
+      const commitChange = () => {
+        internalCategoryChangeRef.current = true;
+        setSelectedCategory(nextCategory);
+        if (nextSub !== undefined) {
+          setSelectedSubcategory(nextSub);
+        }
+        triggerCatalogRevealFade();
+      };
+
+      if (typeof window === 'undefined' || prefersReducedMotionNow() || animationsDisabled) {
+        commitChange();
+        return;
+      }
+
+      const targetTop = getCategoryAnchorTop(categorySectionRef.current);
+      const currentY = window.scrollY || 0;
+      const climbDist = currentY - targetTop;
+
+      if (climbDist <= 18) {
+        commitChange();
+        return;
+      }
+
+      setCatalogTransitionPhase('gliding');
+      const handle = smoothScrollTo(window, {
+        top: targetTop,
+        maxDurationMs: 520,
+        minDurationMs: 240,
+        thresholdPx: 14
+      });
+      categoryScrollHandleRef.current = handle;
+      handle.finished.then(() => {
+        if (categoryScrollHandleRef.current === handle) {
+          categoryScrollHandleRef.current = null;
+        }
+        if (categorySwitchTokenRef.current !== token) return;
+        commitChange();
+      });
+    },
+    [
+      animationsDisabled,
+      cancelCategoryTransition,
+      getCategoryAnchorTop,
+      setSelectedCategory,
+      setSelectedSubcategory,
+      triggerCatalogRevealFade
+    ]
+  );
+
+  // Also gently glide & reveal when category changes externally (e.g., from SaleBanner)
+  useEffect(() => {
+    const sig = `${selectedCategory}::${selectedSubcategory}`;
+    if (sig === prevCategorySigRef.current) return;
+    prevCategorySigRef.current = sig;
+
+    if (internalCategoryChangeRef.current) {
+      internalCategoryChangeRef.current = false;
+      return;
+    }
+
+    if (typeof window !== 'undefined' && !prefersReducedMotionNow() && !animationsDisabled) {
+      const targetTop = getCategoryAnchorTop(categorySectionRef.current);
+      if ((window.scrollY || 0) - targetTop > 18) {
+        const handle = smoothScrollTo(window, {
+          top: targetTop,
+          maxDurationMs: 520,
+          minDurationMs: 240,
+          thresholdPx: 14
+        });
+        categoryScrollHandleRef.current = handle;
+        handle.finished.finally(() => {
+          if (categoryScrollHandleRef.current === handle) {
+            categoryScrollHandleRef.current = null;
+          }
+        });
+      }
+      triggerCatalogRevealFade();
+    }
+  }, [selectedCategory, selectedSubcategory, animationsDisabled, getCategoryAnchorTop, triggerCatalogRevealFade]);
+
   useEffect(() => {
     if (selectedCategory === 'all') {
       setCatBarAnimCat(null);
@@ -772,6 +1036,58 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
     activeSelector: '[data-active-sub="true"]',
     itemsSignature: subcategorySequence.join('|')
   });
+
+  const switchSubcategorySmoothly = useCallback(
+    (nextSub: string) => {
+      const token = ++categorySwitchTokenRef.current;
+      cancelCategoryTransition();
+
+      const commitChange = () => {
+        internalCategoryChangeRef.current = true;
+        setSelectedSubcategory(nextSub);
+        triggerCatalogRevealFade();
+      };
+
+      if (typeof window === 'undefined' || prefersReducedMotionNow() || animationsDisabled) {
+        commitChange();
+        return;
+      }
+
+      const anchorEl = subcategoryScrollRef.current || categorySectionRef.current;
+      const targetTop = getCategoryAnchorTop(anchorEl);
+      const currentY = window.scrollY || 0;
+      const climbDist = currentY - targetTop;
+
+      if (climbDist <= 18) {
+        commitChange();
+        return;
+      }
+
+      setCatalogTransitionPhase('gliding');
+      const handle = smoothScrollTo(window, {
+        top: targetTop,
+        maxDurationMs: 500,
+        minDurationMs: 240,
+        thresholdPx: 14
+      });
+      categoryScrollHandleRef.current = handle;
+      handle.finished.then(() => {
+        if (categoryScrollHandleRef.current === handle) {
+          categoryScrollHandleRef.current = null;
+        }
+        if (categorySwitchTokenRef.current !== token) return;
+        commitChange();
+      });
+    },
+    [
+      animationsDisabled,
+      cancelCategoryTransition,
+      getCategoryAnchorTop,
+      setSelectedSubcategory,
+      subcategoryScrollRef,
+      triggerCatalogRevealFade
+    ]
+  );
 
   const [subSlider, setSubSlider] = useState<{ left: number; width: number; ready: boolean }>({
     left: 0,
@@ -1191,7 +1507,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
         product: item,
         price: getEffectivePrice(item.price, item),
         size: selectedItemSizes[item.id] || undefined,
-        customerName: currentCustomer?.name,
+        customerName: isSignedInCustomerShop ? currentCustomer?.name : undefined,
         isOutOfStock: true,
         selectedImageUrl: selectedImg
       };
@@ -1209,7 +1525,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
       return;
     }
 
-    if (guestMode && !currentCustomer?.customerNumber) {
+    if (guestMode || !isCustomerAuthenticated) {
       setIsCustomerAuthOpen(true);
       return;
     }
@@ -1426,7 +1742,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
       </div>
 
       {/* 2. 7 Fashion Categories Showcase Cards */}
-      <div className="space-y-2">
+      <div ref={categorySectionRef} className="space-y-2">
         <div className="flex items-center justify-between px-0.5">
           <div className="flex items-center gap-2">
             <span className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-200">
@@ -1439,7 +1755,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
           {selectedCategory !== 'all' && (
             <button
               type="button"
-              onClick={() => setSelectedCategory('all')}
+              onClick={() => switchCategorySmoothly('all')}
               className="text-xs font-bold text-[#1d6eed] hover:underline flex items-center gap-1 cursor-pointer"
             >
               <span>View All Categories</span>
@@ -1458,7 +1774,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
                 key={`cat-${cat.id}-${idx}`}
                 type="button"
                 data-cat-active={isSelected ? 'true' : undefined}
-                onClick={() => setSelectedCategory(isSelected ? 'all' : cat.id)}
+                onClick={() => switchCategorySmoothly(isSelected ? 'all' : cat.id)}
                 aria-pressed={isSelected}
                 className={`relative overflow-hidden group rounded-2xl p-2.5 flex flex-col items-center justify-center text-center transition-all duration-150 cursor-pointer border shrink-0 w-[112px] sm:w-[128px] md:w-auto ${
                   isSelected
@@ -1672,7 +1988,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
               type="button"
               data-active-sub={selectedSubcategory === 'all' ? 'true' : undefined}
               onClick={() => {
-                setSelectedSubcategory('all');
+                switchSubcategorySmoothly('all');
               }}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 border shadow-2xs ${
                 selectedSubcategory === 'all'
@@ -1698,7 +2014,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
                   type="button"
                   data-active-sub={isSubActive ? 'true' : undefined}
                   onClick={() => {
-                        setSelectedSubcategory(isSubActive ? 'all' : sub);
+                    switchSubcategorySmoothly(isSubActive ? 'all' : sub);
                   }}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 flex items-center gap-1.5 border shadow-2xs ${
                     isSubActive
@@ -1768,7 +2084,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
             {selectedSubcategory !== 'all' && (
               <button
                 type="button"
-                onClick={() => setSelectedSubcategory('all')}
+                onClick={() => switchSubcategorySmoothly('all')}
                 className="px-3.5 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-[#1d6eed] text-xs font-bold border border-blue-200 dark:border-blue-800 hover:bg-blue-100 cursor-pointer"
               >
                 View All {activeCategoryConfig?.name || 'Category'}
@@ -1777,7 +2093,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
             {selectedCategory !== 'all' && (
               <button
                 type="button"
-                onClick={() => setSelectedCategory('all')}
+                onClick={() => switchCategorySmoothly('all')}
                 className="px-3.5 py-1.5 rounded-xl bg-[#1d6eed] text-white text-xs font-bold hover:bg-blue-600 transition-colors cursor-pointer shadow-xs"
               >
                 View All Categories
@@ -1797,6 +2113,15 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
       )}
 
       {/* 5. Product Grid: number of columns chosen in top navigation header or via two-finger gallery pinch */}
+      <div
+        className={`transition-opacity duration-200 ease-out ${
+          catalogTransitionPhase === 'gliding'
+            ? 'opacity-75'
+            : !isPinching && catalogTransitionPhase === 'revealing'
+            ? 'np-smooth-reveal-in'
+            : 'opacity-100'
+        }`}
+      >
       <div
         ref={gridContainerRef}
         data-testid="customer-product-grid"
@@ -1927,7 +2252,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
                     title="Out of Stock - Tap to view photo"
                   >
                     <LazyProductImage
-                      src="/assets/aistudio/file_00000000f3048211acc736a29ca50c53_18dbdf27.png"
+                      src="/assets/icons/out-of-stock.png"
                       alt="Out of Stock"
                       showPlaceholder={false}
                       wrapperClassName="w-24 sm:w-28 md:w-32 max-w-[75%] max-h-[75%] flex items-center justify-center pointer-events-none"
@@ -2211,7 +2536,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
                           product: item,
                           price: getEffectivePrice(item.price, item),
                           size: currentSelectedSize || undefined,
-                          customerName: currentCustomer?.name,
+                          customerName: isSignedInCustomerShop ? currentCustomer?.name : undefined,
                           isOutOfStock: true,
                           selectedImageUrl: selectedImg
                         };
@@ -2282,7 +2607,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
                       product: item,
                       price: getEffectivePrice(item.price, item),
                       size: currentSelectedSize || undefined,
-                      customerName: currentCustomer?.name,
+                      customerName: isSignedInCustomerShop ? currentCustomer?.name : undefined,
                       selectedImageUrl:
                         cardActiveImagesRef.current[item.id] ||
                         item.selectedImageUrl ||
@@ -2302,7 +2627,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
                         product: item,
                         price: getEffectivePrice(item.price, item),
                         size: currentSelectedSize || undefined,
-                        customerName: currentCustomer?.name,
+                        customerName: isSignedInCustomerShop ? currentCustomer?.name : undefined,
                         selectedImageUrl: selectedImg
                       });
                     }}
@@ -2325,6 +2650,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
             </div>
           );
         })}
+      </div>
       </div>
 
       {allDisplayItems.length > displayLimit && (
@@ -2406,28 +2732,15 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
           </Suspense>
         );
       })()}
-      {hudVisible && (
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="gallery-pinch-hud"
-          className={`fixed top-24 sm:top-20 left-1/2 -translate-x-1/2 z-40 pointer-events-none flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-slate-900/90 dark:bg-white/95 text-white dark:text-slate-900 shadow-lg border border-white/15 dark:border-slate-200 backdrop-blur-md select-none ${
-            animationsDisabled ? '' : 'animate-in fade-in zoom-in-95 duration-150'
-          }`}
-        >
-          <span className="inline-flex items-center gap-0.5" aria-hidden="true">
-            {Array.from({ length: hudColumns }).map((_, i) => (
-              <span
-                key={i}
-                className="w-2 h-3 rounded-[2px] bg-emerald-400 dark:bg-emerald-600 inline-block"
-              />
-            ))}
-          </span>
-          <span className="text-xs font-bold tracking-tight tabular-nums whitespace-nowrap">
-            {hudColumns === 1 ? '1 Column' : `${hudColumns} Columns`}
-          </span>
-        </div>
-      )}
+      <CustomerGridPopupHud
+        visible={hudVisible || btnHud.visible}
+        columns={(hudVisible ? hudColumns : btnHud.visible ? btnHud.cols : columns) as GridColumnSlot}
+        changeKey={hudChangeKey}
+        customGridPackId={effectiveCustomGridPackId}
+        animationsDisabled={animationsDisabled}
+        musicEnabled={accountMusicEnabled}
+        popupClosed={accountCloseGridPopup}
+      />
       {shareNote && (
         <div role="status" className="fixed left-1/2 -translate-x-1/2 bottom-24 z-[70] px-4 py-2 rounded-full bg-slate-900 text-white text-xs font-bold shadow-xl">{shareNote}</div>
       )}
@@ -2542,12 +2855,13 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
               item={fvItem}
               initialImageIndex={fullViewTarget.initialImageIndex}
               initialFrameIndex={fullViewTarget.initialFrameIndex}
+              initialComboPartIndex={fullViewTarget.initialComboPartIndex}
               selectedSize={selectedItemSizes[fvItem.id]}
               onSelectSize={handleSelectSize}
               isFavourite={isFavourite}
               showFavourite={!guestMode && isCustomerAuthenticated}
               onToggleFavourite={(targetItem) => {
-                if (guestMode && !currentCustomer?.customerNumber) {
+                if (guestMode || !isCustomerAuthenticated) {
                   setIsCustomerAuthOpen(true);
                   return;
                 }
@@ -2557,13 +2871,26 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
               }}
               ratingSummary={ratingSummary}
               canRate={Boolean(
-                currentCustomer?.customerNumber && !isOwnerLoggedIn && deliveredProductIds.has(fvItem.id)
+                !guestMode && isCustomerAuthenticated && currentCustomer?.customerNumber && !isOwnerLoggedIn && deliveredProductIds.has(fvItem.id)
               )}
               myRating={myRatings[fvItem.id]}
-              onOrder={(targetItem, activeImg) => handleAddToCart(targetItem, activeImg)}
+              onOrder={(targetItem, activeImg) => {
+                if (isCombo(targetItem)) {
+                  if (guestMode || !isCustomerAuthenticated) {
+                    setIsCustomerAuthOpen(true);
+                    return;
+                  }
+                  setOrderTargetItem({
+                    ...targetItem,
+                    selectedImageUrl: activeImg || targetItem.selectedImageUrl || targetItem.imageUrl
+                  });
+                  return;
+                }
+                handleAddToCart(targetItem, activeImg);
+              }}
               onWhatsApp={handleWhatsAppClick}
               onOpenReviews={(targetItem) => {
-                setFeedbackWrite(deliveredProductIds.has(targetItem.id) || Boolean(myRatings[targetItem.id]));
+                setFeedbackWrite(!guestMode && isCustomerAuthenticated && (deliveredProductIds.has(targetItem.id) || Boolean(myRatings[targetItem.id])));
                 setFeedbackProduct(targetItem);
               }}
               onOpenSizeChart={(targetItem) => setChartFor(targetItem)}
@@ -2574,14 +2901,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
                 const nextGroup =
                   groups.find((g) => (g.items || []).some((it) => it.id === nextItem.id)) || fvGroup;
                 cancelPendingFullView();
-                if (!nextItem.isOutOfStock) {
-                  fullViewDelayTimerRef.current = window.setTimeout(() => {
-                    fullViewDelayTimerRef.current = null;
-                    setFullViewTarget({ item: nextItem, initialImageIndex: 0, group: nextGroup });
-                  }, 300);
-                } else {
-                  setFullViewTarget({ item: nextItem, initialImageIndex: 0, group: nextGroup });
-                }
+                setFullViewTarget({ item: nextItem, initialImageIndex: 0, group: nextGroup });
               }}
               onClose={() => {
                 cancelPendingFullView();

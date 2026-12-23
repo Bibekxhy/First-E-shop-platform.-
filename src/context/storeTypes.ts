@@ -4,6 +4,7 @@ import type { GridColumnCount } from '../utils/galleryPinchMath';
 import type {
   ApparelCategory,
   CustomerOrder,
+  CustomerPreferences,
   CustomerProfile,
   GenderMode,
   OrderItem,
@@ -164,12 +165,13 @@ export interface StoreContextType {
   sessionBlacklisted: BlacklistedSessionNotice | null;
   dismissSessionBlacklisted: () => void;
   updateCustomerProfile: (data: Partial<CustomerProfile>) => Promise<{ ok: boolean; error?: string }>;
+  updateCustomerPreferences: (prefs: Partial<CustomerPreferences>) => Promise<{ ok: boolean; error?: string }>;
 
   // Orders
   orders: CustomerOrder[];
   customerOrders: CustomerOrder[];
   cartPulseCount: number;
-  placeOrder: (item: OrderItem, promo?: AppliedPromoSummary) => { success: boolean; orderId?: string; token?: string; reason?: string };
+  placeOrder: (item: OrderItem | OrderItem[], promo?: AppliedPromoSummary) => { success: boolean; orderId?: string; token?: string; reason?: string };
   checkPromoCode: (code: string, opts: { productId: string; comboPartId?: string; quantity: number }) => Promise<PromoCheckResponse>;
   cancelOrder: (orderId: string) => void;
   cancelOrderItem: (orderId: string, itemIndex: number) => void;
@@ -177,8 +179,8 @@ export interface StoreContextType {
   markOrderDone: (orderId: string) => void;
 
   // Pricing & Categories
-  getEffectivePrice: (price: number, product?: { id?: string; category?: string; gender?: string }) => number;
-  getPriceInfo: (product: { id?: string; price: number; category?: string; gender?: string }) => PriceInfo;
+  getEffectivePrice: (price: number, product?: { id?: string; category?: string; subcategory?: string; gender?: string }) => number;
+  getPriceInfo: (product: { id?: string; price: number; category?: string; subcategory?: string; gender?: string }) => PriceInfo;
   addCustomCategoryTile: (tile: Omit<CustomCategoryTile, 'id'>) => void;
   removeCategoryTile: (categoryId: string) => void;
   restoreCategoryTile: (categoryId: string) => void;
@@ -285,6 +287,7 @@ export interface StoreContextType {
     subcategory?: string;
     gender: GenderMode;
     price: number;
+    description?: string;
     availableSizes?: string[];
     sizeChart?: string;
     images: string[];

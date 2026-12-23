@@ -384,6 +384,14 @@ export function reconstructStateFromRows(rows: Partial<SupabaseTableSnapshot>, n
     }
   }
 
+  const custPrefsMap: Record<string, any> = {};
+  for (const vs of rows.volatile_security_state || []) {
+    if (vs?.namespace === '__cust_prefs' && vs.payload && typeof vs.payload === 'object' && !Array.isArray(vs.payload)) {
+      Object.assign(custPrefsMap, vs.payload);
+      break;
+    }
+  }
+
   const customerProfilePhotos: Array<{ customerNumber: string; version: number; path: string | null }> = [];
   const customers = (rows.customers || []).map((c) => {
     const cNum = String(c.customer_number);
@@ -392,6 +400,19 @@ export function reconstructStateFromRows(rows: Partial<SupabaseTableSnapshot>, n
       customerProfilePhotos.push({ customerNumber: cNum, version: pv, path: c.profile_photo_path || `${cNum}.bin` });
     }
     const blAt = custBlAt.get(cNum);
+    const rawPref = custPrefsMap[cNum];
+    const cp =
+      rawPref && typeof rawPref === 'object' && typeof rawPref.closeGridPopup === 'boolean'
+        ? rawPref.closeGridPopup
+        : true;
+    const preferences =
+      rawPref && typeof rawPref === 'object'
+        ? {
+            closeGridPopup: cp,
+            gridAnimations: cp ? false : Boolean(rawPref.gridAnimations),
+            gridMusic: cp ? false : Boolean(rawPref.gridMusic)
+          }
+        : undefined;
     return {
       customerNumber: cNum,
       ...(c.username ? { username: c.username } : {}),
@@ -409,6 +430,7 @@ export function reconstructStateFromRows(rows: Partial<SupabaseTableSnapshot>, n
       ...(c.blacklisted ? { blacklisted: true } : {}),
       ...(c.blacklist_reason ? { blacklistReason: c.blacklist_reason } : {}),
       ...(blAt ? { blacklistedAt: blAt } : {}),
+      ...(preferences ? { preferences } : {}),
       createdAt: c.created_at,
       updatedAt: c.updated_at
     };

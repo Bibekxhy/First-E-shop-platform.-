@@ -27,3 +27,13 @@ The shop owner relies on these. They have been removed by accident before (by an
 - EVERY product picture is saved as an exact 1000 x 1000 square, in every category (also future ones). Logic: `src/utils/squareImage.ts` (maths + render), `src/utils/squareQueue.ts` (one-by-one queue), `src/components/SquareCropHost.tsx` (crop screen, mounted once in `App.tsx`).
 - It happens inside `CompressingReader` / `compressImageFile` (`src/utils/image.ts`), so every upload screen gets it. Square pictures are only resized; other shapes open the crop screen with the automatic centre crop already applied (drag, zoom, "Fit whole picture", "Auto-crop all remaining" for many files). Nothing is ever stretched.
 - Only logos, category tiles and stickers opt out with `{ square: false }`. Do not add that to a product upload screen.
+
+## 5. Permanent Custom Grid Packs, Audio & World Animation Assets
+- All 12 Custom Grid packs live permanently under `public/assets/category-png/<pack-id>/` (`thumb.png`, `1.png`–`4.png`, `fx.png`, `sfx.png`).
+- Itachi Uchiha, Naruto Uzumaki 2, Jiraiya, and Hinata Hyuga stage audio tracks live permanently under `public/assets/category-audio/<pack-id>/` (`1.mp3`–`4.mp3`).
+- Itachi Uchiha's Tsukuyomi whole-shop transformation assets live permanently under `public/assets/category-png/itachi-uchiha/world/` (`moon-sky.jpg`, `mangekyo.png`, `crows.png`, `crows-sprites.png`, `feathers.png`, `amaterasu.png`).
+- Jiraiya's Heavenly Poot Ascension whole-shop transformation assets live permanently under `public/assets/category-png/jiraiya/world/` (`heaven-sky.jpg`, `sage-halo.webp`, `toad-ascension.webp`, `cloud-plume-left.webp`, `cloud-plume-right.webp`, `puff-sprites.webp`, `sparkles.webp`).
+- Hinata Hyuga's Sakura & Gold Embrace whole-shop transformation assets live permanently under `public/assets/category-png/hinata-hyuga/world/` (`merged-sky.jpg`, `pink-bg.jpg`, `gold-bg.jpg`, `crest.webp`, `embrace.webp`, `hinata-walk.webp`, `naruto-walk.webp`, `kiba-akamaru.webp`, `particles.webp`).
+- Wired via `src/data/customGridPacks.ts`, `src/components/TsukuyomiWorldOverlay.tsx`, `src/components/TsukuyomiParticleCanvas.tsx`, `src/components/BaryonWorldOverlay.tsx`, `src/components/BaryonParticleCanvas.tsx`, `src/components/JiraiyaWorldOverlay.tsx`, `src/components/JiraiyaParticleCanvas.tsx`, `src/components/HinataWorldOverlay.tsx`, `src/components/HinataParticleCanvas.tsx`, `src/components/CustomerSettingsPanel.tsx`, and `src/App.tsx`. Never move these back to temporary upload folders or delete them.
+
+

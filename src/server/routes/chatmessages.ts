@@ -24,6 +24,25 @@ export function registerChatMessageRoutes(app: any, deps: ChatMessageRoutesDeps)
     typeof findCustomerByNumber === 'function'
       ? findCustomerByNumber(num)
       : (shared.customers || []).find((c: any) => c && c.customerNumber === num) || null;
+  const CHAT_RATE_WINDOW_MS = 60_000;
+  const CHAT_MAX_PER_CUSTOMER_PER_MIN = 20;
+  const customerChatHits = new Map<string, number[]>();
+  const allowCustomerChatSend = (custNum: string): boolean => {
+    const now = Date.now();
+    const recent = (customerChatHits.get(custNum) || []).filter((t) => now - t < CHAT_RATE_WINDOW_MS);
+    if (recent.length >= CHAT_MAX_PER_CUSTOMER_PER_MIN) {
+      customerChatHits.set(custNum, recent);
+      return false;
+    }
+    recent.push(now);
+    customerChatHits.set(custNum, recent);
+    if (customerChatHits.size > 5000) {
+      for (const [k, list] of customerChatHits) {
+        if (!list.some((t) => now - t < CHAT_RATE_WINDOW_MS)) customerChatHits.delete(k);
+      }
+    }
+    return true;
+  };
   app.post('/api/chat/messages', requireSignedIn, async (req: any, res: any) => {
     const session = getSessionFromRequest(req);
     if (!session) return res.status(401).json({ ok: false, error: 'Please sign in first.' });
@@ -40,6 +59,9 @@ export function registerChatMessageRoutes(app: any, deps: ChatMessageRoutesDeps)
       if (!custNum) return res.status(401).json({ ok: false, error: 'Customer session missing. Please sign in again.' });
       if (!customerCanDirectChat(shared.orders, shared.directChats, custNum)) {
         return res.status(403).json({ ok: false, error: 'Please sign in to your customer account to send messages.' });
+      }
+      if (!allowCustomerChatSend(custNum)) {
+        return res.status(429).json({ ok: false, error: 'You are sending messages too quickly. Please wait a moment and try again.' });
       }
       const acct = lookupCustomerByNumber(custNum);
       const added = appendDirectChatMessage(shared.directChats, {

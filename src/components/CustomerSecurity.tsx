@@ -21,6 +21,8 @@ import { buildClientErrorDetail, type ParsedSmtpError } from '../ops/smtpErrorPa
 
 const INPUT =
   'w-full min-h-11 px-3.5 py-2.5 text-sm bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-xl text-zinc-950 dark:text-zinc-50 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 transition-colors focus:outline-none focus:ring-2 focus:ring-zinc-900 dark:focus:ring-zinc-100 focus:border-transparent';
+const INPUT_BASE =
+  'w-full min-h-11 px-3.5 py-2.5 text-sm bg-white dark:bg-zinc-900 border rounded-xl text-zinc-950 dark:text-zinc-50 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 transition-colors focus:outline-none focus:ring-2';
 const LABEL = 'block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5';
 
 export const isValidPinShape = (v: string) => /^[\x21-\x7E]{4,64}$/.test(v.trim());
@@ -36,8 +38,25 @@ export const PinField: React.FC<{
   placeholder?: string;
   autoFocus?: boolean;
   required?: boolean;
-}> = ({ label, value, onChange, autoComplete = 'current-password', hint, placeholder, autoFocus, required }) => {
+  validationState?: 'neutral' | 'valid' | 'invalid';
+}> = ({
+  label,
+  value,
+  onChange,
+  autoComplete = 'current-password',
+  hint,
+  placeholder,
+  autoFocus,
+  required,
+  validationState = 'neutral'
+}) => {
   const [show, setShow] = useState(false);
+  const stateClasses =
+    validationState === 'valid'
+      ? 'border-emerald-500 dark:border-emerald-500/80 focus:ring-emerald-500/60 focus:border-emerald-500'
+      : validationState === 'invalid'
+      ? 'border-red-400 dark:border-red-500/80 focus:ring-red-500/40 focus:border-red-500'
+      : 'border-zinc-300 dark:border-zinc-700 focus:ring-zinc-900 dark:focus:ring-zinc-100 focus:border-transparent';
   return (
     <div>
       <label className={LABEL}>{label}</label>
@@ -52,7 +71,8 @@ export const PinField: React.FC<{
           value={value}
           onChange={(e) => onChange(e.target.value.replace(/[^\x21-\x7E]/g, '').slice(0, 64))}
           aria-label={label}
-          className={`${INPUT} pr-11`}
+          aria-invalid={validationState === 'invalid'}
+          className={`${INPUT_BASE} ${stateClasses} pr-11`}
         />
         <button
           type="button"
@@ -480,7 +500,7 @@ export const CustomerSecuritySection: React.FC<{
                       close();
                       setOpen('forgot');
                     }}
-                    className="mt-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 underline underline-offset-2 cursor-pointer transition-colors"
+                    className="mt-1.5 text-xs font-semibold text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 underline underline-offset-2 cursor-pointer transition-colors"
                   >
                     Forgot current password / PIN? Create a new password
                   </button>

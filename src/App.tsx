@@ -4,6 +4,7 @@ import {
   lazyNamed
 } from './utils/lazyRetry';
 import { smartAgent } from './services/SmartAgent';
+import { startCoreModalIdlePreload } from './utils/preloadCoreModals';
 import { installGlobalAnimationEndCleanup } from './utils/animations';
 import {
   HeaderSkeleton,
@@ -120,6 +121,14 @@ import { extractProductSlugFromPathname } from './utils/productSlug';
 import { extractCategorySlugFromPathname } from './utils/categorySlug';
 import { resolvePageDecor } from './data/pageDecorThemes';
 import { PageDecorAtmosphere } from './components/PageDecorAtmosphere';
+import { TsukuyomiWorldOverlay } from './components/TsukuyomiWorldOverlay';
+import { BaryonWorldOverlay } from './components/BaryonWorldOverlay';
+import { JiraiyaWorldOverlay } from './components/JiraiyaWorldOverlay';
+import { HinataWorldOverlay } from './components/HinataWorldOverlay';
+import { WorldBlastStage } from './components/WorldBlastStage';
+import { stopGridAudio } from './utils/customGridAudio';
+import { cancelWorldBlast } from './utils/worldBlastOrchestrator';
+import { isAnimationRemoved } from './utils/animations';
 import { CUSTOMER_GUIDE_VIDEO, OWNER_GUIDE_VIDEO, type GuideVideoVariant } from './data/guideVideo';
 
 const CustomerAuthModal = lazyNamed(() => import('./components/CustomerAuthModal'), 'CustomerAuthModal');
@@ -228,6 +237,7 @@ const StoreRoot: React.FC = () => {
     authChecked,
     activePortal,
     settings,
+    productGridColumns,
     currentCustomer,
     isCustomerAuthenticated,
     isOwnerLoggedIn,
@@ -265,6 +275,11 @@ const StoreRoot: React.FC = () => {
 
   const [activeGuideVariant, setActiveGuideVariant] = React.useState<GuideVideoVariant | null>(null);
   const isGuideVideoOpen = activeGuideVariant !== null;
+  const [tsukuyomiSurfaceActive, setTsukuyomiSurfaceActive] = React.useState(false);
+  const [baryonSurfaceActive, setBaryonSurfaceActive] = React.useState(false);
+  const [jiraiyaSurfaceActive, setJiraiyaSurfaceActive] = React.useState(false);
+  const [jiraiyaDoorActive, setJiraiyaDoorActive] = React.useState(false);
+  const [hinataSurfaceActive, setHinataSurfaceActive] = React.useState(false);
   const [hasPayReturn] = React.useState<boolean>(() => {
     try { return new URLSearchParams(window.location.search).has('pay'); } catch { return false; }
   });
@@ -397,6 +412,51 @@ const StoreRoot: React.FC = () => {
     (activePortal === 'owner' && isOwnerLoggedIn) ||
     (activePortal === 'service' && isServiceLoggedIn);
 
+  const isCustomerShopMounted =
+    !isProductRoute &&
+    !isCategoryRoute &&
+    authChecked &&
+    currentScreen === 'store' &&
+    activePortal === 'customer' &&
+    isCustomerAuthenticated &&
+    Boolean(currentCustomer);
+
+  const accountCloseGridPopup = isCustomerShopMounted
+    ? (currentCustomer?.preferences?.closeGridPopup ?? true)
+    : true;
+  const accountAnimationsEnabled =
+    isCustomerShopMounted &&
+    !accountCloseGridPopup &&
+    Boolean(currentCustomer?.preferences?.gridAnimations);
+  const accountMusicEnabled =
+    isCustomerShopMounted &&
+    !accountCloseGridPopup &&
+    Boolean(currentCustomer?.preferences?.gridMusic);
+
+  React.useEffect(() => {
+    if ((!isCustomerShopMounted || !accountAnimationsEnabled) && tsukuyomiSurfaceActive) {
+      setTsukuyomiSurfaceActive(false);
+    }
+    if ((!isCustomerShopMounted || !accountAnimationsEnabled) && baryonSurfaceActive) {
+      setBaryonSurfaceActive(false);
+    }
+    if ((!isCustomerShopMounted || !accountAnimationsEnabled) && jiraiyaSurfaceActive) {
+      setJiraiyaSurfaceActive(false);
+    }
+    if ((!isCustomerShopMounted || !accountAnimationsEnabled) && jiraiyaDoorActive) {
+      setJiraiyaDoorActive(false);
+    }
+    if ((!isCustomerShopMounted || !accountAnimationsEnabled) && hinataSurfaceActive) {
+      setHinataSurfaceActive(false);
+    }
+    if (!isCustomerShopMounted || !accountAnimationsEnabled) {
+      cancelWorldBlast();
+    }
+    if (!isCustomerShopMounted || !accountMusicEnabled) {
+      stopGridAudio();
+    }
+  }, [isCustomerShopMounted, tsukuyomiSurfaceActive, baryonSurfaceActive, jiraiyaSurfaceActive, jiraiyaDoorActive, hinataSurfaceActive, accountAnimationsEnabled, accountMusicEnabled]);
+
   const handlePullRefresh = React.useCallback(async () => {
     try {
       window.dispatchEvent(new CustomEvent('np-manual-sync'));
@@ -422,6 +482,16 @@ const StoreRoot: React.FC = () => {
     isCustomerAuthenticated &&
     (!currentCustomer.hasLoginPin || !currentCustomer.email)
   );
+
+  // Quietly preload core product modals (Combo, Full View, Zoom, Order Confirm) when idle
+  React.useEffect(() => {
+    if (!authChecked) return;
+    const isCustomerBrowsing =
+      currentScreen === 'welcome' ||
+      (currentScreen === 'store' && activePortal === 'customer');
+    if (!isCustomerBrowsing) return;
+    return startCoreModalIdlePreload();
+  }, [authChecked, currentScreen, activePortal]);
 
   return (
     <div className="min-h-screen bg-[#e5e7eb] dark:bg-[#121316] text-slate-900 dark:text-slate-100 font-sans transition-colors duration-150 flex flex-col relative">
@@ -488,10 +558,31 @@ const StoreRoot: React.FC = () => {
           activePortal === 'customer' && isCustomerAuthenticated
             ? resolvePageDecor(settings)
             : null;
-        const customerEffDark = Boolean(customerDecor?.forceDark || settings.theme === 'dark');
+        const tsukuyomiApplied =
+          tsukuyomiSurfaceActive && activePortal === 'customer' && isCustomerAuthenticated;
+        const baryonApplied =
+          baryonSurfaceActive && activePortal === 'customer' && isCustomerAuthenticated;
+        const jiraiyaApplied =
+          jiraiyaSurfaceActive && activePortal === 'customer' && isCustomerAuthenticated;
+        const hinataApplied =
+          hinataSurfaceActive && activePortal === 'customer' && isCustomerAuthenticated;
+        const worldRealmApplied =
+          tsukuyomiApplied || baryonApplied || jiraiyaApplied || hinataApplied;
+        const customerEffDark = Boolean(
+          worldRealmApplied || customerDecor?.forceDark || settings.theme === 'dark'
+        );
 
         return (
-          <div id="np-app-shell" className={`flex-1 flex flex-col ${customerDecor?.forceDark ? 'dark' : ''}`}>
+          <div
+            id="np-app-shell"
+            className={`flex-1 flex flex-col ${
+              customerDecor?.forceDark || worldRealmApplied ? 'dark' : ''
+            } ${tsukuyomiApplied ? 'np-tsukuyomi-active' : ''} ${
+              baryonApplied ? 'np-baryon-active' : ''
+            } ${jiraiyaApplied ? 'np-jiraiya-active' : ''} ${
+              jiraiyaDoorActive ? 'np-jiraiya-door-active' : ''
+            } ${hinataApplied ? 'np-hinata-active' : ''}`}
+          >
             <Suspense fallback={<HeaderSkeleton />}>
               <StoreHeader />
             </Suspense>
@@ -499,12 +590,14 @@ const StoreRoot: React.FC = () => {
             {activePortal === 'customer' && isCustomerAuthenticated && customerDecor && (
               <main
                 className={`relative flex-1 flex flex-col transition-colors ${
-                  customerDecor.forceDark
+                  worldRealmApplied
+                    ? 'bg-transparent text-slate-100'
+                    : customerDecor.forceDark
                     ? 'bg-[#09090f] text-slate-100'
                     : 'bg-[#f8fafc] dark:bg-[#111827]'
                 }`}
                 style={
-                  customerDecor.active
+                  !worldRealmApplied && customerDecor.active
                     ? {
                         backgroundImage: customerEffDark
                           ? customerDecor.theme.pageBgDark
@@ -515,11 +608,62 @@ const StoreRoot: React.FC = () => {
               >
                 <PageDecorAtmosphere
                   theme={customerDecor.theme}
-                  active={customerDecor.active}
+                  active={customerDecor.active && !worldRealmApplied}
                   effectLevel={customerDecor.effectLevel}
                   variant="fixed"
                 />
-                <div className="relative z-10 flex-1 flex flex-col">
+                <TsukuyomiWorldOverlay
+                  isCustomerShop={isCustomerShopMounted}
+                  columns={productGridColumns}
+                  customGridPackId={settings?.customGridPackId}
+                  accountAnimationsEnabled={accountAnimationsEnabled}
+                  accountMusicEnabled={accountMusicEnabled}
+                  animationsDisabled={isAnimationRemoved(settings, 'pageTransitions')}
+                  isDrawerOpen={isSlideMenuOpen}
+                  onRealmSurfaceChange={setTsukuyomiSurfaceActive}
+                />
+                <BaryonWorldOverlay
+                  isCustomerShop={isCustomerShopMounted}
+                  columns={productGridColumns}
+                  customGridPackId={settings?.customGridPackId}
+                  accountAnimationsEnabled={accountAnimationsEnabled}
+                  accountMusicEnabled={accountMusicEnabled}
+                  animationsDisabled={isAnimationRemoved(settings, 'pageTransitions')}
+                  isDrawerOpen={isSlideMenuOpen}
+                  onRealmSurfaceChange={setBaryonSurfaceActive}
+                />
+                <JiraiyaWorldOverlay
+                  isCustomerShop={isCustomerShopMounted}
+                  columns={productGridColumns}
+                  customGridPackId={settings?.customGridPackId}
+                  accountAnimationsEnabled={accountAnimationsEnabled}
+                  accountMusicEnabled={accountMusicEnabled}
+                  animationsDisabled={isAnimationRemoved(settings, 'pageTransitions')}
+                  isDrawerOpen={isSlideMenuOpen}
+                  onRealmSurfaceChange={setJiraiyaSurfaceActive}
+                  onDoorActiveChange={setJiraiyaDoorActive}
+                />
+                <HinataWorldOverlay
+                  isCustomerShop={isCustomerShopMounted}
+                  columns={productGridColumns}
+                  customGridPackId={settings?.customGridPackId}
+                  accountAnimationsEnabled={accountAnimationsEnabled}
+                  accountMusicEnabled={accountMusicEnabled}
+                  animationsDisabled={isAnimationRemoved(settings, 'pageTransitions')}
+                  isDrawerOpen={isSlideMenuOpen}
+                  onRealmSurfaceChange={setHinataSurfaceActive}
+                />
+                <WorldBlastStage
+                  enabled={
+                    isCustomerShopMounted &&
+                    accountAnimationsEnabled &&
+                    !isAnimationRemoved(settings, 'pageTransitions')
+                  }
+                />
+                <div
+                  data-tsukuyomi-shake-target="true"
+                  className="relative z-10 flex-1 flex flex-col"
+                >
                   <Suspense fallback={<PortalLoadingFallback />}>
                     <ProductCatalog />
                   </Suspense>

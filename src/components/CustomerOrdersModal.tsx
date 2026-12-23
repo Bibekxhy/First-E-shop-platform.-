@@ -49,8 +49,10 @@ import {
   RollingNumber,
   SmoothAccordion
 } from './CraftMotionPrimitives';
+import { getBagTotalCount, useShoppingBag } from '../utils/shoppingBag';
+import { ShoppingBagTab } from './ShoppingBagTab';
 
-type BagTab = 'pending' | 'completed' | 'cancelled' | 'all';
+type BagTab = 'bag' | 'pending' | 'completed' | 'cancelled' | 'all';
 
 const PAY_METHOD_LABEL: Record<string, string> = {
   esewa: 'eSewa',
@@ -99,7 +101,10 @@ export const CustomerOrdersModal: React.FC = () => {
     updateCustomerProfile
   } = useStore();
 
-  const [viewFilter, setViewFilter] = useState<BagTab>('all');
+  const bagEntries = useShoppingBag();
+  const bagUnitCount = getBagTotalCount(bagEntries);
+
+  const [viewFilter, setViewFilter] = useState<BagTab>(bagUnitCount > 0 ? 'bag' : 'all');
   const [tabDrift, setTabDrift] = useState<'left' | 'right'>('right');
   const [tabDriftTick, setTabDriftTick] = useState(0);
   const [orderPinPickerOpen, setOrderPinPickerOpen] = useState(false);
@@ -155,7 +160,7 @@ export const CustomerOrdersModal: React.FC = () => {
   }, [isCustomerOrdersOpen]);
 
   const handleTabSelect = (next: BagTab) => {
-    const order: BagTab[] = ['pending', 'completed', 'cancelled', 'all'];
+    const order: BagTab[] = ['bag', 'pending', 'completed', 'cancelled', 'all'];
     setTabDrift(order.indexOf(next) >= order.indexOf(viewFilter) ? 'right' : 'left');
     setTabDriftTick((t) => t + 1);
     setViewFilter(next);
@@ -252,13 +257,13 @@ export const CustomerOrdersModal: React.FC = () => {
     const wasOpen = wasOrdersModalOpenRef.current;
     wasOrdersModalOpenRef.current = isCustomerOrdersOpen;
     if (isCustomerOrdersOpen && !wasOpen) {
-      setViewFilter(activeOrders.length > 0 ? 'pending' : 'all');
+      setViewFilter(bagUnitCount > 0 ? 'bag' : activeOrders.length > 0 ? 'pending' : 'all');
       setExpandedBatchKeys({});
       setConfirmCancelAll(false);
       setConfirmCancelId(null);
       setConfirmCancelItem(null);
     }
-  }, [isCustomerOrdersOpen, activeOrders.length]);
+  }, [isCustomerOrdersOpen, activeOrders.length, bagUnitCount]);
 
   useEffect(() => {
     if (!isCustomerOrdersOpen) return;
@@ -406,8 +411,22 @@ export const CustomerOrdersModal: React.FC = () => {
           </div>
         </div>
 
-        {/* Customer not logged in view */}
-        {!currentCustomer ? (
+        {/* Customer not logged in view (still shows saved Shopping Bag if items exist) */}
+        {!currentCustomer && bagUnitCount > 0 ? (
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-5 py-3.5">
+            <ShoppingBagTab
+              onCloseModal={() => setIsCustomerOrdersOpen(false)}
+              onOrderSuccessView={() => handleTabSelect('pending')}
+              onOpenPinPicker={() => {
+                setOrderPinError('');
+                setOrderPinPickerOpen(true);
+              }}
+              onUseGpsPin={handleOrderGpsPin}
+              pinBusy={orderPinBusy}
+              pinError={orderPinError}
+            />
+          </div>
+        ) : !currentCustomer ? (
           <div className="text-center py-12 px-5 space-y-3 my-auto">
             <div className="w-14 h-14 bg-slate-100 dark:bg-slate-800 rounded-2xl flex items-center justify-center mx-auto text-slate-400">
               <ShoppingBag size={26} />
@@ -430,7 +449,7 @@ export const CustomerOrdersModal: React.FC = () => {
               <ArrowRight size={14} />
             </button>
           </div>
-        ) : customerOrders.length === 0 ? (
+        ) : customerOrders.length === 0 && bagUnitCount === 0 ? (
           /* Logged in but no orders yet */
           <div className="text-center py-12 px-5 space-y-3 my-auto">
             <div className="w-14 h-14 bg-slate-100 dark:bg-slate-800 rounded-2xl flex items-center justify-center mx-auto text-slate-400">
@@ -497,14 +516,15 @@ export const CustomerOrdersModal: React.FC = () => {
                 className="overflow-x-auto max-w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               >
                 <MagneticSegmentedControl
-                  ariaLabel="Filter orders by status"
+                  ariaLabel="Filter bag and orders"
                   value={viewFilter}
                   onChange={handleTabSelect}
                   options={[
+                    { value: 'bag', label: 'Bag', badge: <RollingNumber value={bagUnitCount} />, testId: 'orders-tab-bag' },
                     { value: 'pending', label: 'Active', badge: <RollingNumber value={tabCounts.pending} />, testId: 'orders-tab-pending' },
                     { value: 'completed', label: 'Delivered', badge: <RollingNumber value={tabCounts.completed} />, testId: 'orders-tab-completed' },
                     { value: 'cancelled', label: 'Cancelled', badge: <RollingNumber value={tabCounts.cancelled} />, testId: 'orders-tab-cancelled' },
-                    { value: 'all', label: 'Show All', badge: <RollingNumber value={tabCounts.all} />, testId: 'orders-tab-all' }
+                    { value: 'all', label: 'All', badge: <RollingNumber value={tabCounts.all} />, testId: 'orders-tab-all' }
                   ]}
                   className="bg-slate-100 dark:bg-slate-800 text-xs font-semibold"
                   pillClassName="bg-white dark:bg-slate-900 shadow-xs"
@@ -517,6 +537,20 @@ export const CustomerOrdersModal: React.FC = () => {
 
             {/* Scrollable Body */}
             <div className="space-y-3.5 overflow-y-auto px-4 sm:px-5 py-3.5 flex-1 min-h-0">
+              {viewFilter === 'bag' ? (
+                <ShoppingBagTab
+                  onCloseModal={() => setIsCustomerOrdersOpen(false)}
+                  onOrderSuccessView={() => handleTabSelect('pending')}
+                  onOpenPinPicker={() => {
+                    setOrderPinError('');
+                    setOrderPinPickerOpen(true);
+                  }}
+                  onUseGpsPin={handleOrderGpsPin}
+                  pinBusy={orderPinBusy}
+                  pinError={orderPinError}
+                />
+              ) : (
+              <>
               {/* Notification Permission Banner (only when not granted) */}
               {isNotificationSupported() && notifPermission !== 'granted' && (
                 <div className="p-3 rounded-xl border flex items-center justify-between gap-3 text-xs bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200/80 dark:border-emerald-800/60">
@@ -1283,6 +1317,8 @@ export const CustomerOrdersModal: React.FC = () => {
                     </button>
                   )}
                 </div>
+              )}
+              </>
               )}
             </div>
           </div>

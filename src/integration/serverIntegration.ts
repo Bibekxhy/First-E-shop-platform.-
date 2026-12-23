@@ -272,12 +272,12 @@ export function createIntegrationRouter(deps: IntegrationServerDeps): express.Ro
     const agents = opsLive()?.repairAgents || [];
 
     const manifest: IntegrationManifest & { live?: any; dataVersion?: number } = {
-      manifestVersion: '1.0.0',
+      manifestVersion: '2.0.0',
       generatedAt: new Date().toISOString(),
       checksum,
       website: {
         name: settings.shopName || SHOP.integrationName,
-        version: deps.appVersion || '1.0.0',
+        version: deps.appVersion || '2.0.0',
         description: 'Complete e-commerce & boutique management application with self-healing ops and AI assistant.',
         baseUrl: `${req.protocol}://${req.get('host')}`,
         environment: process.env.NODE_ENV || 'production'
@@ -300,7 +300,7 @@ export function createIntegrationRouter(deps: IntegrationServerDeps): express.Ro
         {
           id: 'manager_hub',
           name: 'Delivery Manager Hub',
-          description: 'Kanban order fulfillment pipeline, driver directory, single-tap WhatsApp dispatch generator.',
+          description: 'Full fulfillment pipeline (Pending → Accepted/Packing → Out for Delivery → Completed, plus Rejected/Cancelled/Returned), driver PIN accounts, live GPS tracking, delivery proofs, notes/messages, stock holds, and AI product helpers.',
           entryRoute: '/service',
           requiredRole: 'service'
         },
@@ -415,9 +415,9 @@ export function createIntegrationRouter(deps: IntegrationServerDeps): express.Ro
         permissions: Object.keys(ACTIONS)
       },
       service: {
-        description: 'Delivery Manager. Order fulfillment, status pipeline, driver dispatch, and barcode search.',
+        description: 'Delivery Manager. Order fulfillment (accept, packing, out_for_delivery, completed, reject, returned), notes/messages, delivery proofs, live tracking, driver accounts, stock hold/restock, and AI product/size-chart helpers.',
         inheritedRoles: ['customer', 'public'],
-        permissions: ['service:read', 'service:write', 'orders:read', 'orders:update', 'drivers:write']
+        permissions: ['service:read', 'service:write', 'orders:read', 'orders:update', 'orders:notes', 'orders:message', 'orders:proof', 'orders:track', 'drivers:write', 'stock:write', 'ai:helper']
       },
       customer: {
         description: 'Verified customer with Nepal mobile number. Catalog browsing, wishlist, placing orders, and order history.',
@@ -539,7 +539,7 @@ export function createIntegrationRouter(deps: IntegrationServerDeps): express.Ro
 
     const report: CompletenessReport = {
       timestamp: new Date().toISOString(),
-      version: '1.0.0',
+      version: '2.0.0',
       summary: {
         totalPages: SYSTEM_PAGES.length,
         totalFeatures: SYSTEM_FEATURE_REGISTRY.length,
@@ -570,7 +570,7 @@ export function createIntegrationRouter(deps: IntegrationServerDeps): express.Ro
         fullyDiscoveredHubs: [
           'Customer Boutique Store (Catalog, Grid, Voice Search, History, Favourites, Deep Links, Cart Orders)',
           'Owner Management Hub (CRUD, Staged Publishing, Store Customizer, Category Sales, Discounts)',
-          'Delivery Manager Hub (Kanban status pipeline, Driver directory, WhatsApp dispatch)',
+          'Delivery Manager Hub (Pending → Accepted/Packing → Out for Delivery → Completed pipeline, Driver PIN accounts, Live GPS tracking, Proof photos, Notes/Messages, Stock holds & restocks, AI helpers)',
           'Operations Center (Self-healing agents, Pulse feed, Recycle bin zero-loss recovery)'
         ],
         nativeAdaptersRequired: [
@@ -607,7 +607,7 @@ export function createIntegrationRouter(deps: IntegrationServerDeps): express.Ro
       isUpToDate: false,
       currentChecksum,
       clientChecksum: clientChecksum || 'none',
-      manifestVersion: '1.0.0',
+      manifestVersion: '2.0.0',
       changeSummary: 'The shop code or its data shape changed since your saved copy (new or changed endpoints, screens or fields). Mobile client should re-synchronize using /api/v1/integration/manifest and /api/v1/integration/live.',
       liveChangedAt: live().lastCodeChangeAt
     });
@@ -708,6 +708,7 @@ export function createIntegrationRouter(deps: IntegrationServerDeps): express.Ro
 
     item.revokedAt = new Date().toISOString();
     saveTokens();
+    try { onKeyRevoke?.(item.id); } catch { /* ignore */ }
 
     res.json({
       ok: true,
@@ -716,6 +717,17 @@ export function createIntegrationRouter(deps: IntegrationServerDeps): express.Ro
   });
 
   // ---- used by the shop server: a key becomes a role-limited session on the shop's own routes ----
+  let onKeyRevoke: ((id: string) => void) | null = null;
+  (router as any).setKeyRevokeListener = (fn: (id: string) => void) => {
+    onKeyRevoke = typeof fn === 'function' ? fn : null;
+  };
+  (router as any).isApiKeyIdActive = (id: string): boolean => {
+    if (!id) return false;
+    const k = tokens.find((t) => t.id === id);
+    if (!k || k.revokedAt || k.scope !== 'shop') return false;
+    const exp = k.expiresAt ? Date.parse(k.expiresAt) : Date.now() + 10 * 365 * 86_400_000;
+    return Boolean(exp && exp >= Date.now());
+  };
   const lastGetAudit = new Map<string, number>();
   let lastUsedSaved = 0;
   /** Returns the key's identity when it is valid for the shop routes (not revoked, not expired, scope 'shop'). */
@@ -753,6 +765,7 @@ export function createIntegrationRouter(deps: IntegrationServerDeps): express.Ro
     if (!k || k.scope !== 'shop') return 'notfound';
     if (k.role !== 'service') return 'forbidden';
     if (!k.revokedAt) { k.revokedAt = new Date().toISOString(); saveTokens(); }
+    try { onKeyRevoke?.(k.id); } catch { /* ignore */ }
     return 'ok';
   };
   /** Every change a key makes is logged; plain reads are logged at most once a minute per key (the log keeps 500 lines). */

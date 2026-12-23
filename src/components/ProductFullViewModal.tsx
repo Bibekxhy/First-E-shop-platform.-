@@ -5,6 +5,7 @@ import {
   X,
   Heart,
   Share2,
+  ShoppingBag,
   ShoppingCart,
   MessageCircle,
   Ruler,
@@ -38,7 +39,10 @@ import { HeartBurst } from './HeartBurst';
 import { LazyProductImage } from './LazyProductImage';
 import { usePinchZoom } from '../hooks/usePinchZoom';
 import { useDialogA11y } from '../hooks/useDialogA11y';
-import { consumeModalOriginStyle } from '../utils/craftMotion';
+import { consumeModalOriginStyle, prefersReducedMotionNow, pushCraftToast } from '../utils/craftMotion';
+import { addManyToBag, addToBag } from '../utils/shoppingBag';
+import { dispatchFlyToBag } from '../utils/flyToBag';
+import { smoothScrollContainersToTop, type SmoothScrollHandle } from '../utils/smoothScroll';
 
 interface InlineReview {
   id: string;
@@ -64,6 +68,7 @@ export interface ProductFullViewModalProps {
   item: ProductItem;
   initialImageIndex?: number;
   initialFrameIndex?: number;
+  initialComboPartIndex?: number;
   selectedSize?: string;
   onSelectSize: (itemId: string, size: string) => void;
   isFavourite: (itemId: string) => boolean;
@@ -116,6 +121,7 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
   item,
   initialImageIndex = 0,
   initialFrameIndex: initialFrameIndexProp,
+  initialComboPartIndex,
   selectedSize,
   onSelectSize,
   isFavourite,
@@ -128,15 +134,23 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
   onWhatsApp,
   onOpenReviews,
   onOpenSizeChart,
-  onOpenComboPart,
+  onOpenComboPart: _onOpenComboPart,
   relatedVariants = [],
   relatedCategoryItems = [],
   onSwitchProduct,
   onClose
 }) => {
-  const { settings, currentCustomer, isCustomerAuthenticated, groups, getEffectivePrice, getPriceInfo, isOwnerLoggedIn, activePortal, currentScreen } = useStore();
+  const { settings, currentCustomer, isCustomerAuthenticated, setIsCustomerAuthOpen, groups, getEffectivePrice, getPriceInfo, isOwnerLoggedIn, isServiceLoggedIn, activePortal, currentScreen } = useStore();
   const isActiveOwner = currentScreen === 'store' && activePortal === 'owner' && isOwnerLoggedIn;
-  const canShowFavourite = showFavourite !== undefined ? showFavourite : isCustomerAuthenticated;
+  const isActiveService = currentScreen === 'store' && activePortal === 'service' && isServiceLoggedIn;
+  const canUseCustomerBag =
+    isCustomerAuthenticated &&
+    Boolean(currentCustomer?.customerNumber) &&
+    currentScreen === 'store' &&
+    activePortal === 'customer' &&
+    !isActiveOwner &&
+    !isActiveService;
+  const canShowFavourite = showFavourite !== undefined ? showFavourite : canUseCustomerBag;
 
   const frames = useMemo(() => {
     const list = allAnglesOfProduct(item);
@@ -161,6 +175,22 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
   }, [frames, initialImageIndex, initialFrameIndexProp]);
 
   const [frameIdx, setFrameIdx] = useState<number>(initialFrameIndex);
+  const comboPartsList = useMemo(
+    () => (Array.isArray(item.comboParts) ? item.comboParts : []),
+    [item.comboParts]
+  );
+  const [selectedComboPartIdx, setSelectedComboPartIdx] = useState<number | null>(() => {
+    if (
+      typeof initialComboPartIndex === 'number' &&
+      initialComboPartIndex >= 0 &&
+      initialComboPartIndex < comboPartsList.length
+    ) {
+      return initialComboPartIndex;
+    }
+    return null;
+  });
+  const [pickMultipleMode, setPickMultipleMode] = useState(false);
+  const [pickedPartIds, setPickedPartIds] = useState<string[]>([]);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
   const detailsScrollRef = useRef<HTMLDivElement | null>(null);
   const reviewsSectionRef = useRef<HTMLDivElement | null>(null);
@@ -169,6 +199,13 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
   const [shareNote, setShareNote] = useState<string | null>(null);
   const [sizePopTick, setSizePopTick] = useState<number>(0);
   const [originStyle] = useState<React.CSSProperties | undefined>(() => consumeModalOriginStyle());
+  const [transitionPhase, setTransitionPhase] = useState<'idle' | 'gliding' | 'revealing'>('idle');
+  const [stageRevealTick, setStageRevealTick] = useState<number>(0);
+  const activeScrollHandleRef = useRef<SmoothScrollHandle | null>(null);
+  const switchTokenRef = useRef<number>(0);
+  const revealTimerRef = useRef<number | null>(null);
+  const skipNextItemScrollRef = useRef<boolean>(false);
+  const prevItemIdRef = useRef<string>(item.id);
 
   const [feedback, setFeedback] = useState<InlineFeedbackState>({
     loading: true,
@@ -181,12 +218,35 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
 
   const MAX_ZOOM = 4.5;
 
+  const safeSelectedComboPartIdx =
+    selectedComboPartIdx !== null &&
+    selectedComboPartIdx >= 0 &&
+    selectedComboPartIdx < comboPartsList.length
+      ? selectedComboPartIdx
+      : null;
+  const isComboItem = comboPartsList.length > 0;
+  const stageTotalCount = isComboItem ? 1 + comboPartsList.length : frames.length;
+
   const handleStepFrame = useCallback(
     (dir: -1 | 1) => {
+      if (isComboItem && safeSelectedComboPartIdx !== null) {
+        // Step seamlessly across: Full Set (-1) -> Piece 0 -> Piece 1 ...
+        const total = 1 + comboPartsList.length;
+        const pos = safeSelectedComboPartIdx + 1;
+        const nextPos = (pos + dir + total) % total;
+        setSelectedComboPartIdx(nextPos === 0 ? null : nextPos - 1);
+        return;
+      }
+      if (isComboItem && frames.length <= 1 && comboPartsList.length > 0) {
+        const total = 1 + comboPartsList.length;
+        const nextPos = (dir + total) % total;
+        setSelectedComboPartIdx(nextPos === 0 ? null : nextPos - 1);
+        return;
+      }
       if (frames.length <= 1) return;
       setFrameIdx((prev) => (prev + dir + frames.length) % frames.length);
     },
-    [frames.length]
+    [isComboItem, safeSelectedComboPartIdx, comboPartsList.length, frames.length]
   );
 
   const {
@@ -204,45 +264,169 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
     maxScale: MAX_ZOOM,
     doubleTapScale: 2.5,
     pinchGain: 1.18,
-    enableHorizontalSwipe: frames.length > 1,
+    enableHorizontalSwipe: stageTotalCount > 1 || frames.length > 1,
     onSwipe: handleStepFrame,
-    resetKey: `${item.id}:${frameIdx}`
+    resetKey: `${item.id}:${safeSelectedComboPartIdx ?? 'full'}:${frameIdx}`
   });
 
   const handleZoomReset = useCallback(() => {
     resetZoom(true);
   }, [resetZoom]);
 
-  const scrollFullViewToTop = useCallback(() => {
-    const scrollEl = (el: HTMLDivElement | null) => {
-      if (!el) return;
-      try {
-        el.scrollTo({ top: 0, behavior: 'smooth' });
-      } catch {
-        el.scrollTop = 0;
-      }
-    };
-    scrollEl(mainScrollRef.current);
-    scrollEl(detailsScrollRef.current);
+  const cancelPendingSwitch = useCallback(() => {
+    if (activeScrollHandleRef.current) {
+      activeScrollHandleRef.current.cancel();
+      activeScrollHandleRef.current = null;
+    }
+    if (revealTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
   }, []);
+
+  const triggerRevealFade = useCallback(() => {
+    if (typeof window === 'undefined' || prefersReducedMotionNow()) {
+      setTransitionPhase('idle');
+      return;
+    }
+    if (revealTimerRef.current !== null) {
+      window.clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+    setTransitionPhase('revealing');
+    revealTimerRef.current = window.setTimeout(() => {
+      revealTimerRef.current = null;
+      setTransitionPhase('idle');
+    }, 280);
+  }, []);
+
+  const scrollFullViewToTop = useCallback((maxDurationMs = 520): SmoothScrollHandle => {
+    if (activeScrollHandleRef.current) {
+      activeScrollHandleRef.current.cancel();
+      activeScrollHandleRef.current = null;
+    }
+    const handle = smoothScrollContainersToTop(
+      [mainScrollRef.current, detailsScrollRef.current],
+      { maxDurationMs, minDurationMs: 240 }
+    );
+    activeScrollHandleRef.current = handle;
+    handle.finished.finally(() => {
+      if (activeScrollHandleRef.current === handle) {
+        activeScrollHandleRef.current = null;
+      }
+    });
+    return handle;
+  }, []);
+
+  useEffect(() => {
+    return () => cancelPendingSwitch();
+  }, [cancelPendingSwitch]);
+
+  const handleSelectComboPieceSmoothly = useCallback(
+    (nextPartIdx: number | null, opts?: { clearMulti?: boolean }) => {
+      const token = ++switchTokenRef.current;
+      cancelPendingSwitch();
+
+      const applyPiece = () => {
+        resetZoom(false);
+        if (opts?.clearMulti) {
+          setPickMultipleMode(false);
+          setPickedPartIds([]);
+        }
+        setSelectedComboPartIdx(nextPartIdx);
+        setStageRevealTick((t) => t + 1);
+      };
+
+      const mainTop = mainScrollRef.current?.scrollTop || 0;
+      const detailsTop = detailsScrollRef.current?.scrollTop || 0;
+      const maxScrollTop = Math.max(mainTop, detailsTop);
+
+      if (prefersReducedMotionNow() || maxScrollTop <= 16 || typeof window === 'undefined') {
+        scrollFullViewToTop(480);
+        applyPiece();
+        return;
+      }
+
+      setTransitionPhase('gliding');
+      const handle = scrollFullViewToTop(500);
+      handle.finished.then(() => {
+        if (switchTokenRef.current !== token) return;
+        applyPiece();
+        setTransitionPhase('idle');
+      });
+    },
+    [cancelPendingSwitch, resetZoom, scrollFullViewToTop]
+  );
 
   const handleSelectRelatedProduct = useCallback(
     (target: ProductItem) => {
-      onSwitchProduct(target);
-      scrollFullViewToTop();
-      if (typeof window !== 'undefined') {
-        window.requestAnimationFrame(() => scrollFullViewToTop());
+      const token = ++switchTokenRef.current;
+      cancelPendingSwitch();
+
+      const mainTop = mainScrollRef.current?.scrollTop || 0;
+      const detailsTop = detailsScrollRef.current?.scrollTop || 0;
+      const maxScrollTop = Math.max(mainTop, detailsTop);
+
+      // Same product: glide cleanly back to the top
+      if (target.id === item.id) {
+        scrollFullViewToTop(500);
+        return;
       }
+
+      if (prefersReducedMotionNow() || maxScrollTop <= 12 || typeof window === 'undefined') {
+        scrollFullViewToTop(420);
+        skipNextItemScrollRef.current = true;
+        onSwitchProduct(target);
+        return;
+      }
+
+      setTransitionPhase('gliding');
+      const handle = scrollFullViewToTop(520);
+      handle.finished.then((res) => {
+        if (switchTokenRef.current !== token) return;
+        // Already landed at top (or user manually intercepted scroll — don't fight them)
+        skipNextItemScrollRef.current = res.cancelled || res.completed;
+        onSwitchProduct(target);
+      });
     },
-    [onSwitchProduct, scrollFullViewToTop]
+    [cancelPendingSwitch, item.id, onSwitchProduct, scrollFullViewToTop]
   );
 
-  // Reset gallery & scroll when switching product
+  // Reset gallery & trigger post-scroll reveal fade when switching product
   useEffect(() => {
+    const itemChanged = prevItemIdRef.current !== item.id;
+    prevItemIdRef.current = item.id;
+
+    cancelPendingSwitch();
     setFrameIdx(initialFrameIndex);
     resetZoom(false);
-    scrollFullViewToTop();
-  }, [item.id, initialFrameIndex, resetZoom, scrollFullViewToTop]);
+
+    if (skipNextItemScrollRef.current) {
+      skipNextItemScrollRef.current = false;
+    } else {
+      scrollFullViewToTop(480);
+    }
+
+    if (itemChanged) {
+      triggerRevealFade();
+    } else {
+      setTransitionPhase('idle');
+    }
+  }, [item.id, initialFrameIndex, initialComboPartIndex, comboPartsList.length, cancelPendingSwitch, resetZoom, scrollFullViewToTop, triggerRevealFade]);
+
+  useEffect(() => {
+    if (
+      typeof initialComboPartIndex === 'number' &&
+      initialComboPartIndex >= 0 &&
+      initialComboPartIndex < comboPartsList.length
+    ) {
+      setSelectedComboPartIdx(initialComboPartIndex);
+    } else {
+      setSelectedComboPartIdx(null);
+    }
+    setPickMultipleMode(false);
+    setPickedPartIds([]);
+  }, [item.id, initialComboPartIndex, comboPartsList.length]);
 
   // Coordinated body scroll lock
   useEffect(() => {
@@ -265,17 +449,17 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
-      } else if (e.key === 'ArrowLeft' && frames.length > 1) {
+      } else if (e.key === 'ArrowLeft' && (stageTotalCount > 1 || frames.length > 1)) {
         resetZoom(false);
-        setFrameIdx((prev) => (prev - 1 + frames.length) % frames.length);
-      } else if (e.key === 'ArrowRight' && frames.length > 1) {
+        handleStepFrame(-1);
+      } else if (e.key === 'ArrowRight' && (stageTotalCount > 1 || frames.length > 1)) {
         resetZoom(false);
-        setFrameIdx((prev) => (prev + 1) % frames.length);
+        handleStepFrame(1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose, frames.length, resetZoom]);
+  }, [onClose, stageTotalCount, frames.length, resetZoom, handleStepFrame]);
 
   // Load detailed customer reviews for this product
   const loadReviews = useCallback(async () => {
@@ -318,8 +502,17 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
     return () => window.removeEventListener('np-feedback-updated', onUpdated);
   }, [loadReviews]);
 
+  const combo = isCombo(item);
+  const selectedComboPart =
+    combo && safeSelectedComboPartIdx !== null ? comboPartsList[safeSelectedComboPartIdx] : null;
+  const selectedComboPartName =
+    selectedComboPart?.name?.trim() ||
+    (safeSelectedComboPartIdx !== null ? `Piece ${safeSelectedComboPartIdx + 1}` : '');
+
   const currentFrame = frames[frameIdx] || frames[0];
-  const activeImageUrl = currentFrame?.url || item.imageUrl || '';
+  const activeImageUrl = selectedComboPart
+    ? selectedComboPart.imageUrl
+    : currentFrame?.url || item.imageUrl || '';
 
   const categoryId = itemCategoryId(item);
   const categoryObj = getCategoryById(categoryId);
@@ -335,25 +528,124 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
     : availableSizes[0] || 'Free Size';
 
   const priceInfo = getPriceInfo(item);
+  const activePriceInfo = selectedComboPart
+    ? getPriceInfo({ ...item, id: undefined, price: selectedComboPart.price })
+    : priceInfo;
+  const activeOriginalPrice = selectedComboPart ? selectedComboPart.price : item.price;
+  const partsSum = combo ? comboTotal(comboPartsList) : 0;
+  const comboBundleSavings = combo && partsSum > Number(item.price || 0) ? Math.round(partsSum - Number(item.price || 0)) : 0;
+
+  // Multi-piece ("Pick Multiple" / Build Your Own) derived values
+  const canPickMultiple = combo && comboPartsList.length >= 2 && !item.isOutOfStock && !isActiveOwner;
+  const pickedParts = useMemo(
+    () => comboPartsList.filter((p) => pickedPartIds.includes(p.id)),
+    [comboPartsList, pickedPartIds]
+  );
+  const pickedCount = pickedParts.length;
+  const isAllPiecesPicked = canPickMultiple && pickMultipleMode && comboPartsList.length >= 2 && pickedCount === comboPartsList.length;
+  const isSinglePickedInMulti = pickMultipleMode && pickedCount === 1;
+  const isCustomMultiSelection = pickMultipleMode && pickedCount >= 2 && !isAllPiecesPicked;
+  const pickedRawTotal = useMemo(
+    () => pickedParts.reduce((s, p) => s + (Math.max(0, Math.floor(Number(p.price) || 0))), 0),
+    [pickedParts]
+  );
+  const pickedDiscountedTotal = useMemo(
+    () =>
+      pickedParts.reduce(
+        (s, p) => s + getPriceInfo({ ...item, id: undefined, price: p.price }).price,
+        0
+      ),
+    [pickedParts, getPriceInfo, item]
+  );
+  const pickedPercentOff =
+    pickedRawTotal > pickedDiscountedTotal && pickedRawTotal > 0
+      ? Math.round(((pickedRawTotal - pickedDiscountedTotal) / pickedRawTotal) * 100)
+      : 0;
+  const singlePickedPart = isSinglePickedInMulti ? pickedParts[0] : null;
+  const singlePickedPartIdx = singlePickedPart
+    ? comboPartsList.findIndex((p) => p.id === singlePickedPart.id)
+    : -1;
+  const singlePickedPriceInfo = singlePickedPart
+    ? getPriceInfo({ ...item, id: undefined, price: singlePickedPart.price })
+    : null;
+
+  const displayPriceInfo = pickMultipleMode
+    ? isAllPiecesPicked
+      ? priceInfo
+      : isCustomMultiSelection
+      ? {
+          price: pickedDiscountedTotal,
+          onSale: pickedDiscountedTotal < pickedRawTotal,
+          percentOff: pickedPercentOff,
+          savings: Math.max(0, pickedRawTotal - pickedDiscountedTotal)
+        }
+      : isSinglePickedInMulti && singlePickedPriceInfo
+      ? singlePickedPriceInfo
+      : { price: 0, onSale: false, percentOff: 0, savings: 0 }
+    : activePriceInfo;
+
+  const displayOriginalPrice = pickMultipleMode
+    ? isAllPiecesPicked
+      ? item.price
+      : isCustomMultiSelection
+      ? pickedRawTotal
+      : singlePickedPart
+      ? singlePickedPart.price
+      : 0
+    : activeOriginalPrice;
+
+  const togglePickMultipleMode = () => {
+    if (!canPickMultiple) return;
+    if (pickMultipleMode) {
+      setPickMultipleMode(false);
+      setPickedPartIds([]);
+    } else {
+      setPickMultipleMode(true);
+      setPickedPartIds(selectedComboPart ? [selectedComboPart.id] : []);
+    }
+  };
+
+  const togglePickedPart = (partId: string, pIdx: number) => {
+    resetZoom(false);
+    setSelectedComboPartIdx(pIdx);
+    setPickedPartIds((prev) =>
+      prev.includes(partId) ? prev.filter((id) => id !== partId) : [...prev, partId]
+    );
+  };
+
   const lowStock = priceInfo.onSale ? effectiveLowStockCount(item, settings.categorySale) : null;
   const saved = isFavourite(item.id);
-  const combo = isCombo(item);
   const sizeChart = useMemo(
     () => (combo ? null : resolveProductSizeChart(item, categoryObj?.name)),
     [combo, item, categoryObj?.name]
   );
 
+  const waDisplayProductName = isAllPiecesPicked
+    ? item.name
+    : isCustomMultiSelection
+    ? `${item.name} (${pickedCount} Selected Pieces)`
+    : isSinglePickedInMulti && singlePickedPart
+    ? `${item.name} (${singlePickedPart.name?.trim() || `Piece ${singlePickedPartIdx + 1}`})`
+    : selectedComboPart
+    ? `${item.name} (${selectedComboPartName})`
+    : item.name;
+  const waDisplayPrice = pickMultipleMode && pickedCount > 0
+    ? displayPriceInfo.price
+    : selectedComboPart
+    ? activePriceInfo.price
+    : getEffectivePrice(item.price, item);
+
   const waOpts: ProductWhatsAppOptions = useMemo(
     () => ({
       settings,
-      product: item,
-      price: getEffectivePrice(item.price, item),
+      product: combo ? { ...item, name: waDisplayProductName } : item,
+      price: waDisplayPrice,
       size: combo ? undefined : activeSize,
-      customerName: currentCustomer?.name,
+      customerName: canUseCustomerBag ? currentCustomer?.name : undefined,
       isOutOfStock: Boolean(item.isOutOfStock),
       selectedImageUrl: activeImageUrl
     }),
-    [settings, item, getEffectivePrice, combo, activeSize, currentCustomer?.name, activeImageUrl]
+    [settings, item, combo, waDisplayProductName, waDisplayPrice, activeSize, canUseCustomerBag, currentCustomer?.name, activeImageUrl]
   );
   const waHref = useMemo(() => productWhatsAppLink(waOpts), [waOpts]);
 
@@ -375,7 +667,180 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
     window.setTimeout(() => setShareNote(null), 2600);
   };
 
+  const orderComboPartDirect = (partIdx: number) => {
+    const part = comboPartsList[partIdx];
+    if (!part) return;
+    const partLabel = part.name?.trim() || `Piece ${partIdx + 1}`;
+    onClose();
+    onOrder(
+      {
+        ...item,
+        name: `${item.name} — ${partLabel}`,
+        price: part.price,
+        imageUrl: part.imageUrl,
+        images: [part.imageUrl],
+        selectedImageUrl: part.imageUrl,
+        comboPartId: part.id,
+        comboPartName: partLabel
+      },
+      part.imageUrl
+    );
+  };
+
+  const handleAddToBagCurrent = (e?: React.MouseEvent<HTMLButtonElement>) => {
+    if (item.isOutOfStock) return;
+    if (combo && pickMultipleMode && pickedCount === 0) return;
+
+    if (!canUseCustomerBag) {
+      if (isActiveOwner || isActiveService) {
+        pushCraftToast({
+          title: 'Customer account required',
+          message: 'Switch to a customer account to use the shopping bag.',
+          tone: 'info',
+          durationMs: 2600
+        });
+        return;
+      }
+      onClose();
+      setIsCustomerAuthOpen(true);
+      pushCraftToast({
+        title: 'Sign in required',
+        message: 'Please sign in to add items to your shopping bag.',
+        tone: 'info',
+        durationMs: 2600
+      });
+      return;
+    }
+
+    const btnRect = e?.currentTarget?.getBoundingClientRect();
+    let result: { addedUnits: number; totalCount: number; capped: boolean };
+    let toastLabel = item.name;
+    let flyImg = activeImageUrl || item.imageUrl;
+
+    if (combo && pickMultipleMode) {
+      if (isAllPiecesPicked) {
+        result = addToBag({
+          productId: item.id,
+          name: item.name,
+          imageUrl: item.imageUrl,
+          unitPrice: priceInfo.price,
+          quantity: 1,
+          category: item.category
+        });
+        flyImg = item.imageUrl;
+      } else if (isSinglePickedInMulti && singlePickedPart) {
+        const pName = singlePickedPart.name?.trim() || `Piece ${singlePickedPartIdx + 1}`;
+        toastLabel = `${item.name} — ${pName}`;
+        result = addToBag({
+          productId: item.id,
+          name: toastLabel,
+          imageUrl: singlePickedPart.imageUrl,
+          unitPrice: singlePickedPriceInfo?.price ?? singlePickedPart.price,
+          quantity: 1,
+          category: item.category,
+          comboPartId: singlePickedPart.id,
+          comboPartName: pName
+        });
+        flyImg = singlePickedPart.imageUrl;
+      } else {
+        toastLabel = `${pickedCount} pieces from ${item.name}`;
+        result = addManyToBag(
+          pickedParts.map((part) => {
+            const pName = part.name?.trim() || 'Piece';
+            return {
+              productId: item.id,
+              name: `${item.name} — ${pName}`,
+              imageUrl: part.imageUrl,
+              unitPrice: getPriceInfo({ ...item, id: undefined, price: part.price }).price,
+              quantity: 1,
+              category: item.category,
+              comboPartId: part.id,
+              comboPartName: pName
+            };
+          })
+        );
+        flyImg = pickedParts[0]?.imageUrl || flyImg;
+      }
+    } else if (combo && selectedComboPart) {
+      const pName = selectedComboPartName;
+      toastLabel = `${item.name} — ${pName}`;
+      result = addToBag({
+        productId: item.id,
+        name: toastLabel,
+        imageUrl: selectedComboPart.imageUrl,
+        unitPrice: activePriceInfo.price,
+        quantity: 1,
+        category: item.category,
+        comboPartId: selectedComboPart.id,
+        comboPartName: pName
+      });
+      flyImg = selectedComboPart.imageUrl;
+    } else {
+      result = addToBag({
+        productId: item.id,
+        name: item.name,
+        imageUrl: flyImg,
+        unitPrice: displayPriceInfo.price,
+        quantity: 1,
+        selectedSize: combo ? undefined : activeSize,
+        category: item.category
+      });
+    }
+
+    if (btnRect && flyImg) {
+      dispatchFlyToBag({
+        imageUrl: flyImg,
+        fromRect: {
+          left: btnRect.left,
+          top: btnRect.top,
+          width: btnRect.width,
+          height: btnRect.height
+        }
+      });
+    }
+
+    pushCraftToast({
+      title: result.capped ? 'Bag limit reached' : 'Added to bag',
+      message: `${toastLabel} · ${result.totalCount} in bag`,
+      tone: result.capped ? 'warning' : 'success',
+      durationMs: 2400
+    });
+  };
+
   const handlePrimaryOrder = () => {
+    if (combo && pickMultipleMode) {
+      if (pickedCount === 0) return;
+      if (isAllPiecesPicked) {
+        onClose();
+        onOrder({ ...item, selectedImageUrl: item.imageUrl }, item.imageUrl);
+        return;
+      }
+      if (isSinglePickedInMulti && singlePickedPartIdx >= 0) {
+        orderComboPartDirect(singlePickedPartIdx);
+        return;
+      }
+      if (isCustomMultiSelection) {
+        onClose();
+        onOrder(
+          {
+            ...item,
+            name: `${item.name} (${pickedCount} Selected Pieces)`,
+            price: pickedRawTotal,
+            imageUrl: pickedParts[0].imageUrl,
+            images: pickedParts.map((p) => p.imageUrl),
+            selectedImageUrl: pickedParts[0].imageUrl,
+            comboSelectedParts: pickedParts
+          },
+          pickedParts[0].imageUrl
+        );
+        return;
+      }
+    }
+
+    if (combo && selectedComboPart && safeSelectedComboPartIdx !== null) {
+      orderComboPartDirect(safeSelectedComboPartIdx);
+      return;
+    }
     if (!combo) {
       onSelectSize(item.id, activeSize);
     }
@@ -481,7 +946,13 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
       {/* Main Split Content (Mobile: balanced posture with gallery + contiguous purchase controls; Desktop: 2-column split) */}
       <div
         ref={mainScrollRef}
-        className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[1.08fr_0.92fr] overflow-y-auto lg:overflow-hidden"
+        className={`flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[1.08fr_0.92fr] overflow-y-auto lg:overflow-hidden transition-opacity duration-200 ease-out ${
+          transitionPhase === 'gliding'
+            ? 'opacity-75'
+            : transitionPhase === 'revealing'
+            ? 'np-smooth-reveal-in'
+            : 'opacity-100'
+        }`}
       >
         {/* LEFT COLUMN: Interactive Pinch-Zoomable Full-Resolution Product Gallery */}
         <section
@@ -496,29 +967,53 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
             }`}
             style={{ touchAction: isZoomed ? 'none' : 'pan-y' }}
           >
-            {frames.length > 0 ? (
+            {selectedComboPart ? (
               <div
                 ref={contentRef}
                 className="relative w-full h-full flex items-center justify-center"
                 style={contentStyle}
               >
-                {frames.map((frame, i) => {
-                  const isActive = i === frameIdx;
-                  return (
-                    <img
-                      key={`${frame.url}-${i}`}
-                      src={frame.url}
-                      alt={`${item.name} - photo ${i + 1}`}
-                      loading={isActive || i === 0 ? 'eager' : 'lazy'}
-                      decoding="async"
-                      draggable={false}
-                      referrerPolicy="no-referrer"
-                      className={`absolute inset-0 m-auto max-w-full max-h-full w-auto h-auto object-contain p-3 sm:p-5 lg:p-8 pointer-events-none select-none transition-[opacity,transform] duration-250 ease-out ${
-                        isActive ? 'opacity-100 scale-100 z-10' : 'opacity-0 scale-[0.985] z-0'
-                      }`}
-                    />
-                  );
-                })}
+                <img
+                  key={`combo-part-stage-${selectedComboPart.id || safeSelectedComboPartIdx}-${stageRevealTick}`}
+                  src={selectedComboPart.imageUrl}
+                  alt={selectedComboPartName}
+                  loading="eager"
+                  decoding="async"
+                  draggable={false}
+                  referrerPolicy="no-referrer"
+                  className="max-w-full max-h-full w-auto h-auto object-contain p-3 sm:p-5 lg:p-8 pointer-events-none select-none np-stage-fade-in"
+                />
+              </div>
+            ) : frames.length > 0 ? (
+              <div
+                ref={contentRef}
+                className="relative w-full h-full flex items-center justify-center"
+                style={contentStyle}
+              >
+                <div
+                  key={`full-stage-${item.id}-${stageRevealTick}`}
+                  className={`relative w-full h-full flex items-center justify-center ${
+                    stageRevealTick > 0 ? 'np-stage-fade-in' : ''
+                  }`}
+                >
+                  {frames.map((frame, i) => {
+                    const isActive = i === frameIdx;
+                    return (
+                      <img
+                        key={`${frame.url}-${i}`}
+                        src={frame.url}
+                        alt={`${item.name} - photo ${i + 1}`}
+                        loading={isActive || i === 0 ? 'eager' : 'lazy'}
+                        decoding="async"
+                        draggable={false}
+                        referrerPolicy="no-referrer"
+                        className={`absolute inset-0 m-auto max-w-full max-h-full w-auto h-auto object-contain p-3 sm:p-5 lg:p-8 pointer-events-none select-none transition-[opacity,transform] duration-250 ease-out ${
+                          isActive ? 'opacity-100 scale-100 z-10' : 'opacity-0 scale-[0.985] z-0'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
               </div>
             ) : (
               <div className="flex flex-col items-center justify-center gap-2 text-slate-400">
@@ -527,14 +1022,26 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
               </div>
             )}
 
-            {/* Top-left Clean Photo Counter (no Front/Back text labels) */}
-            {frames.length > 1 && (
+            {/* Top-left Context Indicator (shows active piece or clean photo counter) */}
+            {selectedComboPart ? (
+              <div className="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 flex items-center gap-2 z-10">
+                <button
+                  type="button"
+                  data-no-pinch="true"
+                  onClick={() => handleSelectComboPieceSmoothly(null)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-950/75 hover:bg-slate-950 text-white text-[11px] font-bold backdrop-blur-xs flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <ArrowLeft size={12} />
+                  <span>Full Set</span>
+                </button>
+              </div>
+            ) : frames.length > 1 ? (
               <div className="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 flex items-center z-10 pointer-events-none">
                 <span className="px-2.5 py-1 rounded-lg bg-slate-950/70 text-white text-[11px] font-mono font-bold tabular-nums backdrop-blur-xs">
                   {frameIdx + 1} / {frames.length}
                 </span>
               </div>
-            )}
+            ) : null}
 
             {/* Top-right Zoom Controls */}
             <div
@@ -579,7 +1086,7 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
             </div>
 
             {/* Prev / Next Navigation Arrows */}
-            {frames.length > 1 && !isZoomed && (
+            {((combo && stageTotalCount > 1) || frames.length > 1) && !isZoomed && (
               <>
                 <button
                   type="button"
@@ -587,7 +1094,7 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
                     e.stopPropagation();
                     handleStepFrame(-1);
                   }}
-                  aria-label="Previous photo"
+                  aria-label={combo && selectedComboPart ? 'Previous piece' : 'Previous photo'}
                   className="absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2 w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-white/90 dark:bg-slate-900/90 hover:bg-white dark:hover:bg-slate-800 text-slate-900 dark:text-white border border-slate-200/80 dark:border-slate-700/80 shadow-md flex items-center justify-center cursor-pointer transition-transform active:scale-95 z-10"
                 >
                   <ChevronLeft size={19} />
@@ -598,7 +1105,7 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
                     e.stopPropagation();
                     handleStepFrame(1);
                   }}
-                  aria-label="Next photo"
+                  aria-label={combo && selectedComboPart ? 'Next piece' : 'Next photo'}
                   className="absolute right-2.5 sm:right-3 top-1/2 -translate-y-1/2 w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-white/90 dark:bg-slate-900/90 hover:bg-white dark:hover:bg-slate-800 text-slate-900 dark:text-white border border-slate-200/80 dark:border-slate-700/80 shadow-md flex items-center justify-center cursor-pointer transition-transform active:scale-95 z-10"
                 >
                   <ChevronRight size={19} />
@@ -614,8 +1121,8 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
             )}
           </div>
 
-          {/* All Angle Images Visible Grid/Strip (no Front/Back text labels, no horizontal clipping) */}
-          {frames.length > 1 && (
+          {/* All Angle Images Strip (only when viewing Full Set angles) */}
+          {!selectedComboPart && frames.length > 1 && (
             <div
               data-testid="full-view-all-angles"
               className="shrink-0 px-3 sm:px-5 py-2.5 border-t border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-950/80 flex flex-wrap items-center justify-center sm:justify-start gap-2"
@@ -689,34 +1196,56 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
             <h1 className="text-lg sm:text-2xl lg:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white leading-snug break-words">
               {item.name}
             </h1>
+            {combo && (
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                {pickMultipleMode
+                  ? pickedCount === 0
+                    ? 'Build Your Own · Tap 2 or more pieces below'
+                    : isAllPiecesPicked
+                    ? 'All pieces selected · Ordering complete Full Set'
+                    : isSinglePickedInMulti
+                    ? '1 piece selected · Pick 1 more for a custom bundle'
+                    : `${pickedCount} pieces selected · 1 combined order`
+                  : selectedComboPart
+                  ? `Viewing: ${selectedComboPartName} · Individual piece`
+                  : `Complete set · ${comboPartsList.length} ${comboPartsList.length === 1 ? 'piece' : 'pieces'}`}
+              </p>
+            )}
 
             {/* Price + Ratings side-by-side on mobile for tight, scannable posture */}
             <div className="pt-1 flex flex-wrap items-end justify-between gap-3">
               <div>
-                {priceInfo.onSale ? (
+                {displayPriceInfo.onSale ? (
                   <div className="space-y-0.5">
                     <div className="flex items-baseline gap-2 flex-wrap">
                       <span className="text-xl sm:text-3xl font-mono font-black tabular-nums text-red-600 dark:text-red-400">
-                        RS: {priceInfo.price.toLocaleString('en-US')}/-
+                        RS: {displayPriceInfo.price.toLocaleString('en-US')}/-
                       </span>
                       <span className="text-sm sm:text-base font-mono line-through tabular-nums text-slate-400 dark:text-slate-500">
-                        RS: {item.price.toLocaleString('en-US')}/-
+                        RS: {displayOriginalPrice.toLocaleString('en-US')}/-
                       </span>
-                      <span className="px-2 py-0.5 rounded-md bg-red-600 text-white text-[11px] font-mono font-black tabular-nums">
-                        {priceInfo.percentOff}% OFF
+                      <span className="text-[11px] font-mono font-black tabular-nums text-red-600 dark:text-red-400">
+                        {displayPriceInfo.percentOff}% OFF
                       </span>
                     </div>
-                    {priceInfo.savings > 0 && (
+                    {displayPriceInfo.savings > 0 && (
                       <p className="text-[11px] sm:text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                        You save Rs. {priceInfo.savings.toLocaleString('en-US')} on this item
+                        You save Rs. {displayPriceInfo.savings.toLocaleString('en-US')}
                       </p>
                     )}
                   </div>
                 ) : (
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-xl sm:text-3xl font-mono font-black tabular-nums text-[#1d6eed] dark:text-blue-400">
-                      RS: {item.price.toLocaleString('en-US')}/-
-                    </span>
+                  <div className="space-y-0.5">
+                    <div className="flex items-baseline gap-2">
+                      <span className="text-xl sm:text-3xl font-mono font-black tabular-nums text-[#1d6eed] dark:text-blue-400">
+                        RS: {displayPriceInfo.price.toLocaleString('en-US')}/-
+                      </span>
+                    </div>
+                    {((!pickMultipleMode && !selectedComboPart) || isAllPiecesPicked) && comboBundleSavings > 0 && (
+                      <p className="text-[11px] sm:text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                        Save Rs. {comboBundleSavings.toLocaleString('en-US')} vs buying separately
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
@@ -749,51 +1278,236 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
             </div>
           </div>
 
-          {/* 2. Available Sizes OR Combo Pieces */}
+          {/* 2. Available Sizes OR Unified Combo Set & Pieces Selector */}
           {combo ? (
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                  <Layers size={14} className="text-emerald-600" />
-                  <span>Included in This Set ({(item.comboParts || []).length} Pieces)</span>
-                </h2>
-                <span className="text-xs font-mono font-bold text-slate-500 dark:text-slate-400 tabular-nums">
-                  Total Rs. {comboTotal(item.comboParts).toLocaleString('en-US')}
-                </span>
-              </div>
+            <div className="space-y-4">
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                    <Layers size={14} className="text-emerald-600" />
+                    <span>{pickMultipleMode ? 'Pick Your Pieces' : 'Select Full Set or Individual Piece'}</span>
+                  </h2>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {canPickMultiple && (
+                      <button
+                        type="button"
+                        data-testid="full-view-pick-multiple-btn"
+                        onClick={togglePickMultipleMode}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                          pickMultipleMode
+                            ? 'border-[#009b86] bg-[#009b86] text-white'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-[#009b86] hover:text-[#009b86] dark:hover:text-[#00c4aa]'
+                        }`}
+                      >
+                        {pickMultipleMode ? 'Done Picking' : 'Pick Multiple'}
+                      </button>
+                    )}
+                    {!pickMultipleMode && selectedComboPart && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectComboPieceSmoothly(null)}
+                        className="text-xs font-semibold text-[#1d6eed] dark:text-blue-400 hover:underline cursor-pointer whitespace-nowrap"
+                      >
+                        View Full Set
+                      </button>
+                    )}
+                  </div>
+                </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {(item.comboParts || []).map((part, pIdx) => (
+                {/* Equal-height tile grid: Full Set first, followed by every piece */}
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2" data-testid="full-view-combo-selector">
                   <button
-                    key={part.id || pIdx}
                     type="button"
-                    onClick={() => {
-                      if (onOpenComboPart) {
-                        onOpenComboPart(item, pIdx);
-                      }
-                    }}
-                    className="group text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 hover:border-emerald-500/60 p-2 transition-colors cursor-pointer flex items-center gap-2.5"
+                    aria-pressed={!pickMultipleMode && safeSelectedComboPartIdx === null}
+                    onClick={() => handleSelectComboPieceSmoothly(null, { clearMulti: true })}
+                    className={`relative rounded-xl border bg-white dark:bg-slate-900 overflow-hidden text-left transition-all cursor-pointer flex flex-col ${
+                      !pickMultipleMode && safeSelectedComboPartIdx === null
+                        ? 'border-[#009b86] ring-2 ring-[#009b86]/25 shadow-xs'
+                        : isAllPiecesPicked
+                        ? 'border-[#009b86] ring-2 ring-[#009b86]/20'
+                        : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
                   >
-                    <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-lg bg-white dark:bg-slate-800 overflow-hidden border border-slate-200/80 dark:border-slate-700 shrink-0 p-0.5 flex items-center justify-center">
+                    <div className="relative aspect-square w-full bg-slate-50 dark:bg-slate-800/70 p-1.5 flex items-center justify-center">
                       <img
-                        src={part.imageUrl}
-                        alt={part.name || `Piece ${pIdx + 1}`}
-                        loading="lazy"
+                        src={item.imageUrl}
+                        alt={item.name}
+                        loading="eager"
                         decoding="async"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-contain"
                       />
+                      {(!pickMultipleMode && safeSelectedComboPartIdx === null) || isAllPiecesPicked ? (
+                        <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-[#009b86] text-white flex items-center justify-center">
+                          <Check size={10} strokeWidth={3} />
+                        </span>
+                      ) : null}
                     </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                        {part.name?.trim() || `Piece ${pIdx + 1}`}
+                    <div className="px-2 py-2 border-t border-slate-100 dark:border-slate-800 flex-1 flex flex-col justify-between min-h-[54px]">
+                      <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-100 truncate">
+                        Full Set
                       </p>
-                      <p className="text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5">
-                        Rs. {Math.round(Number(part.price) || 0).toLocaleString('en-US')}
+                      <p className="text-xs font-mono font-bold tabular-nums text-[#009b86] dark:text-[#00c4aa]">
+                        Rs. {priceInfo.price.toLocaleString('en-US')}
                       </p>
                     </div>
                   </button>
-                ))}
+
+                  {comboPartsList.map((part, pIdx) => {
+                    const pInfo = getPriceInfo({ ...item, id: undefined, price: part.price });
+                    const isPicked = pickedPartIds.includes(part.id);
+                    const isActive = pickMultipleMode ? isPicked : safeSelectedComboPartIdx === pIdx;
+                    const pName = part.name?.trim() || `Piece ${pIdx + 1}`;
+                    return (
+                      <button
+                        key={part.id || pIdx}
+                        type="button"
+                        aria-pressed={isActive}
+                        data-testid={`full-view-combo-part-${pIdx}`}
+                        onClick={() => {
+                          if (pickMultipleMode) {
+                            togglePickedPart(part.id, pIdx);
+                            setStageRevealTick((t) => t + 1);
+                            scrollFullViewToTop(480);
+                          } else {
+                            handleSelectComboPieceSmoothly(isActive ? null : pIdx);
+                          }
+                        }}
+                        className={`relative rounded-xl border bg-white dark:bg-slate-900 overflow-hidden text-left transition-all cursor-pointer flex flex-col ${
+                          isActive
+                            ? 'border-[#009b86] ring-2 ring-[#009b86]/25 shadow-xs'
+                            : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="relative aspect-square w-full bg-slate-50 dark:bg-slate-800/70 p-1.5 flex items-center justify-center">
+                          <img
+                            src={part.imageUrl}
+                            alt={pName}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-contain"
+                          />
+                          {pickMultipleMode ? (
+                            <span
+                              className={`absolute top-1.5 right-1.5 w-4 h-4 rounded-md border flex items-center justify-center shadow-xs transition-colors ${
+                                isPicked
+                                  ? 'bg-[#009b86] border-[#009b86] text-white'
+                                  : 'bg-white/95 dark:bg-slate-800/95 border-slate-300 dark:border-slate-500 text-transparent'
+                              }`}
+                            >
+                              <Check size={10} strokeWidth={3} />
+                            </span>
+                          ) : isActive ? (
+                            <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-[#009b86] text-white flex items-center justify-center">
+                              <Check size={10} strokeWidth={3} />
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="px-2 py-2 border-t border-slate-100 dark:border-slate-800 flex-1 flex flex-col justify-between min-h-[54px]">
+                          <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-100 truncate">
+                            {pName}
+                          </p>
+                          <div className="flex items-baseline gap-1 min-w-0">
+                            <span className="text-xs font-mono font-bold tabular-nums text-slate-900 dark:text-white truncate">
+                              Rs. {pInfo.price.toLocaleString('en-US')}
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Clean hairline breakdown list for easy scanning & 1-tap individual ordering (or multi-pick toggling) */}
+              <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-slate-600 dark:text-slate-300">
+                    What&apos;s Included ({comboPartsList.length})
+                  </span>
+                  <span className="font-mono font-bold tabular-nums text-slate-500 dark:text-slate-400">
+                    {pickMultipleMode
+                      ? `Selected: ${pickedCount}/${comboPartsList.length}`
+                      : `Set Total: Rs. ${priceInfo.price.toLocaleString('en-US')}`}
+                  </span>
+                </div>
+                <div className="divide-y divide-slate-100 dark:divide-slate-800/80 border-t border-slate-100 dark:border-slate-800/80">
+                  {comboPartsList.map((part, pIdx) => {
+                    const pInfo = getPriceInfo({ ...item, id: undefined, price: part.price });
+                    const pName = part.name?.trim() || `Piece ${pIdx + 1}`;
+                    const isPicked = pickedPartIds.includes(part.id);
+                    const isActive = pickMultipleMode ? isPicked : safeSelectedComboPartIdx === pIdx;
+                    return (
+                      <div
+                        key={`breakdown-${part.id || pIdx}`}
+                        className={`py-2 flex items-center gap-3 transition-colors ${
+                          isActive ? 'bg-teal-50/40 dark:bg-teal-950/20 -mx-2 px-2 rounded-lg' : ''
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (pickMultipleMode) {
+                              togglePickedPart(part.id, pIdx);
+                              setStageRevealTick((t) => t + 1);
+                              scrollFullViewToTop(480);
+                            } else {
+                              handleSelectComboPieceSmoothly(pIdx);
+                            }
+                          }}
+                          className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          {pickMultipleMode && (
+                            <span
+                              className={`w-4 h-4 rounded-md border shrink-0 flex items-center justify-center transition-colors ${
+                                isPicked
+                                  ? 'bg-[#009b86] border-[#009b86] text-white'
+                                  : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-transparent'
+                              }`}
+                            >
+                              <Check size={10} strokeWidth={3} />
+                            </span>
+                          )}
+                          <div className="w-11 h-11 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 p-0.5 shrink-0 flex items-center justify-center overflow-hidden">
+                            <img
+                              src={part.imageUrl}
+                              alt={pName}
+                              loading="lazy"
+                              decoding="async"
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-contain"
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                              {pName}
+                            </p>
+                            <div className="flex items-baseline gap-1.5 mt-0.5">
+                              <span className="text-xs font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                                Rs. {pInfo.price.toLocaleString('en-US')}
+                              </span>
+                              {pInfo.onSale && (
+                                <span className="text-[11px] font-mono line-through tabular-nums text-slate-400">
+                                  Rs. {Math.round(Number(part.price) || 0).toLocaleString('en-US')}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </button>
+                        {!item.isOutOfStock && !pickMultipleMode && (
+                          <button
+                            type="button"
+                            onClick={() => orderComboPartDirect(pIdx)}
+                            className="shrink-0 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-[#1d6eed] hover:text-[#1d6eed] dark:hover:border-blue-400 dark:hover:text-blue-400 text-[11px] font-bold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            Order only
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           ) : (
@@ -855,26 +1569,57 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
 
           {/* 4. Desktop Primary Actions (Contiguous Purchase Module) */}
           <div className="hidden lg:flex items-center gap-2.5 pt-1">
+            {!item.isOutOfStock && (
+              <button
+                type="button"
+                data-testid="full-view-add-to-bag-btn"
+                onClick={handleAddToBagCurrent}
+                disabled={combo && pickMultipleMode && pickedCount === 0}
+                aria-label="Add to shopping bag"
+                title="Add to Bag"
+                className={`shrink-0 h-12 px-4 rounded-xl border text-sm font-bold flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+                  combo && pickMultipleMode && pickedCount === 0
+                    ? 'border-slate-200 dark:border-slate-800 text-slate-400 cursor-not-allowed'
+                    : 'border-[#1d6eed]/40 dark:border-blue-500/40 bg-white dark:bg-slate-900 text-[#1d6eed] dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-slate-800 cursor-pointer active:scale-[0.98]'
+                }`}
+              >
+                <ShoppingBag size={17} className="shrink-0" />
+                <span>Add to Bag</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handlePrimaryOrder}
+              disabled={combo && pickMultipleMode && pickedCount === 0}
               style={
-                item.isOutOfStock
+                item.isOutOfStock || (combo && pickMultipleMode && pickedCount === 0)
                   ? undefined
                   : { backgroundColor: settings.cardOrderButtonColor || '#1d6eed' }
               }
-              className={`flex-1 h-12 px-5 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] cursor-pointer ${
+              className={`flex-1 min-w-0 h-12 px-5 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm transition-all whitespace-nowrap ${
                 item.isOutOfStock
-                  ? 'bg-slate-200 dark:bg-slate-800 text-rose-600 dark:text-rose-400 hover:bg-slate-300 dark:hover:bg-slate-700'
-                  : 'text-white hover:opacity-95'
+                  ? 'bg-slate-200 dark:bg-slate-800 text-rose-600 dark:text-rose-400 hover:bg-slate-300 dark:hover:bg-slate-700 cursor-pointer active:scale-[0.98]'
+                  : combo && pickMultipleMode && pickedCount === 0
+                  ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                  : 'text-white hover:opacity-95 cursor-pointer active:scale-[0.98]'
               }`}
             >
-              <ShoppingCart size={17} />
-              <span>
+              <ShoppingCart size={17} className="shrink-0" />
+              <span className="truncate">
                 {item.isOutOfStock
                   ? 'Out of Stock — Inquire'
                   : combo
-                  ? 'Customize & Order Set'
+                  ? pickMultipleMode
+                    ? pickedCount === 0
+                      ? 'Select Pieces'
+                      : isAllPiecesPicked
+                      ? 'Order Full Set'
+                      : isSinglePickedInMulti
+                      ? 'Order Piece'
+                      : `Order ${pickedCount} Pieces`
+                    : selectedComboPart
+                    ? 'Order Piece'
+                    : 'Order Full Set'
                   : settings.cardOrderButtonText || 'Order Now'}
               </span>
             </button>
@@ -964,7 +1709,7 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
                 onClick={() => onOpenReviews(item)}
                 className="text-xs font-bold text-[#1d6eed] dark:text-blue-400 hover:underline cursor-pointer"
               >
-                {feedback.canReview || myRating ? 'Write / Edit Review' : 'See All Reviews'}
+                {canUseCustomerBag && (feedback.canReview || myRating) ? 'Write / Edit Review' : 'See All Reviews'}
               </button>
             </div>
 
@@ -1176,26 +1921,57 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
           </button>
         )}
 
+        {!item.isOutOfStock && (
+          <button
+            type="button"
+            data-testid="full-view-mobile-add-to-bag-btn"
+            onClick={handleAddToBagCurrent}
+            disabled={combo && pickMultipleMode && pickedCount === 0}
+            aria-label="Add to shopping bag"
+            title="Add to Bag"
+            className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 transition-all ${
+              combo && pickMultipleMode && pickedCount === 0
+                ? 'border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 text-slate-400 cursor-not-allowed'
+                : 'border-[#1d6eed]/40 dark:border-blue-500/40 bg-blue-50/70 dark:bg-slate-900 text-[#1d6eed] dark:text-blue-400 cursor-pointer active:scale-95'
+            }`}
+          >
+            <ShoppingBag size={18} />
+          </button>
+        )}
+
         <button
           type="button"
           onClick={handlePrimaryOrder}
+          disabled={combo && pickMultipleMode && pickedCount === 0}
           style={
-            item.isOutOfStock
+            item.isOutOfStock || (combo && pickMultipleMode && pickedCount === 0)
               ? undefined
               : { backgroundColor: settings.cardOrderButtonColor || '#1d6eed' }
           }
-          className={`flex-1 h-11 px-4 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-[0.98] cursor-pointer ${
+          className={`flex-1 min-w-0 h-11 px-3 sm:px-4 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition-all whitespace-nowrap ${
             item.isOutOfStock
-              ? 'bg-slate-200 dark:bg-slate-800 text-rose-600 dark:text-rose-400'
-              : 'text-white'
+              ? 'bg-slate-200 dark:bg-slate-800 text-rose-600 dark:text-rose-400 cursor-pointer active:scale-[0.98]'
+              : combo && pickMultipleMode && pickedCount === 0
+              ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 cursor-not-allowed'
+              : 'text-white cursor-pointer active:scale-[0.98]'
           }`}
         >
-          <ShoppingCart size={16} />
+          <ShoppingCart size={16} className="shrink-0" />
           <span className="truncate">
             {item.isOutOfStock
               ? 'Out of Stock'
               : combo
-              ? 'Order Set'
+              ? pickMultipleMode
+                ? pickedCount === 0
+                  ? 'Select Pieces'
+                  : isAllPiecesPicked
+                  ? 'Order Full Set'
+                  : isSinglePickedInMulti
+                  ? 'Order Piece'
+                  : `Order ${pickedCount} Pieces`
+                : selectedComboPart
+                ? 'Order Piece'
+                : 'Order Full Set'
               : settings.cardOrderButtonText || 'Order Now'}
           </span>
         </button>
@@ -1205,9 +1981,9 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
           target="_blank"
           rel="noopener noreferrer"
           onClick={(e) => void onWhatsApp(e, waOpts)}
-          className="h-11 px-3.5 rounded-xl bg-[#25D366] hover:bg-[#1ebe5a] active:scale-[0.98] text-white text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer shrink-0"
+          className="h-11 px-3 sm:px-3.5 rounded-xl bg-[#25D366] hover:bg-[#1ebe5a] active:scale-[0.98] text-white text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer shrink-0 whitespace-nowrap"
         >
-          <MessageCircle size={16} />
+          <MessageCircle size={16} className="shrink-0" />
           <span>WhatsApp</span>
         </a>
       </div>

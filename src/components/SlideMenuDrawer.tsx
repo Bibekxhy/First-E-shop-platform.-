@@ -35,8 +35,16 @@ import {
   Sparkles,
   Code2,
   Eye,
-  EyeOff
+  EyeOff,
+  LayoutGrid,
+  Settings
 } from 'lucide-react';
+import {
+  CustomerSettingsPanel,
+  CustomerComingSoonDialog,
+  type UpcomingFeatureTarget
+} from './CustomerSettingsPanel';
+import { getActiveCustomGridLabel, getCustomGridPackById } from '../data/customGridPacks';
 import { OWNER_GUIDE_VIDEO } from '../data/guideVideo';
 import { useFavourites } from '../hooks/useFavourites';
 import { FavouriteProductOverlay } from './FavouriteProductOverlay';
@@ -85,7 +93,8 @@ export const SlideMenuDrawer: React.FC = () => {
     exitCurrentPortal
   } = useStore();
 
-  const [activeTab, setActiveTab] = useState<'menu' | 'favourites' | 'location' | 'contact' | 'report' | 'policy'>('menu');
+  const [activeTab, setActiveTab] = useState<'menu' | 'favourites' | 'location' | 'contact' | 'report' | 'policy' | 'settings'>('menu');
+  const [comingSoonTarget, setComingSoonTarget] = useState<UpcomingFeatureTarget | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const { favs, count: favCount, removeFavourite } = useFavourites();
   const [favOpenId, setFavOpenId] = useState<string | null>(null);
@@ -106,20 +115,22 @@ export const SlideMenuDrawer: React.FC = () => {
   const closeDrawer = useCallback(() => {
     setIsSlideMenuOpen(false);
     setActiveTab('menu');
+    setComingSoonTarget(null);
     setAdvancedOpen(false);
   }, [setIsSlideMenuOpen]);
 
-  // Close drawer on Escape key
+  // Close drawer on Escape key (yields to Coming Soon dialog when open)
   useEffect(() => {
     if (!isSlideMenuOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (comingSoonTarget !== null) return;
         closeDrawer();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isSlideMenuOpen, closeDrawer]);
+  }, [isSlideMenuOpen, comingSoonTarget, closeDrawer]);
 
   // Carry over legacy store-wide discount into Category Sale once if active
   useEffect(() => {
@@ -198,12 +209,14 @@ export const SlideMenuDrawer: React.FC = () => {
   const liveGestureStateRef = useRef({
     isSlideMenuOpen,
     favOpenId,
+    comingSoonOpen: comingSoonTarget !== null,
     setIsSlideMenuOpen,
     closeDrawer
   });
   liveGestureStateRef.current = {
     isSlideMenuOpen,
     favOpenId,
+    comingSoonOpen: comingSoonTarget !== null,
     setIsSlideMenuOpen,
     closeDrawer
   };
@@ -239,8 +252,8 @@ export const SlideMenuDrawer: React.FC = () => {
 
     const beginGesture = (clientX: number, clientY: number, target: EventTarget | null, pointerType: string): boolean => {
       if (!isMobileSwipeDevice(pointerType)) return false;
-      const { isSlideMenuOpen: menuOpen, favOpenId: favOpen } = liveGestureStateRef.current;
-      if (favOpen) return false;
+      const { isSlideMenuOpen: menuOpen, favOpenId: favOpen, comingSoonOpen } = liveGestureStateRef.current;
+      if (favOpen || comingSoonOpen) return false;
 
       const elTarget = target instanceof HTMLElement ? target : null;
       if (elTarget?.closest('input, select, textarea, option, [contenteditable="true"]')) {
@@ -558,6 +571,32 @@ export const SlideMenuDrawer: React.FC = () => {
                   ) : (
                     <Moon size={16} className="text-slate-600" strokeWidth={2} />
                   )}
+                </button>
+              )}
+              {activePortal === 'customer' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab((prev) => (prev === 'settings' ? 'menu' : 'settings'))}
+                  data-testid="customer-drawer-settings-btn"
+                  aria-label="Settings"
+                  aria-pressed={activeTab === 'settings'}
+                  title="Settings"
+                  className={`w-8 h-8 rounded-lg transition-colors flex items-center justify-center cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+                    customerDecor?.hasHeaderBg
+                      ? customerDecor.headerIsLight
+                        ? activeTab === 'settings'
+                          ? 'bg-white text-slate-900 border border-black/15'
+                          : 'bg-white/60 hover:bg-white/85 border border-black/10'
+                        : activeTab === 'settings'
+                          ? 'bg-white/25 border border-white/30'
+                          : 'bg-black/20 hover:bg-white/15 border border-white/15'
+                      : activeTab === 'settings'
+                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400'
+                        : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10'
+                  }`}
+                  style={customerDecor?.hasHeaderBg ? { color: customerDecor.theme.headerText } : undefined}
+                >
+                  <Settings size={16} strokeWidth={2} />
                 </button>
               )}
               <button
@@ -889,6 +928,31 @@ export const SlideMenuDrawer: React.FC = () => {
                         </div>
                       </button>
                     </div>
+
+                    <button
+                      type="button"
+                      data-testid="menu-custom-grid"
+                      onClick={() => {
+                        window.dispatchEvent(new Event('np-open-custom-grid'));
+                        setIsSlideMenuOpen(false);
+                      }}
+                      className="w-full min-h-[50px] px-3 py-2.5 rounded-xl bg-white dark:bg-[#161B24] border border-slate-200/80 dark:border-white/[0.08] hover:border-emerald-300 dark:hover:border-emerald-500/40 active:scale-[0.99] flex items-center justify-between gap-2.5 text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                          <LayoutGrid size={14} strokeWidth={2} />
+                        </span>
+                        <div className="min-w-0">
+                          <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            Custom Grid
+                          </span>
+                          <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                            Active: {getActiveCustomGridLabel(settings?.customGridPackId)}
+                          </span>
+                        </div>
+                      </div>
+                      <ChevronRight size={15} className="text-slate-400 shrink-0" />
+                    </button>
                   </section>
 
                   {/* Group B: Growth & Access (Clean Hairline List) */}
@@ -1260,6 +1324,15 @@ export const SlideMenuDrawer: React.FC = () => {
             </div>
           )}
 
+          {/* ==================== SETTINGS SUB-VIEW (Customer) ==================== */}
+          {activeTab === 'settings' && activePortal === 'customer' && (
+            <CustomerSettingsPanel
+              activePackId={settings?.customGridPackId}
+              onBack={() => setActiveTab('menu')}
+              onAttemptEnable={(target) => setComingSoonTarget(target)}
+            />
+          )}
+
           {/* ==================== DELIVERY & RETURNS SUB-VIEW (Customer) ==================== */}
           {activeTab === 'policy' && activePortal === 'customer' && (
             <div className="space-y-4 flex-1 flex flex-col">
@@ -1482,6 +1555,12 @@ export const SlideMenuDrawer: React.FC = () => {
           }}
         />
       )}
+
+      <CustomerComingSoonDialog
+        target={comingSoonTarget}
+        activePackName={getCustomGridPackById(settings?.customGridPackId)?.name}
+        onClose={() => setComingSoonTarget(null)}
+      />
     </div>
   );
 };

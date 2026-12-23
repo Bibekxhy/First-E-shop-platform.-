@@ -37,6 +37,7 @@ export const ImageZoomModal: React.FC = () => {
     zoomedImage,
     setZoomedImage,
     setOrderTargetItem,
+    setIsCustomerAuthOpen,
     settings,
     getEffectivePrice,
     getPriceInfo,
@@ -821,6 +822,11 @@ export const ImageZoomModal: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => {
+                          if (!isCustomerAuthenticated || currentScreen !== 'store' || activePortal !== 'customer') {
+                            handleClose();
+                            setIsCustomerAuthOpen(true);
+                            return;
+                          }
                           const activeSlideIdx = useCustomerAngleMode && activeCustomerFrame ? activeCustomerFrame.slideIdx : currentIndex;
                           const selectedChoiceImage =
                             images[activeSlideIdx] ||

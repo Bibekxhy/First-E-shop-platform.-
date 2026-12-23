@@ -359,6 +359,7 @@ export function createCatalogActions(deps: CatalogActionDeps) {
     subcategory?: string;
     gender: GenderMode;
     price: number;
+    description?: string;
     availableSizes?: string[];
     sizeChart?: string;
     images: string[];
@@ -385,11 +386,13 @@ export function createCatalogActions(deps: CatalogActionDeps) {
     const resolvedGroupChart = submittedChart || localAutoChart;
 
     const newItemId = `item-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+    const trimmedDescription = (data.description || '').trim();
     const singleProduct: ProductItem = {
       id: newItemId,
       groupId: newGroupId,
       name: data.name.trim(),
       price: data.price,
+      ...(trimmedDescription ? { description: trimmedDescription } : {}),
       imageUrl: primaryCoverImage,
       images: validImages,
       ...(pairBacks.length > 0 ? { backImages: pairBacks } : {}),

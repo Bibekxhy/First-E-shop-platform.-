@@ -1,16 +1,29 @@
 // Operations: Sentry error tracking. Fully optional: with no SENTRY_DSN, or no @sentry/node installed, the shop runs exactly as before.
+import { createRequire } from 'node:module';
 import { scrub } from './errorLog';
+
+const require = createRequire(import.meta.url);
+const PLACEHOLDER_DSN_RE = /publickey@o123456\.ingest\.sentry\.io|example|placeholder/i;
 
 let sentry: any = null;
 let status: { enabled: boolean; reason: string } = { enabled: false, reason: 'SENTRY_DSN is not set' };
 
 export const initSentry = async () => {
-  const dsn = process.env.SENTRY_DSN;
-  if (!dsn) return status;
+  const dsn = String(process.env.SENTRY_DSN || '').trim();
+  if (!dsn || PLACEHOLDER_DSN_RE.test(dsn)) {
+    status = { enabled: false, reason: 'SENTRY_DSN is not set' };
+    return status;
+  }
+  const pkgName = '@sentry/node';
+  try {
+    require.resolve(pkgName);
+  } catch {
+    status = { enabled: false, reason: 'optional package not bundled' };
+    return status;
+  }
   try {
     // a variable name keeps the build from failing when the package is not installed
-    const name = '@sentry/node';
-    const mod: any = await import(/* @vite-ignore */ name);
+    const mod: any = await import(/* @vite-ignore */ pkgName);
     mod.init({
       dsn,
       environment: process.env.SENTRY_ENV || process.env.NODE_ENV || 'production',
@@ -27,7 +40,13 @@ export const initSentry = async () => {
     sentry = mod;
     status = { enabled: true, reason: 'running' };
   } catch (e: any) {
-    status = { enabled: false, reason: '@sentry/node is not installed or failed to start: ' + scrub(e?.message, 120) };
+    const msg = String(e?.message || '');
+    status = {
+      enabled: false,
+      reason: /cannot find (package|module)/i.test(msg)
+        ? 'optional package not bundled'
+        : 'failed to start: ' + scrub(msg, 120)
+    };
   }
   return status;
 };

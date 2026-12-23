@@ -217,21 +217,22 @@ export function createSessionPersistence(deps: SessionPersistenceDeps) {
   };
 
   const extractTokens = (req: express.Request): string[] => {
-    const out: string[] = [];
     const authHeader =
       typeof req.header === 'function'
         ? req.header('authorization')
         : (req.headers?.authorization as string | undefined);
     if (typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('bearer ')) {
       const b = authHeader.slice(7).trim();
-      if (b && !b.startsWith('int_')) out.push(b);
+      if (b && !b.startsWith('int_')) {
+        // Explicit Bearer token is authoritative: never silently fall back to another account's cookie
+        return [b];
+      }
     }
     const c =
       typeof req.cookies?.[SESSION_COOKIE_NAME] === 'string'
         ? req.cookies[SESSION_COOKIE_NAME].trim()
         : '';
-    if (c && !out.includes(c)) out.push(c);
-    return out;
+    return c ? [c] : [];
   };
 
   const tokenOfRequest = (req: express.Request): string => {
@@ -240,11 +241,7 @@ export function createSessionPersistence(deps: SessionPersistenceDeps) {
     for (const cand of candidates) {
       if (sessions.has(cand)) return cand;
     }
-    const cookieTok =
-      typeof req.cookies?.[SESSION_COOKIE_NAME] === 'string'
-        ? req.cookies[SESSION_COOKIE_NAME].trim()
-        : '';
-    return cookieTok || candidates[0];
+    return candidates[0];
   };
 
   const wasReplaced = (req: express.Request): boolean => {

@@ -9,6 +9,7 @@ import { CategoryFields } from './CategoryFields';
 import { SidePhotoSlot } from './SidePhotoSlot';
 import { SmartSizeChartField } from './SmartSizeChartField';
 import { generateSmartSizeChart, MAX_CHART_TEXT } from '../utils/sizeChart';
+import { ProductDescriptionField } from './ProductDescriptionField';
 
 const validCategory = (c?: string): ApparelCategory =>
   (c && c !== 'combo' && getCategoryById(c) ? c : 'men') as ApparelCategory;
@@ -29,6 +30,7 @@ export const AddGroupProductModal: React.FC<{ initialCategory?: ApparelCategory 
   const [pairs, setPairs] = useState<Array<{ front: string; back: string }>>([{ front: '', back: '' }]);
   const [selectedSizes, setSelectedSizes] = useState<string[]>([]);
   const [sizeChart, setSizeChart] = useState('');
+  const [description, setDescription] = useState('');
 
   // Sync category with uploadCategory or initialCategory when opening
   useEffect(() => {
@@ -85,12 +87,14 @@ export const AddGroupProductModal: React.FC<{ initialCategory?: ApparelCategory 
     }).chart;
     const finalChart = (sizeChart.trim() || autoChart).slice(0, MAX_CHART_TEXT);
 
+    const trimmedDescription = description.trim();
     addGroupWithItems({
       name: name.trim(),
       category,
       subcategory,
       gender,
       price,
+      ...(trimmedDescription ? { description: trimmedDescription } : {}),
       availableSizes: finalSizes,
       ...(finalChart ? { sizeChart: finalChart } : {}),
       images: [],
@@ -101,6 +105,7 @@ export const AddGroupProductModal: React.FC<{ initialCategory?: ApparelCategory 
     setName('');
     setPairs([{ front: '', back: '' }]);
     setSizeChart('');
+    setDescription('');
     setPrice(0);
   };
 
@@ -306,6 +311,14 @@ export const AddGroupProductModal: React.FC<{ initialCategory?: ApparelCategory 
               <Plus size={14} /> Add another front + back
             </button>
           </div>
+
+          {/* Full-screen Description */}
+          <ProductDescriptionField
+            value={description}
+            onChange={setDescription}
+            labelClassName="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 uppercase tracking-wide"
+            testId="gp-description"
+          />
 
           {!ready && (
             <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400" role="status">

@@ -61,6 +61,7 @@ export interface ProductItem {
   comboParts?: ComboPart[]; // Combo category only: the pieces inside the combo (imageUrl = the main picture; price = their total)
   comboPartId?: string; // Transient selection when ordering a single part from a combo
   comboPartName?: string;
+  comboSelectedParts?: ComboPart[]; // Transient selection when ordering 2+ picked pieces from a combo
   oosCount?: number; // how many times it ran out of stock (Sales insights)
   isOutOfStock?: boolean; // Set by owner or auto-set when limited stock reaches 0
   autoOutOfStock?: boolean; // True when isOutOfStock was triggered automatically by stock reaching 0
@@ -100,6 +101,12 @@ export interface DeliveryPin {
   at: string; // when it was shared (ISO)
 }
 
+export interface CustomerPreferences {
+  closeGridPopup: boolean;
+  gridAnimations: boolean;
+  gridMusic: boolean;
+}
+
 export interface CustomerProfile {
   customerNumber: string; // e.g. NP-849201
   username?: string; // unique username e.g. ram_4829
@@ -114,6 +121,7 @@ export interface CustomerProfile {
   email?: string; // recovery e-mail (compulsory for new accounts)
   emailVerified?: boolean;
   hasLoginPin?: boolean; // the PIN itself never leaves the server
+  preferences?: CustomerPreferences; // individualized per-account settings (never shared globally)
   createdAt: string;
 }
 
@@ -282,6 +290,8 @@ export interface StoreSettings {
   categoryTree?: any[];
   /** ISO timestamp of the last owner Total Sales & Sales Insights reset; only completed sales after this moment count. */
   salesResetAt?: string;
+  /** Active Customer Shop grid-switch pop-up pack ('default' or an id from src/data/customGridPacks.ts) */
+  customGridPackId?: string;
   /** Google Search & Product SEO configuration editable by the owner */
   seo?: StoreSeoSettings;
 }

@@ -1318,11 +1318,14 @@ const {
   SSE_TICKET_TTL_MS,
   issueSseTicket,
   consumeSseTicket,
+  revokeSseForSession,
   broadcastRealtimeSync,
   closeAllClients: closeAllSseClients
 } = createRealtimeHub({
   getSession: (token) => sessions.get(token),
   hasSession: (token) => sessions.has(token),
+  isApiKeyActive: (keyId) =>
+    typeof integrationRouter !== 'undefined' && Boolean((integrationRouter as any)?.isApiKeyIdActive?.(keyId)),
   findCustomerByNumber,
   isCustomerBlacklisted,
   registerSessionRevokeListener: (fn) => sessionRevokeListeners.add(fn)
@@ -1362,15 +1365,22 @@ function getSessionFromRequest(req: express.Request): ServerSession | null {
 
   const candidates: string[] = [];
   const authHeader = req.header('authorization');
-  if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
-    const b = authHeader.slice(7).trim();
-    if (b && !b.startsWith('int_')) candidates.push(b);
+  const hasExplicitBearer = Boolean(
+    authHeader &&
+    authHeader.toLowerCase().startsWith('bearer ') &&
+    authHeader.slice(7).trim() &&
+    !authHeader.slice(7).trim().startsWith('int_')
+  );
+  if (hasExplicitBearer) {
+    // Explicit Bearer token is authoritative: never silently fall back to a different account's session cookie
+    candidates.push(authHeader!.slice(7).trim());
+  } else {
+    const cookieTok =
+      typeof req.cookies?.[SESSION_COOKIE_NAME] === 'string'
+        ? req.cookies[SESSION_COOKIE_NAME].trim()
+        : '';
+    if (cookieTok) candidates.push(cookieTok);
   }
-  const cookieTok =
-    typeof req.cookies?.[SESSION_COOKIE_NAME] === 'string'
-      ? req.cookies[SESSION_COOKIE_NAME].trim()
-      : '';
-  if (cookieTok && !candidates.includes(cookieTok)) candidates.push(cookieTok);
 
   for (const token of candidates) {
     const sess = sessions.get(token);
@@ -1378,6 +1388,9 @@ function getSessionFromRequest(req: express.Request): ServerSession | null {
     if (sess.expiresAt < Date.now()) {
       sessions.delete(token);
       persistSessions();
+      if (isSupabaseConfigured()) {
+        enqueueSupabaseWrite(`session_del:${token}`, () => deleteAuthSessionsInSupabase([token]), { label: 'expiredDeleteSession' });
+      }
       continue;
     }
     if (sess.role === 'customer') {
@@ -1387,14 +1400,23 @@ function getSessionFromRequest(req: express.Request): ServerSession | null {
       if (!acct || isCustomerBlacklisted(acct)) {
         if (acct && isCustomerBlacklisted(acct)) {
           const bl = getBlacklistInfo({ acct });
-          blacklistedTokenInfo.set(token, { at: Date.now(), reason: bl.reason });
+          const nowMs = Date.now();
+          blacklistedTokenInfo.set(token, { at: nowMs, reason: bl.reason });
           persistBlacklistedTokens();
           sessions.delete(token);
           persistSessions();
+          if (isSupabaseConfigured()) {
+            const blReason = bl.reason || '';
+            enqueueSupabaseWrite(`session_del:${token}`, () => deleteAuthSessionsInSupabase([token]), { label: 'blacklistedDeleteSession' });
+            enqueueSupabaseWrite(`session_revoked:${token}`, () => upsertRevokedSessionInSupabase(token, 'blacklisted', nowMs, blReason), { label: 'blacklistedRevokeSession' });
+          }
           return null;
         }
         sessions.delete(token);
         persistSessions();
+        if (isSupabaseConfigured()) {
+          enqueueSupabaseWrite(`session_del:${token}`, () => deleteAuthSessionsInSupabase([token]), { label: 'missingAcctDeleteSession' });
+        }
         continue;
       }
     }
@@ -1447,10 +1469,16 @@ function rejectIfBlacklistedSession(req: express.Request, res: express.Response)
       : null;
     if (acct && isCustomerBlacklisted(acct)) {
       const bl = getBlacklistInfo({ acct });
+      const nowMs = Date.now();
       sessions.delete(token);
       persistSessions();
-      blacklistedTokenInfo.set(token, { at: Date.now(), reason: bl.reason });
+      blacklistedTokenInfo.set(token, { at: nowMs, reason: bl.reason });
       persistBlacklistedTokens();
+      if (isSupabaseConfigured()) {
+        const blReason = bl.reason || '';
+        enqueueSupabaseWrite(`session_del:${token}`, () => deleteAuthSessionsInSupabase([token]), { label: 'guardBlacklistedDeleteSession' });
+        enqueueSupabaseWrite(`session_revoked:${token}`, () => upsertRevokedSessionInSupabase(token, 'blacklisted', nowMs, blReason), { label: 'guardBlacklistedRevokeSession' });
+      }
       try { clearSessionCookie(res); } catch { /* ignore */ }
       res.status(403).json({
         ok: false,
@@ -2118,7 +2146,8 @@ app.get('/api/sync/stream', (req, res) => {
     res,
     role,
     customerNumber,
-    sessionToken: boundSessionToken
+    sessionToken: boundSessionToken,
+    ip: ipOf(req)
   };
   const closeClient = () => {
     if (closed) return;
@@ -2147,9 +2176,17 @@ app.get('/api/sync/stream', (req, res) => {
 setInterval(() => {
   if (sseClients.size === 0) return;
   for (const client of [...sseClients]) {
-    if (client.sessionToken && !client.sessionToken.startsWith('api:') && !sessions.has(client.sessionToken)) {
-      client.close?.();
-      continue;
+    if (client.sessionToken) {
+      if (client.sessionToken.startsWith('api:')) {
+        const keyId = client.sessionToken.slice(4);
+        if (typeof integrationRouter !== 'undefined' && !(integrationRouter as any)?.isApiKeyIdActive?.(keyId)) {
+          client.close?.();
+          continue;
+        }
+      } else if (!sessions.has(client.sessionToken)) {
+        client.close?.();
+        continue;
+      }
     }
     try {
       client.res.write(': keepalive\n\n');
@@ -2869,6 +2906,11 @@ const integrationRouter = createIntegrationRouter({
   appVersion: '1.0.0',
   rootDir: __dirname,
   getLive: () => opsLiveInfo()
+});
+(integrationRouter as any).setKeyRevokeListener?.((keyId: string) => {
+  if (!keyId) return;
+  apiKeySessions.delete(keyId);
+  revokeSseForSession('api:' + keyId);
 });
 app.use('/api/v1/integration', integrationRouter);
 app.get('/api/v1/openapi.json', (req, res, next) => {
@@ -3952,7 +3994,18 @@ function startSupabaseInit(): Promise<void> {
           shared.orders = hyd.shared.orders;
         }
         if (Array.isArray(hyd.shared.customers) && (hyd.shared.customers.length > 0 || shared.customers.length === 0)) {
-          shared.customers = hyd.shared.customers;
+          const localPrefsByNum = new Map<string, any>();
+          for (const existingCust of shared.customers || []) {
+            if (existingCust?.customerNumber && existingCust.preferences) {
+              localPrefsByNum.set(String(existingCust.customerNumber), existingCust.preferences);
+            }
+          }
+          shared.customers = hyd.shared.customers.map((c: any) => {
+            if (c?.customerNumber && !c.preferences && localPrefsByNum.has(String(c.customerNumber))) {
+              return { ...c, preferences: localPrefsByNum.get(String(c.customerNumber)) };
+            }
+            return c;
+          });
         }
         if (Array.isArray(hyd.shared.messages) && (hyd.shared.messages.length > 0 || shared.messages.length === 0)) {
           shared.messages = hyd.shared.messages;

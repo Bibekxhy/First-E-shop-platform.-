@@ -24,6 +24,7 @@ export interface GalleryPinchOptions<T extends HTMLElement = HTMLElement> {
     meta?: GalleryPinchCommitMeta
   ) => void;
   onPinchEnd?: () => void;
+  getHudDurationMs?: (nextCols: GridColumnCount) => number;
 }
 
 const touchPairDistance = (a: Touch, b: Touch): number =>
@@ -41,7 +42,8 @@ export function useGalleryPinchGrid<T extends HTMLElement>({
   reducedMotion = false,
   onPinchStart,
   onBeforeColumnChange,
-  onPinchEnd
+  onPinchEnd,
+  getHudDurationMs
 }: GalleryPinchOptions<T>) {
   const gridContainerRef = useRef<T | null>(null);
   const [isPinching, setIsPinching] = useState(false);
@@ -57,7 +59,8 @@ export function useGalleryPinchGrid<T extends HTMLElement>({
     reducedMotion,
     onPinchStart,
     onBeforeColumnChange,
-    onPinchEnd
+    onPinchEnd,
+    getHudDurationMs
   });
   liveRef.current = {
     columns: clampGridColumns(columns),
@@ -66,7 +69,8 @@ export function useGalleryPinchGrid<T extends HTMLElement>({
     reducedMotion,
     onPinchStart,
     onBeforeColumnChange,
-    onPinchEnd
+    onPinchEnd,
+    getHudDurationMs
   };
 
   const syncPreviewOrigin = useCallback((focalPoint: PinchFocalPoint) => {
@@ -120,10 +124,11 @@ export function useGalleryPinchGrid<T extends HTMLElement>({
       setHudColumns(cols);
       setHudVisible(true);
       if (hudHideTimer !== null) window.clearTimeout(hudHideTimer);
+      const durationMs = liveRef.current.getHudDurationMs?.(cols) ?? 950;
       hudHideTimer = window.setTimeout(() => {
         setHudVisible(false);
         hudHideTimer = null;
-      }, 950);
+      }, durationMs);
     };
 
     const markPinchActive = (active: boolean) => {

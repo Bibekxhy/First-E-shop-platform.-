@@ -12,27 +12,27 @@ import {
 
 const HANGING_BANNERS = [
   {
-    src: '/assets/aistudio/622452529_1797057400073327_f974b9f3.png',
+    src: '/assets/banners/hanging-1.png',
     topOffsetClass: '-mt-1'
   },
   {
-    src: '/assets/aistudio/338309937_1797057390933649_c49a7cf0.png',
+    src: '/assets/banners/hanging-2.png',
     topOffsetClass: '-mt-1'
   },
   {
-    src: '/assets/aistudio/1072807124_1797057392735744_aabd356b.png',
+    src: '/assets/banners/hanging-3.png',
     topOffsetClass: '-mt-1'
   },
   {
-    src: '/assets/aistudio/259891133_1797057398085204_ee21f2ba.png',
+    src: '/assets/banners/hanging-4.png',
     topOffsetClass: '-mt-1'
   },
   {
-    src: '/assets/aistudio/816295732_1797057394281705_5e72da44.png',
+    src: '/assets/banners/hanging-5.png',
     topOffsetClass: '-mt-2.5 sm:-mt-3'
   },
   {
-    src: '/assets/aistudio/651208174_1797057396253340_521a5992.png',
+    src: '/assets/banners/hanging-6.png',
     topOffsetClass: '-mt-1'
   }
 ] as const;

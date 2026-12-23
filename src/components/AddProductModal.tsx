@@ -12,6 +12,7 @@ import { SmartSizeChartField } from './SmartSizeChartField';
 import { generateSmartSizeChart, MAX_CHART_TEXT } from '../utils/sizeChart';
 import { MorphActionButton, type MorphActionPhase } from './CraftMotionPrimitives';
 import { pushCraftToast } from '../utils/craftMotion';
+import { ProductDescriptionField } from './ProductDescriptionField';
 
 const SAMPLE_PRESET_IMAGES: Record<string, string[]> = {
   men: [
@@ -66,6 +67,7 @@ export const AddProductModal: React.FC = () => {
   const [extraAngles, setExtraAngles] = useState<string[]>([]);
   const [selectedSizes, setSelectedSizes] = useState<string[]>([]);
   const [sizeChart, setSizeChart] = useState<string>('');
+  const [description, setDescription] = useState<string>('');
   const [angleDragOver, setAngleDragOver] = useState(false);
   const [savePhase, setSavePhase] = useState<MorphActionPhase>('idle');
 
@@ -149,10 +151,12 @@ export const AddProductModal: React.FC = () => {
     }).chart;
     const finalChart = (sizeChart.trim() || autoChart).slice(0, MAX_CHART_TEXT);
     const addedName = name.trim();
+    const trimmedDescription = description.trim();
     addNewProduct({
       groupId: `single-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       name: addedName,
       price: Number(price),
+      ...(trimmedDescription ? { description: trimmedDescription } : {}),
       imageUrl: front,
       images: [front],
       backImages: [back],
@@ -173,6 +177,7 @@ export const AddProductModal: React.FC = () => {
     setBack('');
     setExtraAngles([]);
     setSizeChart('');
+    setDescription('');
     setPrice(0);
     window.setTimeout(() => setSavePhase('idle'), 350);
   };
@@ -381,6 +386,16 @@ export const AddProductModal: React.FC = () => {
                   name: name.trim(),
                   availableSizes: sizesToSave(profile, selectedSizes)
                 }}
+              />
+            </section>
+
+            {/* Full-screen Description */}
+            <section>
+              <ProductDescriptionField
+                value={description}
+                onChange={setDescription}
+                labelClassName={label}
+                testId="sp-description"
               />
             </section>
           </div>

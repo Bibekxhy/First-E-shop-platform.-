@@ -92,7 +92,7 @@ export function createOrderActions(deps: OrderActionDeps) {
   };
 
   const placeOrder: StoreContextType['placeOrder'] = (
-    item: OrderItem,
+    itemOrItems: OrderItem | OrderItem[],
     promo?: AppliedPromoSummary
   ) => {
     if (isOwnerLoggedIn) {
@@ -104,30 +104,36 @@ export function createOrderActions(deps: OrderActionDeps) {
       return { success: false, reason: 'not_logged_in' };
     }
 
+    const rawItems = Array.isArray(itemOrItems) ? itemOrItems.filter(Boolean) : [itemOrItems];
+    if (rawItems.length === 0) {
+      return { success: false, reason: 'empty' };
+    }
+
     const currentOrdersList: CustomerOrder[] = Array.isArray(liveRef.current?.orders) ? liveRef.current.orders : orders;
 
     // Generate brand new unique single-use product passkey/token (e.g. 122345F)
-    // Every order confirmation generates a fresh unique token that never matches another customer or re-order
     const productToken = generateUniqueProductToken();
 
     const nextOrderNumber = currentOrdersList.length > 0 ? Math.max(...currentOrdersList.map((o) => o.orderNumber)) + 1 : 1;
     const newOrderId = `ord-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
-    // Apply store discount if active
-    let orderedProduct: { id?: string; category?: string; gender?: string } | undefined;
-    for (const g of groups) {
-      const hit = (g.items || []).find((x) => x.id === item.productId);
-      if (hit) {
-        orderedProduct = { ...hit, category: hit.category || g.category, gender: hit.gender || g.gender };
-        break;
+    // Apply store discount if active for every line item
+    const itemsWithTokenAndDiscount: OrderItem[] = rawItems.map((it, idx) => {
+      let orderedProduct: { id?: string; category?: string; gender?: string } | undefined;
+      for (const g of groups) {
+        const hit = (g.items || []).find((x) => x.id === it.productId);
+        if (hit) {
+          orderedProduct = { ...hit, category: hit.category || g.category, gender: hit.gender || g.gender };
+          break;
+        }
       }
-    }
-    const finalPrice = getEffectivePrice(item.price, orderedProduct);
-    const itemWithTokenAndDiscount: OrderItem = {
-      ...item,
-      price: finalPrice,
-      token: productToken
-    };
+      const finalPrice = getEffectivePrice(it.price, orderedProduct);
+      return {
+        ...it,
+        price: finalPrice,
+        token: idx === 0 ? productToken : generateUniqueProductToken()
+      };
+    });
 
     // Every order stands on its own (the shop never accepts items added to an order that was already sent), and
     // a customer waits 5 seconds between two orders so nobody sends many by accident.
@@ -141,7 +147,10 @@ export function createOrderActions(deps: OrderActionDeps) {
       return { success: false, reason: 'wait' };
     }
 
-    const grossSubtotal = itemWithTokenAndDiscount.price * itemWithTokenAndDiscount.quantity;
+    const grossSubtotal = itemsWithTokenAndDiscount.reduce(
+      (sum, it) => sum + it.price * it.quantity,
+      0
+    );
     const appliedDiscount = promo?.promoCode
       ? Math.min(grossSubtotal, Math.max(0, Math.round(Number(promo.promoDiscount) || 0)))
       : 0;
@@ -158,7 +167,7 @@ export function createOrderActions(deps: OrderActionDeps) {
       wardNo: currentCustomer.wardNo,
       place: currentCustomer.place,
       pin: currentCustomer.pin,
-      items: [itemWithTokenAndDiscount],
+      items: itemsWithTokenAndDiscount,
       ...(promo?.promoCode
         ? {
             subtotalPrice: promo.subtotalPrice ?? grossSubtotal,

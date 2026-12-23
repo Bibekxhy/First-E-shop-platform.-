@@ -20,6 +20,7 @@ import {
 import { CompressingReader } from '../utils/image';
 import { SidePhotoSlot } from './SidePhotoSlot';
 import { comboTotal, isCombo, MAX_COMBO_PARTS } from '../utils/combo';
+import { ProductDescriptionField } from './ProductDescriptionField';
 import { sanitizeExtraAngles } from '../utils/sides';
 import { NoChangesNotice } from './NoChangesNotice';
 import { MorphActionButton } from './CraftMotionPrimitives';
@@ -1037,18 +1038,13 @@ export const EditProductModal: React.FC = () => {
             )}
 
             {/* Description */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Description (Optional)
-              </label>
-              <textarea
-                rows={2}
-                placeholder="Optional notes..."
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                className="w-full px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-              />
-            </div>
+            <ProductDescriptionField
+              value={description}
+              onChange={setDescription}
+              labelClassName="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+              placeholder="Optional notes..."
+              testId="edit-description"
+            />
 
             {/* Inline Delete Confirmation Step (Delete -> Confirm -> Save Changes) */}
             {showDeleteConfirm && !markedForDelete && (

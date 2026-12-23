@@ -202,21 +202,22 @@ export const SYSTEM_PAGES: PageDefinition[] = [
     name: 'Delivery Manager Hub',
     parentHub: 'manager_hub',
     title: 'Customer Service & Order Dispatch Hub',
-    description: 'Logistics management dashboard featuring 4 order lifecycle columns (Pending, Confirmed, Shipped, Cancelled), driver phone management (star default, add 10-digit Nepal numbers), and instant WhatsApp dispatch message generation.',
+    description: 'Logistics management dashboard featuring the full order fulfillment lifecycle (Pending, Accepted/Packing, Out for Delivery, Completed, Rejected/Stock-Hold, Cancelled, Returned), driver accounts with PIN codes, live GPS tracking, delivery proof photos, notes/customer messages, and WhatsApp dispatch.',
     layoutHierarchy: [
       'StoreHeader',
       'CustomerServicePortal',
       'DriverPhoneManagementBar',
       'OrderSearchAndFilter',
-      'OrderKanbanColumns'
+      'OrderKanbanColumns',
+      'ManagerLiveTrackPanel'
     ],
     componentTree: [
-      { name: 'DriverSelector', role: 'Pick active delivery driver phone number with star marking default' },
+      { name: 'DriverSelector', role: 'Assign delivery driver account or default phone for dispatch' },
       { name: 'OrderSearchInput', role: 'Search orders by customer name, phone number, token, or order ID' },
-      { name: 'OrderColumnPending', role: 'List of newly placed customer orders waiting for phone confirmation' },
-      { name: 'OrderColumnConfirmed', role: 'Orders verified by call, ready for driver assignment' },
-      { name: 'OrderColumnShipped', role: 'Orders out for delivery with driver details' },
-      { name: 'OrderColumnCancelled', role: 'Cancelled orders archive' },
+      { name: 'OrderColumnPending', role: 'Newly placed customer orders waiting for acceptance' },
+      { name: 'OrderColumnAccepted', role: 'Accepted orders ready for packing (with packingAt marker)' },
+      { name: 'OrderColumnOutForDelivery', role: 'Orders out with a driver featuring live GPS tracking & proof upload' },
+      { name: 'OrderColumnCompleted', role: 'Delivered orders archive (plus Rejected, Cancelled, and Returned)' },
       { name: 'WhatsAppDispatchButton', role: 'Generates pre-formatted WhatsApp message to send delivery instructions to driver' }
     ],
     responsiveBehavior: {

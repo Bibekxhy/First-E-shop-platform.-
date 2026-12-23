@@ -200,7 +200,9 @@ import {
   assert.ok(catalogSrc.includes('useGalleryPinchGrid'), 'ProductCatalog must use useGalleryPinchGrid');
   assert.ok(catalogSrc.includes('setProductGridColumns'), 'ProductCatalog must sync pinch with setProductGridColumns');
   assert.ok(catalogSrc.includes('data-product-card-id'), 'ProductCatalog must tag product cards for focal scroll anchoring');
-  assert.ok(catalogSrc.includes('gallery-pinch-hud'), 'ProductCatalog must render gallery-pinch-hud feedback');
+  const hudSrc = fs.readFileSync('src/components/CustomerGridPopupHud.tsx', 'utf8');
+  assert.ok(catalogSrc.includes('CustomerGridPopupHud'), 'ProductCatalog must render CustomerGridPopupHud');
+  assert.ok(hudSrc.includes('gallery-pinch-hud'), 'CustomerGridPopupHud must render gallery-pinch-hud feedback');
 
   const swipeSrc = fs.readFileSync('src/hooks/useSwipeNav.ts', 'utf8');
   assert.ok(swipeSrc.includes('pinchActive'), 'useSwipeNav must yield cleanly while gallery pinch is active');

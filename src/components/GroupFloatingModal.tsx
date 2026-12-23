@@ -27,9 +27,11 @@ export const GroupFloatingModal: React.FC = () => {
     floatingGroup,
     setFloatingGroup,
     setOrderTargetItem,
+    setIsCustomerAuthOpen,
     setZoomedImage,
     currentScreen,
     activePortal,
+    isCustomerAuthenticated,
     isOwnerLoggedIn,
     isServiceLoggedIn,
     settings,
@@ -204,6 +206,11 @@ export const GroupFloatingModal: React.FC = () => {
 
   const handleOrderChoice = (choice: typeof allClothingChoices[0]) => {
     if (choice?.item?.isOutOfStock) return;
+    if (!isCustomerAuthenticated || currentScreen !== 'store' || activePortal !== 'customer') {
+      setFloatingGroup(null);
+      setIsCustomerAuthOpen(true);
+      return;
+    }
     const designatedImage = choice.imageUrl;
     setFloatingGroup(null);
     setOrderTargetItem({

@@ -28,7 +28,8 @@ import {
   Mail,
   ArrowUpRight,
   Loader2,
-  SlidersHorizontal
+  SlidersHorizontal,
+  AlertCircle
 } from 'lucide-react';
 import { isValidNepalPhone } from './CustomerAuthModal';
 import { copyText } from '../utils/clipboard';
@@ -81,6 +82,13 @@ export const EditProfileModal: React.FC = () => {
   const [copiedField, setCopiedField] = useState<'' | 'id' | 'phone' | 'address'>('');
   const [savedSuccessToast, setSavedSuccessToast] = useState(false);
   const [phoneError, setPhoneError] = useState('');
+  const [touchedFields, setTouchedFields] = useState<{
+    name: boolean;
+    phone: boolean;
+    district: boolean;
+    municipality: boolean;
+  }>({ name: false, phone: false, district: false, municipality: false });
+  const [submitAttempted, setSubmitAttempted] = useState(false);
 
   // Owner quick-view state (when opened from storefront header while signed in as owner)
   const [isEditingShopName, setIsEditingShopName] = useState(false);
@@ -96,7 +104,8 @@ export const EditProfileModal: React.FC = () => {
 
   const syncDraftFromCustomer = () => {
     if (!currentCustomer) return;
-    const dist = currentCustomer.district || 'Kathmandu';
+    const rawDist = (currentCustomer.district || '').trim();
+    const dist = rawDist || 'Kathmandu';
     setEditName(currentCustomer.name || '');
     setEditPhone(currentCustomer.phone || '');
     setEditDistrict(dist);
@@ -105,6 +114,8 @@ export const EditProfileModal: React.FC = () => {
     setEditPlace(currentCustomer.place || '');
     setDistrictFilter('');
     setPhoneError('');
+    setTouchedFields({ name: false, phone: false, district: false, municipality: false });
+    setSubmitAttempted(false);
   };
 
   useEffect(() => {
@@ -132,13 +143,19 @@ export const EditProfileModal: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isEditProfileOpen, setIsEditProfileOpen]);
 
-  const filteredDistricts = useMemo(() => {
+  const districtFilterMatches = useMemo(() => {
     const q = districtFilter.trim().toLowerCase();
     if (!q) return DISTRICT_NAMES;
-    const matches = DISTRICT_NAMES.filter((d) => d.toLowerCase().includes(q));
-    if (matches.includes(editDistrict)) return matches;
-    return [editDistrict, ...matches];
-  }, [districtFilter, editDistrict]);
+    return DISTRICT_NAMES.filter((d) => d.toLowerCase().includes(q));
+  }, [districtFilter]);
+
+  const filteredDistricts = useMemo(() => {
+    if (!districtFilter.trim()) return DISTRICT_NAMES;
+    if (DISTRICT_NAMES.includes(editDistrict) && !districtFilterMatches.includes(editDistrict)) {
+      return [editDistrict, ...districtFilterMatches];
+    }
+    return districtFilterMatches;
+  }, [districtFilter, districtFilterMatches, editDistrict]);
 
   const sheetSwipe = useSheetSwipeGesture({
     onClose: () => {
@@ -214,9 +231,59 @@ export const EditProfileModal: React.FC = () => {
         editPlace.trim() !== (currentCustomer.place || '').trim())
   );
 
+  const trimmedEditPhone = editPhone.trim();
+  const isPhoneValid = isValidNepalPhone(trimmedEditPhone);
+  const phoneValidationMessage = (() => {
+    if (!trimmedEditPhone) return 'Please enter your 10-digit Nepal mobile number.';
+    if (
+      (trimmedEditPhone.length === 1 && trimmedEditPhone !== '9') ||
+      (trimmedEditPhone.length >= 2 && !/^9[78]/.test(trimmedEditPhone))
+    ) {
+      return 'Nepal mobile numbers must start with 98 or 97.';
+    }
+    if (trimmedEditPhone.length < 10) {
+      const remaining = 10 - trimmedEditPhone.length;
+      return `Enter ${remaining} more ${remaining === 1 ? 'digit' : 'digits'} (10 digits total).`;
+    }
+    if (!isPhoneValid) {
+      return 'Phone number must be 10 digits starting with 98 or 97.';
+    }
+    return '';
+  })();
+
+  const isDistrictValid = DISTRICT_NAMES.includes(editDistrict);
+  const districtValidationMessage = !editDistrict.trim()
+    ? 'Please select a delivery district.'
+    : !isDistrictValid
+    ? 'Please select a valid Nepal delivery district from the 77 districts list.'
+    : '';
+  const hasDistrictFilterNoMatch = districtFilter.trim().length > 0 && districtFilterMatches.length === 0;
+
+  const isMunicipalityValid = isDistrictValid && editLocalUnits.includes(editMunicipality);
+  const municipalityValidationMessage = !isDistrictValid
+    ? 'Select a valid district first.'
+    : !isMunicipalityValid
+    ? `Please select a local unit in ${editDistrict}.`
+    : '';
+
+  const showPhoneInlineError =
+    Boolean(phoneValidationMessage) &&
+    (submitAttempted || touchedFields.phone || trimmedEditPhone.length > 0);
+  const showDistrictInlineError =
+    Boolean(districtValidationMessage) &&
+    (submitAttempted || touchedFields.district || !isDistrictValid);
+  const showMunicipalityInlineError =
+    Boolean(municipalityValidationMessage) &&
+    (submitAttempted || touchedFields.municipality || (isDistrictValid && !isMunicipalityValid));
+  const hasCustomerFormErrors = Boolean(
+    !editName.trim() || phoneValidationMessage || districtValidationMessage || municipalityValidationMessage
+  );
+
   const handleSaveCustomerInfo = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentCustomer || !customerInfoChanged || savingCustomer) return;
+    setSubmitAttempted(true);
+    setTouchedFields({ name: true, phone: true, district: true, municipality: true });
     setPhoneError('');
 
     if (!editName.trim()) {
@@ -224,13 +291,18 @@ export const EditProfileModal: React.FC = () => {
       return;
     }
 
-    if (!isValidNepalPhone(editPhone.trim())) {
-      setPhoneError('Phone number must be 10 digits starting with 98 or 97.');
+    if (phoneValidationMessage) {
+      setPhoneError(phoneValidationMessage);
       return;
     }
 
-    if (!editLocalUnits.includes(editMunicipality)) {
-      setPhoneError(`Please select a local unit in ${editDistrict}.`);
+    if (districtValidationMessage) {
+      setPhoneError(districtValidationMessage);
+      return;
+    }
+
+    if (municipalityValidationMessage) {
+      setPhoneError(municipalityValidationMessage);
       return;
     }
     const safeWard = editAvailableWards.includes(parseInt(editWard, 10)) ? editWard : '1';
@@ -239,7 +311,7 @@ export const EditProfileModal: React.FC = () => {
     try {
       const result = await updateCustomerProfile({
         name: editName.trim(),
-        phone: editPhone.trim(),
+        phone: trimmedEditPhone,
         district: editDistrict,
         municipality: editMunicipality,
         wardNo: safeWard,
@@ -250,6 +322,8 @@ export const EditProfileModal: React.FC = () => {
         return;
       }
 
+      setSubmitAttempted(false);
+      setTouchedFields({ name: false, phone: false, district: false, municipality: false });
       setActiveTab('overview');
       setSavedSuccessToast(true);
       window.setTimeout(() => setSavedSuccessToast(false), 2800);
@@ -824,10 +898,11 @@ export const EditProfileModal: React.FC = () => {
 
               {/* TAB 2: EDIT DETAILS & NEPAL ADDRESS */}
               {activeTab === 'edit' && (
-                <form onSubmit={handleSaveCustomerInfo} className="space-y-4">
+                <form onSubmit={handleSaveCustomerInfo} noValidate className="space-y-4">
                   {phoneError && (
-                    <div role="alert" className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs font-medium text-rose-700 dark:text-rose-300">
-                      {phoneError}
+                    <div role="alert" className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs font-medium text-rose-700 dark:text-rose-300 flex items-start gap-2">
+                      <AlertCircle size={15} className="shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                      <span>{phoneError}</span>
                     </div>
                   )}
 
@@ -840,9 +915,24 @@ export const EditProfileModal: React.FC = () => {
                         type="text"
                         required
                         value={editName}
-                        onChange={(e) => setEditName(e.target.value)}
-                        className={INPUT_CLASS}
+                        onChange={(e) => {
+                          setEditName(e.target.value);
+                          setPhoneError('');
+                        }}
+                        onBlur={() => setTouchedFields((prev) => ({ ...prev, name: true }))}
+                        aria-invalid={Boolean((submitAttempted || touchedFields.name) && !editName.trim())}
+                        className={`${INPUT_CLASS} ${
+                          (submitAttempted || touchedFields.name) && !editName.trim()
+                            ? 'border-rose-500 dark:border-rose-500 focus:ring-rose-500'
+                            : ''
+                        }`}
                       />
+                      {(submitAttempted || touchedFields.name) && !editName.trim() && (
+                        <p role="alert" className="text-xs text-rose-600 dark:text-rose-400 mt-1.5 flex items-center gap-1.5">
+                          <AlertCircle size={13} className="shrink-0" />
+                          <span>Please enter your full name.</span>
+                        </p>
+                      )}
                     </div>
 
                     <div>
@@ -852,8 +942,10 @@ export const EditProfileModal: React.FC = () => {
                         </label>
                         <span
                           className={`text-xs font-mono tabular-nums ${
-                            isValidNepalPhone(editPhone)
+                            isPhoneValid
                               ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                              : showPhoneInlineError
+                              ? 'text-rose-600 dark:text-rose-400 font-medium'
                               : 'text-zinc-400 dark:text-zinc-500'
                           }`}
                         >
@@ -871,23 +963,58 @@ export const EditProfileModal: React.FC = () => {
                           required
                           maxLength={10}
                           value={editPhone}
+                          aria-invalid={showPhoneInlineError}
+                          aria-describedby="cust-phone-feedback"
                           onChange={(e) => {
                             const digits = e.target.value.replace(/\D/g, '').slice(0, 10);
                             setEditPhone(digits);
                             setPhoneError('');
                           }}
-                          className={`${INPUT_CLASS} pl-14 pr-10 font-mono tabular-nums`}
+                          onBlur={() => setTouchedFields((prev) => ({ ...prev, phone: true }))}
+                          className={`${INPUT_CLASS} pl-14 pr-10 font-mono tabular-nums ${
+                            showPhoneInlineError
+                              ? 'border-rose-500 dark:border-rose-500 focus:ring-rose-500'
+                              : isPhoneValid
+                              ? 'border-emerald-500/80 dark:border-emerald-500/70'
+                              : ''
+                          }`}
                         />
-                        {isValidNepalPhone(editPhone) && (
+                        {isPhoneValid ? (
                           <CheckCircle2
                             size={16}
+                            aria-hidden="true"
                             className="absolute right-3.5 top-1/2 -translate-y-1/2 text-emerald-600 dark:text-emerald-400"
                           />
-                        )}
+                        ) : showPhoneInlineError ? (
+                          <AlertCircle
+                            size={16}
+                            aria-hidden="true"
+                            className="absolute right-3.5 top-1/2 -translate-y-1/2 text-rose-500 dark:text-rose-400"
+                          />
+                        ) : null}
                       </div>
-                      {editPhone.length > 0 && !isValidNepalPhone(editPhone) && (
-                        <p className="text-xs text-amber-700 dark:text-amber-400 mt-1">
-                          Must be 10 digits starting with 98 or 97
+                      {showPhoneInlineError ? (
+                        <p
+                          id="cust-phone-feedback"
+                          role="alert"
+                          data-testid="cust-phone-error"
+                          className="text-xs text-rose-600 dark:text-rose-400 mt-1.5 flex items-center gap-1.5"
+                        >
+                          <AlertCircle size={13} className="shrink-0" />
+                          <span>{phoneValidationMessage}</span>
+                        </p>
+                      ) : isPhoneValid ? (
+                        <p
+                          id="cust-phone-feedback"
+                          data-testid="cust-phone-valid"
+                          className="text-xs text-emerald-700 dark:text-emerald-400 mt-1.5 flex items-center gap-1.5"
+                        >
+                          <CheckCircle2 size={13} className="shrink-0" />
+                          <span>Valid 10-digit Nepal mobile number</span>
+                        </p>
+                      ) : (
+                        <p id="cust-phone-feedback" className="text-xs text-zinc-500 dark:text-zinc-400 mt-1.5">
+                          10-digit mobile number starting with 98 or 97
                         </p>
                       )}
                     </div>
@@ -904,7 +1031,17 @@ export const EditProfileModal: React.FC = () => {
 
                     {/* Quick District Search + Select */}
                     <div className="space-y-2">
-                      <label htmlFor="cust-district" className={LABEL_CLASS}>District *</label>
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="cust-district" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                          District *
+                        </label>
+                        {isDistrictValid && (
+                          <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1">
+                            <CheckCircle2 size={12} aria-hidden="true" />
+                            <span>Verified district</span>
+                          </span>
+                        )}
+                      </div>
                       <div className="relative">
                         <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" />
                         <input
@@ -913,27 +1050,86 @@ export const EditProfileModal: React.FC = () => {
                           onChange={(e) => setDistrictFilter(e.target.value)}
                           placeholder="Quick filter district (e.g. Kathmandu, Sunsari)…"
                           aria-label="Filter districts"
-                          className="w-full min-h-9 pl-9 pr-3 py-1.5 text-xs bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-200 dark:border-zinc-800 rounded-lg text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900 dark:focus:ring-zinc-100"
+                          className={`w-full min-h-9 pl-9 pr-14 py-1.5 text-xs bg-zinc-50 dark:bg-zinc-900/70 border rounded-lg text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 ${
+                            hasDistrictFilterNoMatch
+                              ? 'border-amber-400 dark:border-amber-600 focus:ring-amber-500'
+                              : 'border-zinc-200 dark:border-zinc-800 focus:ring-zinc-900 dark:focus:ring-zinc-100'
+                          }`}
                         />
+                        {districtFilter.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => setDistrictFilter('')}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[11px] font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        )}
                       </div>
+                      {hasDistrictFilterNoMatch && (
+                        <p
+                          role="status"
+                          data-testid="cust-district-filter-empty"
+                          className="text-xs text-amber-700 dark:text-amber-400 flex items-center gap-1.5"
+                        >
+                          <AlertCircle size={13} className="shrink-0" />
+                          <span>No Nepal district matches &ldquo;{districtFilter.trim()}&rdquo;. Clear the filter or try another spelling.</span>
+                        </p>
+                      )}
                       <select
                         id="cust-district"
-                        value={editDistrict}
+                        value={isDistrictValid ? editDistrict : ''}
+                        aria-invalid={showDistrictInlineError}
+                        aria-describedby="cust-district-feedback"
                         onChange={(e) => {
                           const newDist = e.target.value;
                           setEditDistrict(newDist);
+                          setTouchedFields((prev) => ({ ...prev, district: true, municipality: false }));
                           const units = getSortedLocalUnits(newDist);
                           setEditMunicipality(units[0] || '');
                           setEditWard('1');
+                          setPhoneError('');
                         }}
-                        className={INPUT_CLASS}
+                        onBlur={() => setTouchedFields((prev) => ({ ...prev, district: true }))}
+                        className={`${INPUT_CLASS} ${
+                          showDistrictInlineError
+                            ? 'border-rose-500 dark:border-rose-500 focus:ring-rose-500'
+                            : isDistrictValid
+                            ? 'border-emerald-500/80 dark:border-emerald-500/70'
+                            : ''
+                        }`}
                       >
+                        {!isDistrictValid && (
+                          <option value="" disabled>
+                            Select delivery district
+                          </option>
+                        )}
                         {filteredDistricts.map((d) => (
                           <option key={d} value={d}>
                             {d}
                           </option>
                         ))}
                       </select>
+                      {showDistrictInlineError ? (
+                        <p
+                          id="cust-district-feedback"
+                          role="alert"
+                          data-testid="cust-district-error"
+                          className="text-xs text-rose-600 dark:text-rose-400 flex items-center gap-1.5"
+                        >
+                          <AlertCircle size={13} className="shrink-0" />
+                          <span>{districtValidationMessage}</span>
+                        </p>
+                      ) : isDistrictValid ? (
+                        <p
+                          id="cust-district-feedback"
+                          data-testid="cust-district-valid"
+                          className="text-xs text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5"
+                        >
+                          <CheckCircle2 size={13} className="shrink-0" />
+                          <span>Delivery available in {editDistrict} District ({editLocalUnits.length} local units)</span>
+                        </p>
+                      ) : null}
                     </div>
 
                     {/* Municipality & Ward side-by-side */}
@@ -944,14 +1140,23 @@ export const EditProfileModal: React.FC = () => {
                         </label>
                         <select
                           id="cust-muni"
-                          value={editLocalUnits.includes(editMunicipality) ? editMunicipality : ''}
+                          value={isMunicipalityValid ? editMunicipality : ''}
+                          aria-invalid={showMunicipalityInlineError}
+                          aria-describedby={showMunicipalityInlineError ? 'cust-muni-error' : undefined}
                           onChange={(e) => {
                             setEditMunicipality(e.target.value);
+                            setTouchedFields((prev) => ({ ...prev, municipality: true }));
                             setEditWard('1');
+                            setPhoneError('');
                           }}
-                          className={INPUT_CLASS}
+                          onBlur={() => setTouchedFields((prev) => ({ ...prev, municipality: true }))}
+                          className={`${INPUT_CLASS} ${
+                            showMunicipalityInlineError
+                              ? 'border-rose-500 dark:border-rose-500 focus:ring-rose-500'
+                              : ''
+                          }`}
                         >
-                          {!editLocalUnits.includes(editMunicipality) && (
+                          {!isMunicipalityValid && (
                             <option value="" disabled>
                               Select local unit
                             </option>
@@ -962,6 +1167,17 @@ export const EditProfileModal: React.FC = () => {
                             </option>
                           ))}
                         </select>
+                        {showMunicipalityInlineError && (
+                          <p
+                            id="cust-muni-error"
+                            role="alert"
+                            data-testid="cust-muni-error"
+                            className="text-xs text-rose-600 dark:text-rose-400 mt-1.5 flex items-center gap-1.5"
+                          >
+                            <AlertCircle size={13} className="shrink-0" />
+                            <span>{municipalityValidationMessage}</span>
+                          </p>
+                        )}
                       </div>
 
                       <div>
@@ -1033,9 +1249,9 @@ export const EditProfileModal: React.FC = () => {
                     )}
                     <button
                       type="submit"
-                      disabled={!customerInfoChanged || savingCustomer}
+                      disabled={!customerInfoChanged || savingCustomer || hasCustomerFormErrors}
                       className={`flex-1 min-h-11 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors ${
-                        customerInfoChanged && !savingCustomer
+                        customerInfoChanged && !savingCustomer && !hasCustomerFormErrors
                           ? 'bg-zinc-950 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 cursor-pointer'
                           : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-400 dark:text-zinc-500 cursor-not-allowed'
                       }`}

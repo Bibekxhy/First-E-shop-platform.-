@@ -10,6 +10,7 @@ export interface SseClient {
   role: 'owner' | 'service' | 'customer' | 'guest';
   customerNumber: string;
   sessionToken?: string;
+  ip?: string;
   close?: () => void;
 }
 
@@ -22,6 +23,8 @@ export interface SyncBroadcastPayload {
   fv?: number;
   type?: string;
   orderId?: string;
+  customerNumber?: string;
+  v?: number;
   targetCustomerNumbers?: string[];
   targetStaffRoles?: Array<'owner' | 'service'>;
   staffOnly?: boolean;
@@ -37,12 +40,17 @@ interface SseTicketRecord {
 
 export const SSE_TICKET_TTL_MS = 30_000;
 const MAX_SSE_TICKETS = 30_000;
+const MAX_TICKETS_PER_SESSION = 10;
+const MAX_SSE_PER_CUSTOMER = Math.max(2, Number(process.env.MAX_SSE_PER_CUSTOMER) || 8);
+const MAX_SSE_PER_STAFF = Math.max(4, Number(process.env.MAX_SSE_PER_STAFF) || 20);
+const MAX_SSE_PER_GUEST_IP = Math.max(2, Number(process.env.MAX_SSE_PER_GUEST_IP) || 12);
 export const SSE_PAD = ' '.repeat(2048);
 const PRESENCE_THROTTLE_MS = 2000;
 
 export interface RealtimeHubDeps {
   getSession: (token: string) => ServerSession | undefined;
   hasSession: (token: string) => boolean;
+  isApiKeyActive?: (keyId: string) => boolean;
   findCustomerByNumber: (customerNumber: unknown) => any | null;
   isCustomerBlacklisted: (acct: any) => boolean;
   registerSessionRevokeListener?: (listener: (token: string) => void) => void;
@@ -54,7 +62,21 @@ export function createRealtimeHub(deps: RealtimeHubDeps) {
   const staffClients = new Set<SseClient>();
   const ownerClients = new Set<SseClient>();
   const guestClients = new Set<SseClient>();
+  const guestIpBuckets = new Map<string, Set<SseClient>>();
   const sessionBuckets = new Map<string, Set<SseClient>>();
+
+  const evictOldestFromBucket = (bucket: Set<SseClient> | undefined, maxAllowed: number) => {
+    if (!bucket) return;
+    while (bucket.size >= maxAllowed) {
+      const oldest = bucket.values().next().value as SseClient | undefined;
+      if (!oldest) break;
+      if (oldest.close) oldest.close();
+      else {
+        sseClients.delete(oldest);
+        try { oldest.res.end(); } catch { /* ignore */ }
+      }
+    }
+  };
 
   const indexAdd = (client: SseClient) => {
     if (client.role === 'owner') {
@@ -71,6 +93,14 @@ export function createRealtimeHub(deps: RealtimeHubDeps) {
       set.add(client);
     } else {
       guestClients.add(client);
+      if (client.ip) {
+        let gset = guestIpBuckets.get(client.ip);
+        if (!gset) {
+          gset = new Set<SseClient>();
+          guestIpBuckets.set(client.ip, gset);
+        }
+        gset.add(client);
+      }
     }
     if (client.sessionToken) {
       let sset = sessionBuckets.get(client.sessionToken);
@@ -86,6 +116,13 @@ export function createRealtimeHub(deps: RealtimeHubDeps) {
     staffClients.delete(client);
     ownerClients.delete(client);
     guestClients.delete(client);
+    if (client.ip) {
+      const gset = guestIpBuckets.get(client.ip);
+      if (gset) {
+        gset.delete(client);
+        if (gset.size === 0) guestIpBuckets.delete(client.ip);
+      }
+    }
     if (client.customerNumber) {
       const set = customerBuckets.get(client.customerNumber);
       if (set) {
@@ -107,6 +144,14 @@ export function createRealtimeHub(deps: RealtimeHubDeps) {
     get size() { return rawClients.size; },
     add(client: SseClient) {
       if (!rawClients.has(client)) {
+        // Isolate each actor's concurrent SSE slots so no single customer, staff session, or guest IP can exhaust the global pool
+        if (client.role === 'customer' && client.customerNumber) {
+          evictOldestFromBucket(customerBuckets.get(client.customerNumber), MAX_SSE_PER_CUSTOMER);
+        } else if ((client.role === 'owner' || client.role === 'service') && client.sessionToken) {
+          evictOldestFromBucket(sessionBuckets.get(client.sessionToken), MAX_SSE_PER_STAFF);
+        } else if (client.role === 'guest' && client.ip) {
+          evictOldestFromBucket(guestIpBuckets.get(client.ip), MAX_SSE_PER_GUEST_IP);
+        }
         rawClients.add(client);
         indexAdd(client);
       }
@@ -123,6 +168,7 @@ export function createRealtimeHub(deps: RealtimeHubDeps) {
       staffClients.clear();
       ownerClients.clear();
       guestClients.clear();
+      guestIpBuckets.clear();
       sessionBuckets.clear();
     },
     has(client: SseClient) { return rawClients.has(client); },
@@ -146,6 +192,19 @@ export function createRealtimeHub(deps: RealtimeHubDeps) {
 
   function issueSseTicket(sess: ServerSession): string {
     const now = Date.now();
+    // Cap pending tickets per session so one user cannot evict another user's pending tickets
+    const ownTickets: string[] = [];
+    for (const [k, rec] of sseTickets) {
+      if (rec.expiresAt <= now) {
+        sseTickets.delete(k);
+      } else if (rec.sessionToken === sess.token) {
+        ownTickets.push(k);
+      }
+    }
+    while (ownTickets.length >= MAX_TICKETS_PER_SESSION) {
+      const oldestOwn = ownTickets.shift();
+      if (oldestOwn) sseTickets.delete(oldestOwn);
+    }
     if (sseTickets.size >= MAX_SSE_TICKETS) pruneSseTickets(now);
     const ticket = crypto.randomBytes(24).toString('hex');
     sseTickets.set(ticket, {
@@ -167,7 +226,11 @@ export function createRealtimeHub(deps: RealtimeHubDeps) {
     // Single-use: always consume immediately so tickets cannot be replayed
     sseTickets.delete(key);
     if (rec.expiresAt <= Date.now()) return null;
-    if (!rec.sessionToken.startsWith('api:')) {
+    if (rec.sessionToken.startsWith('api:')) {
+      if (deps.isApiKeyActive && !deps.isApiKeyActive(rec.sessionToken.slice(4))) {
+        return null;
+      }
+    } else {
       const liveSess = deps.getSession(rec.sessionToken);
       if (!liveSess || liveSess.expiresAt <= Date.now()) return null;
       if (liveSess.role === 'customer') {
@@ -201,10 +264,15 @@ export function createRealtimeHub(deps: RealtimeHubDeps) {
   deps.registerSessionRevokeListener?.(revokeSseForSession);
 
   function sendToClient(client: SseClient, frame: string) {
-    if (client.sessionToken && !client.sessionToken.startsWith('api:') && !deps.hasSession(client.sessionToken)) {
-      if (client.close) client.close();
-      else sseClients.delete(client);
-      return;
+    if (client.sessionToken) {
+      const revoked = client.sessionToken.startsWith('api:')
+        ? Boolean(deps.isApiKeyActive && !deps.isApiKeyActive(client.sessionToken.slice(4)))
+        : !deps.hasSession(client.sessionToken);
+      if (revoked) {
+        if (client.close) client.close();
+        else sseClients.delete(client);
+        return;
+      }
     }
     try {
       client.res.write(frame);
@@ -237,7 +305,8 @@ export function createRealtimeHub(deps: RealtimeHubDeps) {
       wirePayload.type === 'chat' ||
       wirePayload.type === 'presence' ||
       wirePayload.type === 'feedback' ||
-      wirePayload.type === 'promos';
+      wirePayload.type === 'promos' ||
+      wirePayload.type === 'profile_photo';
 
     // Fast path 1: owner-only or presence updates (only iterates owner sockets, O(1))
     if (ownerOnly || (wirePayload.type === 'presence' && !custList)) {
@@ -247,8 +316,8 @@ export function createRealtimeHub(deps: RealtimeHubDeps) {
       return;
     }
 
-    // Fast path 2: staff-only updates
-    if (staffOnly) {
+    // Fast path 2: staff-only updates (or untargeted profile_photo as defense-in-depth)
+    if (staffOnly || (wirePayload.type === 'profile_photo' && !custList)) {
       for (const client of Array.from(staffClients)) {
         if (staffSet.has(client.role as 'owner' | 'service')) {
           sendToClient(client, frame);
@@ -257,7 +326,7 @@ export function createRealtimeHub(deps: RealtimeHubDeps) {
       return;
     }
 
-    // Fast path 3: customer-targeted order / message / chat events (O(target customers + staff), NOT O(all 10k users))
+    // Fast path 3: customer-targeted order / message / chat / profile_photo events (O(target customers + staff), NOT O(all 10k users))
     if (custList) {
       for (const cn of new Set(custList)) {
         const bucket = customerBuckets.get(cn);

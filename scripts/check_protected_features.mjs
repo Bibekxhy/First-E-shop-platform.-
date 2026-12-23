@@ -76,10 +76,64 @@ for (const f of ['AddProductModal', 'AddGroupProductModal', 'EditProductModal', 
   if (/new CompressingReader\([^)]*square:\s*false/.test(t)) problems.push(`src/components/${f}.tsx: product pictures must stay square (do not pass square: false here)`);
 }
 
+// --- Permanent Custom Grid Packs, Audio & Itachi Tsukuyomi World Assets ---
+{
+  const needNonEmptyFile = (relPath, label) => {
+    const abs = path.join(root, relPath);
+    try {
+      const stat = fs.statSync(abs);
+      if (!stat.isFile() || stat.size === 0) {
+        problems.push(`${relPath} is empty or not a file (${label})`);
+      }
+    } catch {
+      problems.push(`${relPath} is MISSING (${label})`);
+    }
+  };
+
+  const permanentPacks = [
+    'orange-hoodie-chibi', 'luffy', 'zoro', 'naruto', 'itachi-uchiha',
+    'naruto-uzumaki-2', 'jiraiya', 'hinata-hyuga', 'jujutsu-kaisen',
+    'one-piece', 'sung-jinwoo', 'saitama'
+  ];
+  for (const packId of permanentPacks) {
+    for (const f of ['thumb.png', '1.png', '2.png', '3.png', '4.png', 'fx.png', 'sfx.png']) {
+      needNonEmptyFile(`public/assets/category-png/${packId}/${f}`, `permanent ${packId} grid asset`);
+    }
+  }
+  for (const audioPackId of ['itachi-uchiha', 'naruto-uzumaki-2', 'jiraiya', 'hinata-hyuga']) {
+    for (const f of ['1.mp3', '2.mp3', '3.mp3', '4.mp3']) {
+      needNonEmptyFile(
+        `public/assets/category-audio/${audioPackId}/${f}`,
+        `permanent ${audioPackId} audio`
+      );
+    }
+  }
+  for (const f of ['moon-sky.jpg', 'mangekyo.png', 'crows.png', 'crows-sprites.png', 'feathers.png', 'amaterasu.png']) {
+    needNonEmptyFile(`public/assets/category-png/itachi-uchiha/world/${f}`, 'permanent Itachi Tsukuyomi world asset');
+  }
+  for (const f of ['heaven-sky.jpg', 'sage-halo.webp', 'toad-ascension.webp', 'cloud-plume-left.webp', 'cloud-plume-right.webp', 'puff-sprites.webp', 'sparkles.webp']) {
+    needNonEmptyFile(`public/assets/category-png/jiraiya/world/${f}`, 'permanent Jiraiya Heavenly Poot Ascension world asset');
+  }
+  for (const f of ['merged-sky.jpg', 'pink-bg.jpg', 'gold-bg.jpg', 'crest.webp', 'embrace.webp', 'hinata-walk.webp', 'naruto-walk.webp', 'kiba-akamaru.webp', 'particles.webp']) {
+    needNonEmptyFile(`public/assets/category-png/hinata-hyuga/world/${f}`, 'permanent Hinata Hyuga Sakura & Gold Embrace world asset');
+  }
+
+  need('src/components/TsukuyomiWorldOverlay.tsx', 'Tsukuyomi world overlay', 'export const TsukuyomiWorldOverlay', 'TsukuyomiParticleCanvas');
+  need('src/components/TsukuyomiParticleCanvas.tsx', 'Tsukuyomi particle canvas', 'export const TsukuyomiParticleCanvas');
+  need('src/App.tsx', 'Tsukuyomi overlay mounted in Customer Shop', '<TsukuyomiWorldOverlay');
+  need('src/components/JiraiyaWorldOverlay.tsx', 'Jiraiya Heavenly Poot Ascension world overlay', 'export const JiraiyaWorldOverlay', 'JiraiyaParticleCanvas');
+  need('src/components/JiraiyaParticleCanvas.tsx', 'Jiraiya particle canvas', 'export const JiraiyaParticleCanvas');
+  need('src/App.tsx', 'Jiraiya overlay mounted in Customer Shop', '<JiraiyaWorldOverlay');
+  need('src/components/HinataWorldOverlay.tsx', 'Hinata Hyuga Sakura & Gold Embrace world overlay', 'export const HinataWorldOverlay', 'HinataParticleCanvas');
+  need('src/components/HinataParticleCanvas.tsx', 'Hinata particle canvas', 'export const HinataParticleCanvas');
+  need('src/App.tsx', 'Hinata overlay mounted in Customer Shop', '<HinataWorldOverlay');
+  need('src/components/CustomerSettingsPanel.tsx', 'Customer Hub live Animations & Music toggles', 'customer-setting-animations-toggle', 'customer-setting-music-toggle');
+}
+
 if (problems.length) {
   console.error('\n✖ PROTECTED FEATURE CHECK FAILED - something the shop owner relies on was removed or unwired:\n');
   for (const p of problems) console.error('  - ' + p);
   console.error('\nRestore it (git log / git revert the change that removed it) - see PROTECTED_FEATURES.md.\n');
   process.exit(1);
 }
-console.log('✔ protected features present (sub-category swipe in shop/owner/manager, product codes, square product pictures).');
+console.log('✔ protected features present (sub-category swipe in shop/owner/manager, product codes, square product pictures, permanent custom grid & Tsukuyomi assets).');

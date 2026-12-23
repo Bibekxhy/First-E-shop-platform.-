@@ -161,13 +161,22 @@ export const FASHION_CATEGORIES: FashionCategoryConfig[] = [
   {
     id: 'combo',
     name: 'Combo',
-    stickerUrl: '/assets/aistudio/AIRetouch_20261210_171137368_797241a6.png',
+    stickerUrl: '/assets/categories/combo.png',
     description: 'Complete outfit combos: one main picture, every part priced inside',
     subcategories: ["Men's Combo", "Women's Combo"]
   }
 ];
 
 export const CATEGORY_IDS = FASHION_CATEGORIES.map((c) => c.id);
+
+const LEGACY_STICKER_REDIRECTS: Record<string, string> = {
+  '/assets/aistudio/AIRetouch_20261210_171137368_797241a6.png': '/assets/categories/combo.png'
+};
+
+const normalizeCategoryStickerUrl = (url?: string): string => {
+  if (!url) return '';
+  return LEGACY_STICKER_REDIRECTS[url] ?? url;
+};
 
 // ── Resolving the live list ──────────────────────────────────────────────────
 const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'x';
@@ -182,7 +191,7 @@ const toResolved = (n: CategoryNode, custom: boolean, fallbackDesc = ''): Resolv
   return {
     id: n.id as ApparelCategory,
     name: n.name,
-    stickerUrl: n.stickerUrl || '',
+    stickerUrl: normalizeCategoryStickerUrl(n.stickerUrl),
     emoji: n.emoji,
     description: n.description ?? fallbackDesc,
     hidden: Boolean(n.hidden),

@@ -4,6 +4,7 @@ import { buildClientErrorDetail, type ParsedSmtpError } from '../ops/smtpErrorPa
 import { useStore, type OwnerApprovalPending } from '../context/StoreContext';
 import { OwnerApprovalPanel } from './OwnerApprovalPanel';
 import { useInputDissolveClear } from '../hooks/useInputDissolveClear';
+import { vibrateOnWrongCredentials } from '../utils/authHaptics';
 import { X, Shield, Lock, User, Mail, Check, KeyRound, Send, Eye, EyeOff } from 'lucide-react';
 
 export const OwnerAuthModal: React.FC = () => {
@@ -95,11 +96,17 @@ export const OwnerAuthModal: React.FC = () => {
     setCurrentScreen('store');
   };
 
+  const isOwnerLoginReady = ownerIdInput.trim().length > 0 && passwordInput.trim().length >= 4;
+
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     clearErrors();
     if (!ownerIdInput.trim() || !passwordInput.trim()) {
       triggerError('Please enter both your Owner ID/Phone and Password.');
+      return;
+    }
+    if (passwordInput.trim().length < 4) {
+      triggerError('Password must be at least 4 characters.');
       return;
     }
     setIsSubmitting(true);
@@ -109,7 +116,9 @@ export const OwnerAuthModal: React.FC = () => {
       if (res.success) {
         completeLogin();
       } else {
-        triggerError(res.error || 'Incorrect Owner ID/Phone or Password. Please verify your credentials.');
+        const msg = res.error || 'Incorrect Owner ID/Phone or Password. Please verify your credentials.';
+        triggerError(msg);
+        vibrateOnWrongCredentials(msg);
       }
     } catch {
       triggerError('Network error communicating with authentication server.');
@@ -465,8 +474,12 @@ export const OwnerAuthModal: React.FC = () => {
 
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="w-full py-2.5 px-4 bg-amber-600 hover:bg-amber-700 active:scale-98 disabled:opacity-60 text-white font-bold rounded-xl shadow transition-all text-sm cursor-pointer flex items-center justify-center gap-1.5 mt-2"
+              disabled={!isOwnerLoginReady || isSubmitting}
+              className={`w-full py-2.5 px-4 font-bold rounded-xl shadow transition-all text-sm flex items-center justify-center gap-1.5 mt-2 ${
+                isOwnerLoginReady && !isSubmitting
+                  ? 'bg-amber-600 hover:bg-amber-700 active:scale-98 text-white cursor-pointer'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed shadow-none'
+              }`}
             >
               <Shield size={16} />
               <span>{isSubmitting ? 'Unlocking...' : 'Unlock Owner Hub'}</span>
@@ -480,7 +493,7 @@ export const OwnerAuthModal: React.FC = () => {
                   clearErrors();
                   setSuccessMsg('');
                 }}
-                className="text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                className="text-xs font-semibold text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 underline underline-offset-2 transition-colors cursor-pointer"
               >
                 Forgot Password?
               </button>

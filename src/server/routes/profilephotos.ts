@@ -116,7 +116,7 @@ export function registerProfilePhotoRoutes(app: any, deps: Record<string, any>):
     }
     if (profilePhotoVersionMap instanceof Map) profilePhotoVersionMap.set(cNum, r.v);
     void cloud()?.pushOne(cNum); // to the cloud copy now (a restart must not lose it); a failure is retried by the regular sync
-    try { broadcastRealtimeSync?.({ type: 'profile_photo', customerNumber: cNum, v: r.v }); } catch { /* best effort */ }
+    try { broadcastRealtimeSync?.({ type: 'profile_photo', customerNumber: cNum, v: r.v, targetCustomerNumbers: [cNum] }); } catch { /* best effort */ }
     return res.json({ ok: true, v: r.v });
   });
 
@@ -124,6 +124,15 @@ export function registerProfilePhotoRoutes(app: any, deps: Record<string, any>):
     const sess = getSessionFromRequest(req);
     if (!sess || sess.role !== 'customer' || !sess.customerNumber) return res.status(401).json({ ok: false, error: 'Please sign in first.' });
     const cNum = String(sess.customerNumber);
+    const hadLocal = Boolean(photoStore.version(cNum));
+    const hadMap = Boolean(profilePhotoVersionMap instanceof Map && Number(profilePhotoVersionMap.get(cNum)) > 0);
+    if (!hadLocal && !hadMap) {
+      return res.json({ ok: true, v: 0 });
+    }
+    if (!mayChange(cNum)) {
+      return res.status(429).json({ ok: false, error: 'You are changing your photo too often. Please wait a little and try again.' });
+    }
+    noteChange(cNum);
     photoStore.remove(cNum);
     if (profilePhotoVersionMap instanceof Map) profilePhotoVersionMap.delete(cNum);
     if (isSupabaseConfigured()) {
@@ -137,7 +146,7 @@ export function registerProfilePhotoRoutes(app: any, deps: Record<string, any>):
       );
     }
     void cloud()?.removed(cNum); // gone from the cloud copy too, so a restore cannot bring it back
-    try { broadcastRealtimeSync?.({ type: 'profile_photo', customerNumber: cNum, v: 0 }); } catch { /* best effort */ }
+    try { broadcastRealtimeSync?.({ type: 'profile_photo', customerNumber: cNum, v: 0, targetCustomerNumbers: [cNum] }); } catch { /* best effort */ }
     return res.json({ ok: true, v: 0 });
   });
   void shared;

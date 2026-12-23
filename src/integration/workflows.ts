@@ -190,48 +190,50 @@ export const SYSTEM_WORKFLOWS: WorkflowDefinition[] = [
   },
   {
     id: 'wf_manager_delivery_dispatch',
-    name: 'Delivery Order Dispatch & WhatsApp Instructions',
-    description: 'Manager reviews pending orders in Kanban column, verifies phone call, moves order to Confirmed, assigns delivery driver phone, and taps WhatsApp button to generate complete delivery instructions.',
+    name: 'Delivery Order Dispatch, Live Tracking & Proof',
+    description: 'Manager reviews pending orders, accepts and marks them packing, assigns a delivery driver account, dispatches as out_for_delivery with live GPS tracking, and records completion with optional delivery proof photo.',
     primaryActor: 'manager',
-    trigger: 'New order arrives in "Pending" column',
+    trigger: 'New order arrives in "Pending" queue',
     steps: [
       {
         stepNumber: 1,
-        title: 'Customer Verification',
+        title: 'Accept & Pack Order',
         actor: 'manager',
-        action: 'Manager calls customer to confirm delivery address and size preference.',
-        screenEffect: 'Manager taps "Confirm Order" to advance order from Pending to Confirmed column',
-        endpointCalled: 'POST /api/orders',
+        action: 'Manager verifies order details, calls customer if needed, accepts the order, and marks it as packing.',
+        screenEffect: 'Moves order from Pending to Accepted (packingAt recorded)',
+        endpointCalled: 'POST /api/v1/integration/orders/:id/action',
         failureHandled: 'Order state remains unchanged; error banner alerts manager to retry'
       },
       {
         stepNumber: 2,
-        title: 'Driver Selection',
+        title: 'Driver Account Assignment',
         actor: 'manager',
-        action: 'Selects active driver phone number from directory (or uses starred default).',
-        screenEffect: 'Updates selected driver on order card',
-        failureHandled: 'Defaults to primary company courier number if unselected'
+        action: 'Assigns an active delivery driver account (or uses WhatsApp dispatch link with default driver phone).',
+        screenEffect: 'Links driverId and driverPhone on the order',
+        endpointCalled: 'POST /api/v1/integration/orders/:id/assign-driver',
+        failureHandled: 'Rejects revoked driver keys cleanly with 404'
       },
       {
         stepNumber: 3,
-        title: 'WhatsApp Dispatch Message Generation',
+        title: 'Out for Delivery & Live GPS Tracking',
         actor: 'manager',
-        action: 'Taps "Send to Driver via WhatsApp".',
-        screenEffect: 'Opens WhatsApp with pre-formatted delivery text containing customer name, phone, address, product, size, and confirmation token',
-        failureHandled: 'Copies message text to clipboard if WhatsApp app is not installed'
+        action: 'Transitions order to out_for_delivery and publishes live GPS position (from manager or driver app).',
+        endpointCalled: 'POST /api/v1/integration/orders/:id/track',
+        screenEffect: 'Customer sees live road route, distance, and ETA; push notification dispatched',
+        failureHandled: 'Live tracking falls back gracefully if GPS signal pauses'
       },
       {
         stepNumber: 4,
-        title: 'Shipped Status Transition',
+        title: 'Complete Delivery & Proof Photo',
         actor: 'manager',
-        action: 'Taps "Mark as Shipped" when driver picks up parcel.',
-        endpointCalled: 'POST /api/orders',
-        screenEffect: 'Moves card to Shipped column and sends Web Push notification to customer',
-        failureHandled: 'Order remains in Shipped column until delivery is completed'
+        action: 'Uploads optional delivery proof photo and marks order completed (or returned if refused).',
+        endpointCalled: 'POST /api/v1/integration/orders/:id/proof',
+        screenEffect: 'Order moves to Completed with deliveredAt timestamp and clears live GPS coordinates',
+        failureHandled: 'Proof upload and status change retry independently'
       }
     ],
-    outcome: 'Order smoothly dispatched to driver with zero miscommunication; customer notified via push.',
-    securityChecks: ['Manager must authenticate with valid delivery passkey']
+    outcome: 'Order fulfilled end-to-end with activity attribution, live tracking, proof photo, and customer push updates.',
+    securityChecks: ['Manager must authenticate with valid Manager session or int_ API key; driver tokens are isolated to /api/v1/driver/*']
   },
   {
     id: 'wf_recycle_bin_recovery',

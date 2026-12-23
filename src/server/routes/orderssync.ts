@@ -1,6 +1,7 @@
 // Routes moved out of server.ts, unchanged (same paths, same order, same checks). See scripts/test_route_table.mjs.
 import { sanitizeCategoryTree, itemCategoryId } from '../../data/categories.ts';
 import { sanitizePageDecor } from '../../data/pageDecorThemes.ts';
+import { normalizeCustomGridPackId } from '../../data/customGridPacks.ts';
 import { renameInSubject } from '../../ops/mailIdentity.ts';
 import { diffDeleted } from '../../ops/trash.ts';
 import { registerPayments } from '../../payments/routes.ts';
@@ -468,6 +469,9 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
     if (sanitized.seo !== undefined) {
       sanitized.seo = sanitizeSeoSettings(sanitized.seo);
     }
+    if (sanitized.customGridPackId !== undefined) {
+      sanitized.customGridPackId = normalizeCustomGridPackId(sanitized.customGridPackId);
+    }
 
     const prevSettings = shared.settings;
     const prevSv = shared.sv;
@@ -733,9 +737,17 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
       }
     }
 
-    const rawIncoming: any[] = Array.isArray(req.body?.orders) ? req.body.orders : [];
-    const incoming: any[] = rawIncoming.length ? externalizePhotos(rawIncoming) : [];
     const isStaffActor = session.role === 'owner' || session.role === 'service';
+    const rawIncoming: any[] = Array.isArray(req.body?.orders) ? req.body.orders : [];
+    const MAX_CUSTOMER_ORDER_BATCH = 20;
+    if (!isStaffActor && rawIncoming.length > MAX_CUSTOMER_ORDER_BATCH) {
+      return res.status(400).json({ ok: false, error: 'Too many orders in a single request.' });
+    }
+    // Customers never upload product photos via /api/orders (catalog images come from server-side pricing lookup).
+    // Only staff/owner requests may externalize base64 images to disk/cloud storage.
+    const incoming: any[] = rawIncoming.length
+      ? (isStaffActor ? externalizePhotos(rawIncoming) : rawIncoming)
+      : [];
     const hasPromoAttempt = incoming.some((x) => Boolean(x?.promoCode));
     // Avoid cloning all 10,000+ orders on the heap for normal customer checkouts; only snapshot lazily when needed
     let prevOrdersSnap: any[] | null = isStaffActor || !isSupabaseConfigured()

@@ -229,45 +229,63 @@ export function registerPromoRoutes(app: any, deps: PromoRoutesDeps): void {
     if (!code) {
       return res.status(400).json({ ok: false, reason: 'Please enter a promo code.' });
     }
-    const productId = String(req.body?.productId || '').trim();
-    const comboPartId = req.body?.comboPartId ? String(req.body.comboPartId).trim() : '';
-    const quantity = Math.min(99, Math.max(1, Math.floor(Number(req.body?.quantity) || 1)));
 
-    let unitPrice = 0;
-    let onSale = false;
-    let found = false;
-    for (const g of shared.groups || []) {
-      for (const it of g?.items || []) {
-        if (String(it?.id) !== productId) continue;
-        let base = Number(it.price);
-        if (comboPartId && Array.isArray(it.comboParts)) {
-          const part = it.comboParts.find((p: any) => String(p?.id) === comboPartId);
-          if (!part) return res.status(404).json({ ok: false, reason: 'Selected combo option was not found.' });
-          base = Number(part.price);
+    const rawItems = Array.isArray(req.body?.items) && req.body.items.length > 0
+      ? req.body.items.slice(0, 30)
+      : [
+          {
+            productId: req.body?.productId,
+            comboPartId: req.body?.comboPartId,
+            quantity: req.body?.quantity
+          }
+        ];
+
+    const findProduct = (pid: string): { item: any; group: any } | null => {
+      for (const g of shared.groups || []) {
+        for (const it of g?.items || []) {
+          if (String(it?.id) === pid) return { item: it, group: g };
         }
-        if (!Number.isFinite(base) || base < 0) continue;
-        const priced = computePrice(base, itemCategoryId(it, g), shared.settings as any, Date.now(), {
-          productId: String(it.id),
-          subcategory: String(it.subcategory || g?.subcategory || '')
-        });
-        unitPrice = priced.price;
-        onSale = priced.onSale;
-        found = true;
-        break;
       }
-      if (found) break;
+      return null;
+    };
+
+    const nowMs = Date.now();
+    let subtotal = 0;
+    let hasSaleItem = false;
+
+    for (const rawLine of rawItems) {
+      const productId = String(rawLine?.productId || '').trim();
+      const comboPartId = rawLine?.comboPartId ? String(rawLine.comboPartId).trim() : '';
+      const quantity = Math.min(99, Math.max(1, Math.floor(Number(rawLine?.quantity) || 1)));
+      if (!productId) {
+        return res.status(404).json({ ok: false, reason: 'This product is no longer available.' });
+      }
+      const match = findProduct(productId);
+      if (!match) {
+        return res.status(404).json({ ok: false, reason: 'This product is no longer available.' });
+      }
+      let base = Number(match.item.price);
+      if (comboPartId && Array.isArray(match.item.comboParts)) {
+        const part = match.item.comboParts.find((p: any) => String(p?.id) === comboPartId);
+        if (!part) return res.status(404).json({ ok: false, reason: 'Selected combo option was not found.' });
+        base = Number(part.price);
+      }
+      if (!Number.isFinite(base) || base < 0) {
+        return res.status(404).json({ ok: false, reason: 'This product is no longer available.' });
+      }
+      const priced = computePrice(base, itemCategoryId(match.item, match.group), shared.settings as any, nowMs, {
+        productId: String(match.item.id),
+        subcategory: String(match.item.subcategory || match.group?.subcategory || '')
+      });
+      subtotal += priced.price * quantity;
+      if (priced.onSale) hasSaleItem = true;
     }
 
-    if (!found) {
-      return res.status(404).json({ ok: false, reason: 'This product is no longer available.' });
-    }
-
-    const subtotal = unitPrice * quantity;
     const promo = ensurePromos().find((p) => normalizePromoCode(p.code) === code) || null;
     const result = evaluatePromo({
       promo,
       subtotal,
-      hasSaleItem: onSale,
+      hasSaleItem,
       deliveryFee: deliveryFeeOf(shared.settings),
       customerNumber,
       customerAccountKeys: accountKeysForCustomer(customerNumber),

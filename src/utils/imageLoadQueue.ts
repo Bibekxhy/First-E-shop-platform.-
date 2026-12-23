@@ -18,27 +18,27 @@ import {
 const MAX_CONCURRENT_NORMAL = 4;
 const MIN_DISPATCH_NORMAL_MS = 35;
 const MAX_CONCURRENT_PREVIEW = 2;
-const MIN_DISPATCH_PREVIEW_MS = 240;
+const MIN_DISPATCH_PREVIEW_MS = 280;
 const MAX_CONCURRENT_CAUTIOUS = 1;
-const MIN_DISPATCH_CAUTIOUS_MS = 600;
+const MIN_DISPATCH_CAUTIOUS_MS = 650;
 const SLOT_SAFETY_TIMEOUT_MS = 8_000;
 const MAX_KNOWN_LOADED_URLS = 600;
-const BOOT_SETTLE_PREVIEW_MS = 450;
+const BOOT_SETTLE_PREVIEW_MS = 650;
 const bootTimestamp = Date.now();
 
 const recentErrorTimestamps: number[] = [];
 
 export const noteImageLoadError = (src: string): boolean => {
-  if (!src || !src.includes('/api/img/')) return false;
+  if (!src || (!src.includes('/api/img/') && !src.includes('/assets/'))) return false;
   const now = Date.now();
   recentErrorTimestamps.push(now);
   while (recentErrorTimestamps.length > 0 && now - recentErrorTimestamps[0] > 4_000) {
     recentErrorTimestamps.shift();
   }
-  // Two or more /api/img/ load errors within 4 seconds strongly indicates an upstream 429 proxy throttle
+  // Two or more image load errors within 4 seconds strongly indicates an upstream 429 proxy throttle
   if (recentErrorTimestamps.length >= 2) {
     recentErrorTimestamps.length = 0;
-    noteProxyRateLimit(isPreviewProxyHost() ? 10_000 : 8_000);
+    noteProxyRateLimit(isPreviewProxyHost() ? 12_000 : 8_000);
     return true;
   }
   return false;

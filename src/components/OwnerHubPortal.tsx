@@ -8,6 +8,7 @@ import { SwipeHint } from './SwipeHint';
 import { useStore, type OwnerApprovalPending } from '../context/StoreContext';
 import { OwnerApprovalPanel } from './OwnerApprovalPanel';
 import { isRateLimited, noteRateLimit } from '../utils/rateLimitBackoff';
+import { vibrateOnWrongCredentials } from '../utils/authHaptics';
 import {
   Shield,
   Plus,
@@ -75,6 +76,7 @@ const NepalTrendsModal = lazyModal(() => import('./NepalTrendsModal'), 'NepalTre
 const RemoveAnimationModal = lazyModal(() => import('./RemoveAnimationModal'), 'RemoveAnimationModal');
 const AnimationDebugConsoleModal = lazyModal(() => import('./AnimationDebugConsoleModal'), 'AnimationDebugConsoleModal');
 const ActiveCustomersModal = lazyModal(() => import('./ActiveCustomersModal'), 'ActiveCustomersModal');
+const CustomGridModal = lazyModal(() => import('./CustomGridModal'), 'CustomGridModal');
 
 export const OwnerHubPortal: React.FC = () => {
   const {
@@ -164,18 +166,24 @@ export const OwnerHubPortal: React.FC = () => {
       setInsightsOpen(true);
     }
     const onOpenInsights = () => setInsightsOpen(true);
-    const onCloseTools = () => setInsightsOpen(false);
+    const onCloseTools = () => {
+      setInsightsOpen(false);
+      setIsCustomGridOpen(false);
+    };
     const onOpenRemoveAnim = () => setIsRemoveAnimOpen(true);
     const onOpenAnimDebug = () => setIsAnimDebugOpen(true);
+    const onOpenCustomGrid = () => setIsCustomGridOpen(true);
     window.addEventListener(OPEN_SALES_INSIGHTS_EVENT, onOpenInsights);
     window.addEventListener(CLOSE_ALL_OWNER_TOOLS_EVENT, onCloseTools);
     window.addEventListener('np-open-remove-animation', onOpenRemoveAnim);
     window.addEventListener('np-open-anim-debug', onOpenAnimDebug);
+    window.addEventListener('np-open-custom-grid', onOpenCustomGrid);
     return () => {
       window.removeEventListener(OPEN_SALES_INSIGHTS_EVENT, onOpenInsights);
       window.removeEventListener(CLOSE_ALL_OWNER_TOOLS_EVENT, onCloseTools);
       window.removeEventListener('np-open-remove-animation', onOpenRemoveAnim);
       window.removeEventListener('np-open-anim-debug', onOpenAnimDebug);
+      window.removeEventListener('np-open-custom-grid', onOpenCustomGrid);
     };
   }, []);
 
@@ -225,6 +233,7 @@ export const OwnerHubPortal: React.FC = () => {
   const [isComboUploadOpen, setIsComboUploadOpen] = useState(false);
   const [isRemoveAnimOpen, setIsRemoveAnimOpen] = useState(false);
   const [isAnimDebugOpen, setIsAnimDebugOpen] = useState(false);
+  const [isCustomGridOpen, setIsCustomGridOpen] = useState(false);
 
   const [passwordInput, setPasswordInput] = useState('');
   const [ownerPending, setOwnerPending] = useState<OwnerApprovalPending | null>(null); // a new device waiting for the owner's e-mail approval
@@ -682,8 +691,10 @@ export const OwnerHubPortal: React.FC = () => {
     const res = await loginOwner(passwordInput, ownerIdInput);
     if (res.pending) { setOwnerPending(res.pending); return; }
     if (!res.success) {
-      setAuthError(res.error || 'Incorrect Owner ID or Password. Please verify your credentials.');
+      const msg = res.error || 'Incorrect Owner ID or Password. Please verify your credentials.';
+      setAuthError(msg);
       setAuthErrorShakeTick((n) => n + 1);
+      vibrateOnWrongCredentials(msg);
     } else {
       setAuthError('');
       setPasswordInput('');
@@ -2069,6 +2080,15 @@ export const OwnerHubPortal: React.FC = () => {
           <AnimationDebugConsoleModal
             isOpen={isAnimDebugOpen}
             onClose={() => setIsAnimDebugOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {isCustomGridOpen && (
+        <Suspense fallback={<ModalLoadingSkeleton label="Loading custom grid settings" />}>
+          <CustomGridModal
+            isOpen={isCustomGridOpen}
+            onClose={() => setIsCustomGridOpen(false)}
           />
         </Suspense>
       )}

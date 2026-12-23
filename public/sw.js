@@ -5,7 +5,7 @@
 // (/api/sync, /api/auth/*, /api/orders), or /assets/* JS/CSS bundles here — doing so breaks iframe
 // auth redirects and can serve stale HTML/chunk hashes across deployments.
 
-const IMAGE_CACHE = 'np-images-v6';
+const IMAGE_CACHE = 'np-images-v23';
 const PUBLIC_API_CACHE = 'np-public-api-v1';
 const ACTIVE_CACHES = new Set([IMAGE_CACHE, PUBLIC_API_CACHE]);
 const MAX_IMAGE_ENTRIES = 480;
@@ -76,6 +76,9 @@ self.addEventListener('fetch', (event) => {
         }
         const networkPromise = fetch(req)
           .then((netRes) => {
+            if (netRes && netRes.status === 429 && cached) {
+              return cached;
+            }
             if (netRes && netRes.status === 200 && netRes.type === 'basic') {
               cache
                 .put(req, netRes.clone())
@@ -104,6 +107,9 @@ self.addEventListener('fetch', (event) => {
     isApiProductImage ||
     (isSameOrigin &&
       (path.startsWith('/assets/categories/') ||
+        path.startsWith('/assets/category-png/') ||
+        path.startsWith('/assets/category-audio/') ||
+        path.startsWith('/assets/banners/') ||
         path.startsWith('/assets/decor-particles/') ||
         path.startsWith('/assets/decor-headers/') ||
         path.startsWith('/assets/icons/') ||

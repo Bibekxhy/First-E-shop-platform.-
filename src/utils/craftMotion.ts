@@ -134,12 +134,17 @@ export function pushCraftToast(opts: {
   tone?: CraftToastTone;
   durationMs?: number;
 }): string {
+  const tone = opts.tone ?? 'info';
+  const existing = toastList.find(
+    (t) => t.tone === tone && t.title === opts.title && (t.message || '') === (opts.message || '')
+  );
+  if (existing) return existing.id;
   const id = `ct-${Date.now()}-${++toastSeq}`;
   const item: CraftToastItem = {
     id,
     title: opts.title,
     message: opts.message,
-    tone: opts.tone ?? 'info',
+    tone,
     createdAt: Date.now(),
     durationMs: opts.durationMs ?? 3400
   };

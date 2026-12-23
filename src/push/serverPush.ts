@@ -271,6 +271,19 @@ export function addSubscription(customerNumber: string, subscription: any, userA
   const cleanEndpoint = String(subscription.endpoint).trim();
   const store = getPushStore();
 
+  // Ensure a browser push endpoint belongs exclusively to the currently subscribing account
+  // so switching accounts on a shared phone/browser cannot leak the previous customer's notifications.
+  const detachedFromCustomers: string[] = [];
+  for (const [otherNum, otherList] of Object.entries(store.subscriptions)) {
+    if (otherNum === cNum || !Array.isArray(otherList)) continue;
+    const remaining = otherList.filter((s) => s.endpoint !== cleanEndpoint);
+    if (remaining.length !== otherList.length) {
+      if (remaining.length > 0) store.subscriptions[otherNum] = remaining;
+      else delete store.subscriptions[otherNum];
+      detachedFromCustomers.push(otherNum);
+    }
+  }
+
   const currentList = store.subscriptions[cNum] || [];
   // Dedupe by endpoint
   const filtered = currentList.filter((s) => s.endpoint !== cleanEndpoint);
@@ -294,6 +307,9 @@ export function addSubscription(customerNumber: string, subscription: any, userA
 
   const ok = savePushStore(store, true);
   if (ok) {
+    for (const prevCust of detachedFromCustomers) {
+      void deletePushSubscriptionInSupabase(prevCust, cleanEndpoint).catch(() => { /* best effort */ });
+    }
     void upsertPushSubscriptionInSupabase(cNum, newSub, prunedEndpoints).catch(() => { /* best effort */ });
   }
   return ok;

@@ -177,6 +177,13 @@ export const appendDirectChatMessage = (
     return m;
   });
 
+  const DIRECT_CHAT_MAX_MESSAGES_PER_THREAD = 200;
+  const nextMessages = [...priorMessages, msg];
+  const boundedMessages =
+    nextMessages.length > DIRECT_CHAT_MAX_MESSAGES_PER_THREAD
+      ? nextMessages.slice(-DIRECT_CHAT_MAX_MESSAGES_PER_THREAD)
+      : nextMessages;
+
   const updated: DirectChatThread = {
     channel,
     customerNumber: input.customerNumber,
@@ -191,7 +198,7 @@ export const appendDirectChatMessage = (
     unreadForManager: input.senderRole === 'customer' ? (existing?.unreadForManager || 0) + 1 : 0,
     customerLastReadAt: !isFromStaff ? nowIso : existing?.customerLastReadAt,
     staffLastReadAt: isFromStaff ? nowIso : existing?.staffLastReadAt,
-    messages: [...priorMessages, msg]
+    messages: boundedMessages
   };
 
   const nextThreads =

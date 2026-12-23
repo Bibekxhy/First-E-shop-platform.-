@@ -113,15 +113,15 @@ export const SYSTEM_COMPONENTS: ComponentSpecification[] = [
   },
   {
     name: 'CustomerServicePortal',
-    description: 'Delivery Manager Hub with 4 status columns (Pending, Confirmed, Shipped, Cancelled), driver phone selector, search, and WhatsApp driver dispatch.',
+    description: 'Delivery Manager Hub supporting Pending → Accepted (Packing) → Out for Delivery → Completed (plus Rejected/Cancelled/Returned), driver accounts, live GPS tracking, proof photos, notes, customer messaging, and WhatsApp dispatch.',
     category: 'layout',
     sourceFile: 'src/components/CustomerServicePortal.tsx',
     props: [],
     interactiveElements: [
-      { name: 'StatusAdvanceButton', action: 'Transitions order from Pending to Confirmed, or Confirmed to Shipped', event: 'click', behavior: 'Updates order status on server' },
-      { name: 'DriverSelectorDropdown', action: 'Assigns driver phone for dispatch', event: 'change', behavior: 'Selects active driver phone' },
+      { name: 'StatusAdvanceButton', action: 'Transitions order via /api/v1/integration/orders/:id/action (accept, packing, out_for_delivery, completed, reject, returned)', event: 'click', behavior: 'Updates order status on server' },
+      { name: 'DriverSelectorDropdown', action: 'Assigns driver account for dispatch', event: 'change', behavior: 'Calls assign-driver or sets active driver phone' },
       { name: 'WhatsAppDispatchButton', action: 'Launches WhatsApp with pre-filled customer delivery address & passkey token', event: 'click', behavior: 'Opens WhatsApp URI' },
-      { name: 'OrderSearchInput', action: 'Searches orders by customer, phone, or token', event: 'change', behavior: 'Filters Kanban cards' }
+      { name: 'OrderSearchInput', action: 'Searches orders by customer, phone, or token', event: 'change', behavior: 'Filters order cards' }
     ],
     visualSpecs: {
       padding: '16px',

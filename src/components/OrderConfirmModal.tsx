@@ -19,7 +19,8 @@ import {
   Pencil,
   Palette
 } from 'lucide-react';
-import { acquireSheetDepth, consumeModalOriginStyle } from '../utils/craftMotion';
+import { acquireSheetDepth, consumeModalOriginStyle, pushCraftToast } from '../utils/craftMotion';
+import { addManyToBag, addToBag } from '../utils/shoppingBag';
 import { CopyTickButton, RollingNumber } from './CraftMotionPrimitives';
 import {
   getNotificationPermission,
@@ -58,6 +59,7 @@ export const OrderConfirmModal: React.FC = () => {
     placeOrder,
     checkPromoCode,
     currentCustomer,
+    isCustomerAuthenticated,
     updateCustomerProfile,
     isCustomerAuthOpen,
     setIsCustomerAuthOpen,
@@ -137,21 +139,40 @@ export const OrderConfirmModal: React.FC = () => {
   // Determine active product representation
   const targetProduct = liveProduct || orderTargetItem;
 
-  // When customer selected a specific part inside a combo, resolve that part's authoritative price
+  // When customer selected a specific part OR 2+ picked parts inside a combo, resolve authoritative prices
   const selectedComboPart = useMemo(() => {
     if (!orderTargetItem?.comboPartId) return null;
     const parts = liveProduct?.comboParts || orderTargetItem.comboParts || [];
     return parts.find((p) => p.id === orderTargetItem.comboPartId) || null;
   }, [liveProduct, orderTargetItem]);
 
+  const customBundleParts = useMemo(() => {
+    const raw = orderTargetItem?.comboSelectedParts;
+    if (!Array.isArray(raw) || raw.length < 2) return [];
+    const liveParts = liveProduct?.comboParts || orderTargetItem?.comboParts || [];
+    return raw.map((picked, idx) => {
+      const live = liveParts.find((p) => p.id === picked.id);
+      const src = live || picked;
+      return {
+        ...src,
+        name: src.name?.trim() || `Piece ${idx + 1}`
+      };
+    });
+  }, [liveProduct, orderTargetItem]);
+  const isCustomBundle = customBundleParts.length >= 2;
+
   const effectiveTargetProduct = useMemo(() => {
     if (!targetProduct) return null;
+    if (isCustomBundle) {
+      const sum = customBundleParts.reduce((s, p) => s + (Number(p.price) || 0), 0);
+      return { ...targetProduct, price: sum };
+    }
     if (orderTargetItem?.comboPartId) {
       const partPrice = selectedComboPart ? selectedComboPart.price : orderTargetItem.price;
       return { ...targetProduct, price: partPrice };
     }
     return targetProduct;
-  }, [targetProduct, orderTargetItem, selectedComboPart]);
+  }, [targetProduct, orderTargetItem, selectedComboPart, isCustomBundle, customBundleParts]);
 
   // Find parent group if this product belongs to a group of clothes
   const parentGroup = useMemo(() => {
@@ -419,17 +440,32 @@ export const OrderConfirmModal: React.FC = () => {
   );
 
   const activePriceInfo = getPriceInfo(activeEffectiveProduct);
-  const currentUnitPrice = activePriceInfo.price;
+  const currentUnitPrice = isCustomBundle
+    ? customBundleParts.reduce(
+        (sum, part) => sum + getPriceInfo({ ...activeProduct, id: undefined, price: part.price }).price,
+        0
+      )
+    : activePriceInfo.price;
+  const bundleOriginalUnitPrice = isCustomBundle
+    ? customBundleParts.reduce((sum, part) => sum + (Number(part.price) || 0), 0)
+    : activeEffectiveProduct.price;
+  const bundleSaleSavingsUnit = isCustomBundle
+    ? Math.max(0, bundleOriginalUnitPrice - currentUnitPrice)
+    : activePriceInfo.savings;
   const saleLiveNow = categorySaleLive(settings.categorySale, saleNow);
   const saleEndingSoon = categorySaleEndingSoon(settings.categorySale, saleNow);
   const saleTimeLeft = saleLiveNow && settings.categorySale?.endsAt ? Math.max(0, settings.categorySale.endsAt - saleNow) : 0;
   const stockLimit = effectiveStockLimit(activeProduct, settings.categorySale, saleNow);
   const safeQuantity = stockLimit !== null && stockLimit > 0 ? Math.min(quantity, stockLimit) : quantity;
   const currentSubtotal = currentUnitPrice * safeQuantity;
-  const saleSavingsTotal = activePriceInfo.onSale ? activePriceInfo.savings * safeQuantity : 0;
+  const saleSavingsTotal = isCustomBundle
+    ? bundleSaleSavingsUnit * safeQuantity
+    : activePriceInfo.onSale
+    ? activePriceInfo.savings * safeQuantity
+    : 0;
   const baseDeliveryFee = deliveryFeeOf(settings);
-  const appliedDiscountAmount = appliedPromo ? Math.min(currentSubtotal, appliedPromo.promoDiscount) : 0;
-  const effectiveDeliveryFee = appliedPromo?.freeDelivery ? 0 : baseDeliveryFee;
+  const appliedDiscountAmount = !isCustomBundle && appliedPromo ? Math.min(currentSubtotal, appliedPromo.promoDiscount) : 0;
+  const effectiveDeliveryFee = !isCustomBundle && appliedPromo?.freeDelivery ? 0 : baseDeliveryFee;
   const totalPayable = Math.max(0, currentSubtotal - appliedDiscountAmount) + effectiveDeliveryFee;
   const totalSavingsAll = saleSavingsTotal + appliedDiscountAmount;
 
@@ -440,7 +476,7 @@ export const OrderConfirmModal: React.FC = () => {
       setPromoErrorShakeTick((t) => t + 1);
       return;
     }
-    if (!currentCustomer) {
+    if (!currentCustomer || !isCustomerAuthenticated) {
       setPromoError('Sign in to apply a promo code.');
       setPromoErrorShakeTick((t) => t + 1);
       return;
@@ -472,6 +508,70 @@ export const OrderConfirmModal: React.FC = () => {
     setPromoCelebrateTick((t) => t + 1);
   };
 
+  const handleAddToBag = () => {
+    if (!currentCustomer || !isCustomerAuthenticated || isActiveOwner) {
+      setOrderTargetItem(null);
+      if (!isActiveOwner) setIsCustomerAuthOpen(true);
+      return;
+    }
+    if (!activeProduct || activeProduct.isOutOfStock || (stockLimit !== null && stockLimit <= 0)) {
+      return;
+    }
+    const orderQty = stockLimit !== null && stockLimit > 0 ? Math.min(quantity, stockLimit) : quantity;
+    const previewRect = previewBoxRef.current?.getBoundingClientRect();
+
+    const result = isCustomBundle
+      ? addManyToBag(
+          customBundleParts.map((part) => {
+            const pName = part.name?.trim() || 'Piece';
+            return {
+              productId: activeProduct.id,
+              name: `${activeProduct.name} — ${pName}`,
+              imageUrl: part.imageUrl,
+              unitPrice: Number(part.price) || 0,
+              quantity: orderQty,
+              selectedSize,
+              category: activeProduct.category,
+              comboPartId: part.id,
+              comboPartName: pName
+            };
+          })
+        )
+      : addToBag({
+          productId: activeProduct.id,
+          name: displayName,
+          imageUrl: finalImage,
+          unitPrice: activeEffectiveProduct.price,
+          quantity: orderQty,
+          selectedSize,
+          category: activeProduct.category,
+          ...(orderTargetItem?.comboPartId
+            ? { comboPartId: orderTargetItem.comboPartId, comboPartName: orderTargetItem.comboPartName }
+            : {})
+        });
+
+    if (previewRect && finalImage) {
+      dispatchFlyToBag({
+        imageUrl: finalImage,
+        fromRect: {
+          left: previewRect.left,
+          top: previewRect.top,
+          width: previewRect.width,
+          height: previewRect.height
+        }
+      });
+    }
+
+    pushCraftToast({
+      title: result.capped ? 'Bag limit reached' : 'Added to bag',
+      message: `${displayName} · ${result.totalCount} ${result.totalCount === 1 ? 'item' : 'items'} in bag`,
+      tone: result.capped ? 'warning' : 'success',
+      durationMs: 2600
+    });
+
+    setOrderTargetItem(null);
+  };
+
   const handleConfirmOrder = () => {
     if (activeProduct?.isOutOfStock || (stockLimit !== null && stockLimit <= 0)) {
       return;
@@ -487,26 +587,43 @@ export const OrderConfirmModal: React.FC = () => {
 
     const previewRect = previewBoxRef.current?.getBoundingClientRect();
 
-    const res = placeOrder(
-      {
-        productId: activeProduct.id,
-        name: displayName,
-        imageUrl: finalImage,
-        price: activeEffectiveProduct.price,
-        quantity: orderQty,
-        selectedSize,
-        category: activeProduct.category,
-        ...(orderTargetItem?.comboPartId ? { comboPartId: orderTargetItem.comboPartId, comboPartName: orderTargetItem.comboPartName } : {})
-      },
-      appliedPromo
-        ? {
-            promoCode: appliedPromo.code,
-            promoDiscount: appliedDiscountAmount,
-            promoFreeDelivery: appliedPromo.freeDelivery,
-            subtotalPrice: currentSubtotal
-          }
-        : undefined
-    );
+    const res = isCustomBundle
+      ? placeOrder(
+          customBundleParts.map((part) => {
+            const pName = part.name?.trim() || 'Piece';
+            return {
+              productId: activeProduct.id,
+              name: `${activeProduct.name} — ${pName}`,
+              imageUrl: part.imageUrl,
+              price: Number(part.price) || 0,
+              quantity: orderQty,
+              selectedSize,
+              category: activeProduct.category,
+              comboPartId: part.id,
+              comboPartName: pName
+            };
+          })
+        )
+      : placeOrder(
+          {
+            productId: activeProduct.id,
+            name: displayName,
+            imageUrl: finalImage,
+            price: activeEffectiveProduct.price,
+            quantity: orderQty,
+            selectedSize,
+            category: activeProduct.category,
+            ...(orderTargetItem?.comboPartId ? { comboPartId: orderTargetItem.comboPartId, comboPartName: orderTargetItem.comboPartName } : {})
+          },
+          appliedPromo
+            ? {
+                promoCode: appliedPromo.code,
+                promoDiscount: appliedDiscountAmount,
+                promoFreeDelivery: appliedPromo.freeDelivery,
+                subtotalPrice: currentSubtotal
+              }
+            : undefined
+        );
 
     if (res.success) {
       if (previewRect) {
@@ -858,21 +975,46 @@ export const OrderConfirmModal: React.FC = () => {
                 {displayName}
               </p>
 
-              {activePriceInfo.onSale ? (
+              {/* Itemized preview when customer picked 2+ pieces from a combo */}
+              {isCustomBundle && (
+                <div className="w-full mt-2 mb-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/50 divide-y divide-slate-200/70 dark:divide-slate-700/70 overflow-hidden">
+                  {customBundleParts.map((part, idx) => {
+                    const pInfo = getPriceInfo({ ...activeProduct, id: undefined, price: part.price });
+                    return (
+                      <div key={part.id || idx} className="px-2.5 py-2 flex items-center gap-2.5">
+                        <img
+                          src={part.imageUrl}
+                          alt={part.name || `Piece ${idx + 1}`}
+                          referrerPolicy="no-referrer"
+                          className="w-9 h-9 rounded-lg object-contain bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shrink-0 p-0.5"
+                        />
+                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate flex-1">
+                          {part.name || `Piece ${idx + 1}`}
+                        </span>
+                        <span className="text-xs font-mono font-bold tabular-nums text-slate-900 dark:text-white shrink-0">
+                          Rs. {(pInfo.price * safeQuantity).toLocaleString()}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {activePriceInfo.onSale || (isCustomBundle && bundleSaleSavingsUnit > 0) ? (
                 <div className="flex flex-col items-center mt-1">
-                  {/* OVER IT displays after discount price + red box with '°' degree tap */}
                   <div className="flex items-center gap-1.5 flex-wrap justify-center">
                     <p className="text-base font-mono-price font-black text-red-600 dark:text-red-400 tabular-nums">
-                      RS. {activePriceInfo.price * safeQuantity}|-
+                      RS. {currentSubtotal}|-
                     </p>
-                    <span className="bg-red-600 text-white font-black text-[11px] px-1.5 py-0.5 rounded shadow-xs font-mono tabular-nums">
-                      {activePriceInfo.percentOff}%° OFF
-                    </span>
+                    {!isCustomBundle && (
+                      <span className="bg-red-600 text-white font-black text-[11px] px-1.5 py-0.5 rounded shadow-xs font-mono tabular-nums">
+                        {activePriceInfo.percentOff}%° OFF
+                      </span>
+                    )}
                   </div>
-                  {/* Cross one line in original price + You Save callout under it */}
                   <div className="flex items-center gap-2 mt-0.5 flex-wrap justify-center">
                     <span className="text-xs font-mono line-through text-slate-400 dark:text-slate-500 tabular-nums">
-                      RS. {activeEffectiveProduct.price * safeQuantity}|-
+                      RS. {bundleOriginalUnitPrice * safeQuantity}|-
                     </span>
                     {saleSavingsTotal > 0 && (
                       <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
@@ -883,7 +1025,7 @@ export const OrderConfirmModal: React.FC = () => {
                 </div>
               ) : (
                 <p className="text-base font-mono-price font-extrabold text-[#ef4444] mt-0.5">
-                  RS. {activeEffectiveProduct.price * safeQuantity}|-
+                  RS. {currentSubtotal}|-
                 </p>
               )}
 
@@ -1008,7 +1150,7 @@ export const OrderConfirmModal: React.FC = () => {
               </div>
 
               {/* Promo Code (#19 Golden Shimmer Sweep + Confetti / Error Shake Pair) & Cash on Delivery Breakdown */}
-              {!activeProduct?.isOutOfStock && (
+              {!activeProduct?.isOutOfStock && !isCustomBundle && (
                 <div className="w-full mt-2 space-y-2 shrink-0">
                   {appliedPromo ? (
                     <div
@@ -1271,19 +1413,29 @@ export const OrderConfirmModal: React.FC = () => {
                   <span>This item is currently Out of Stock</span>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  data-testid="confirm-order-btn"
-                  onClick={handleConfirmOrder}
-                  className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm rounded-xl shadow transition-colors flex items-center justify-center gap-2 cursor-pointer active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900"
-                >
-                  <ShoppingBag size={16} aria-hidden="true" />
-                  <span>Confirm Order</span>
-                  <span aria-hidden="true" className="opacity-70">·</span>
-                  <span className="font-mono tabular-nums">
-                    <RollingNumber value={totalPayable} prefix="Rs. " />
-                  </span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="add-to-bag-btn"
+                    onClick={handleAddToBag}
+                    className="shrink-0 min-h-11 px-3.5 sm:px-4 bg-white dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-slate-700 text-[#1d6eed] dark:text-blue-400 border border-[#1d6eed]/40 dark:border-blue-500/40 font-bold text-xs sm:text-sm rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 whitespace-nowrap"
+                  >
+                    <ShoppingBag size={15} aria-hidden="true" />
+                    <span>Add to Bag</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="confirm-order-btn"
+                    onClick={handleConfirmOrder}
+                    className="flex-1 min-w-0 min-h-11 px-3 sm:px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm rounded-xl shadow transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900 whitespace-nowrap"
+                  >
+                    <span>Confirm Order</span>
+                    <span aria-hidden="true" className="opacity-70">·</span>
+                    <span className="font-mono tabular-nums shrink-0">
+                      <RollingNumber value={totalPayable} prefix="Rs. " />
+                    </span>
+                  </button>
+                </div>
               )}
             </div>
           </div>

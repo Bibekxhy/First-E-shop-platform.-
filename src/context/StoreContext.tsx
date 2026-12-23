@@ -5,9 +5,12 @@ import { isExpired as isOrderExpired, isHiddenFromStaff } from '../server/orderE
 import React, { createContext, useContext, useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { setClientSessionToken } from '../utils/authSessionToken';
 import { clampGridColumns, type GridColumnCount } from '../utils/galleryPinchMath';
+import { stopGridAudio } from '../utils/customGridAudio';
+import { setShoppingBagScope } from '../utils/shoppingBag';
 import {
   ApparelCategory,
   CustomerOrder,
+  CustomerPreferences,
   CustomerProfile,
   GenderMode,
   OrderItem,
@@ -565,6 +568,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     replacedAckRef.current = false;
     sessionBlacklistedAckRef.current = false;
     intentionalLogoutRef.current = false;
+    if (syncRef.current) syncRef.current.orderPushAuthHalted = false;
     setSessionReplaced(false);
     try { localStorage.removeItem(REPLACED_ACK_KEY); } catch {}
   };
@@ -829,7 +833,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     gv: number; gh: string; sv: number; ov: number; mv: number; cv: number; k: string;
     groupsJson: string; settingsJson: string;
     ordersSnap: Map<string, string>;
-    pushingOrders: boolean; pushOrdersPending: boolean; pushingGroups: boolean; pushingSettings: boolean; polling: boolean;
+    pushingOrders: boolean; pushOrdersPending: boolean; orderPushAuthHalted: boolean; pushingGroups: boolean; pushingSettings: boolean; polling: boolean;
     groupsTimer: any; settingsTimer: any; ordersTimer: any;
     ordersRev: number; catalogRev: number; settingsRev: number; repoll: boolean; // rev counters stop older poll answers from undoing recent local edits or deletes
   }>((() => {
@@ -863,7 +867,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       gv: initGv, gh: initGh, sv: initSv, ov: 0, mv: -1, cv: -1, k: '',
       groupsJson: initGroupsJson, settingsJson: initSettingsJson,
       ordersSnap: new Map(),
-      pushingOrders: false, pushOrdersPending: false, pushingGroups: false, pushingSettings: false, polling: false,
+      pushingOrders: false, pushOrdersPending: false, orderPushAuthHalted: false, pushingGroups: false, pushingSettings: false, polling: false,
       groupsTimer: null, settingsTimer: null, ordersTimer: null, ordersRev: 0, catalogRev: 0, settingsRev: 0, repoll: false
     };
   })());
@@ -1356,6 +1360,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // 24/7 Customer live presence heartbeat while actively browsing the customer shop
   const isShoppingCustomer = Boolean(currentCustomer?.customerNumber) && customerSessionOk && activePortal === 'customer' && currentScreen === 'store' && !isOwnerLoggedIn && !isServiceLoggedIn;
+  // Bind the shopping bag strictly to the verified signed-in customer account (null for homepage/guests/staff)
+  const verifiedBagCustomerNumber =
+    customerSessionOk && !isOwnerLoggedIn && !isServiceLoggedIn && currentCustomer?.customerNumber
+      ? currentCustomer.customerNumber
+      : null;
+  useEffect(() => {
+    setShoppingBagScope(verifiedBagCustomerNumber);
+  }, [verifiedBagCustomerNumber]);
   useEffect(() => {
     if (!isShoppingCustomer) return;
     let lastPingAt = 0;
@@ -1588,6 +1600,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Customer / manager / owner -> server: orders (serialized queue of changed orders so rapid additions never race)
   const flushOrderPush = async () => {
     const s = syncRef.current;
+    if (s.orderPushAuthHalted) {
+      s.pushOrdersPending = false;
+      return;
+    }
     if (s.pushingOrders) {
       s.pushOrdersPending = true;
       return;
@@ -1637,7 +1653,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }
         } catch { /* no details */ }
       } else if (res.status === 401) {
-        window.dispatchEvent(new CustomEvent('np-order-refused', { detail: { message: 'Your login ended. Please sign in again, then try once more.' } }));
+        if (!s.orderPushAuthHalted) {
+          s.orderPushAuthHalted = true;
+          const custKey = liveRef.current?.currentCustomer?.customerNumber || undefined;
+          window.dispatchEvent(new CustomEvent('np-order-refused', {
+            detail: {
+              id: 'auth-ended',
+              customerKey: custKey,
+              message: 'Your login ended. Please sign in again, then try once more.'
+            }
+          }));
+        }
+        shouldRetryLater = true;
+        s.pushOrdersPending = false;
         s.ov = -1;
       } else {
         // Server busy / rate-limited: back off with jitter instead of hammering simultaneously
@@ -1656,6 +1684,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       s.ordersRev++;
     }
 
+    // Never retry immediately once auth has halted
+    if (s.orderPushAuthHalted) {
+      s.pushOrdersPending = false;
+      return;
+    }
+
     // Check if more edits arrived while this push was in flight before pulling from server
     const postOrders: CustomerOrder[] = Array.isArray(liveRef.current?.orders) ? liveRef.current.orders : [];
     const stillDirty = postOrders.some(
@@ -1672,8 +1706,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   useEffect(() => {
     const s = syncRef.current;
-    const hasIdentity = isOwnerLoggedIn || isServiceLoggedIn || Boolean(currentCustomer?.customerNumber);
-    if (!hasIdentity || !syncReady) return;
+    const hasIdentity = isOwnerLoggedIn || isServiceLoggedIn || Boolean(customerSessionOk && currentCustomer?.customerNumber);
+    if (!hasIdentity || !syncReady || s.orderPushAuthHalted) return;
     // The built-in demo orders exist only on each device; they are never shared with the shop
     const changed = orders.filter(
       (o) => !SAMPLE_ORDER_IDS.has(o.id) && s.ordersSnap.get(o.id) !== JSON.stringify(o)
@@ -1688,7 +1722,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       s.ordersTimer = null;
       void flushOrderPush();
     }, 250);
-  }, [orders, isOwnerLoggedIn, isServiceLoggedIn, currentCustomer?.customerNumber, syncReady, syncEpoch]);
+  }, [orders, isOwnerLoggedIn, isServiceLoggedIn, customerSessionOk, currentCustomer?.customerNumber, syncReady, syncEpoch]);
 
   // Cross-tab sync for orders & store settings: a customer order placed in one tab
   // appears live for the manager in another tab, and owner changes (name, logo,
@@ -2710,9 +2744,118 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setCustomerSessionOk(false);
     setCurrentCustomer(null);
     setSessionToken('');
+    stopGridAudio();
     clearPortalClientData();
     setActivePortal('customer');
     setCurrentScreen('welcome');
+  };
+
+  const updateCustomerPreferences = async (
+    prefs: Partial<CustomerPreferences>
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!currentCustomer || !customerSessionOk) {
+      return { ok: false, error: 'Please sign in to your account first.' };
+    }
+    const payload: Partial<CustomerPreferences> = {};
+    if (typeof prefs.closeGridPopup === 'boolean') payload.closeGridPopup = prefs.closeGridPopup;
+    if (typeof prefs.gridAnimations === 'boolean') payload.gridAnimations = prefs.gridAnimations;
+    if (typeof prefs.gridMusic === 'boolean') payload.gridMusic = prefs.gridMusic;
+    if (Object.keys(payload).length === 0) {
+      return { ok: false, error: 'No preference changes specified.' };
+    }
+
+    const prevCustomer = currentCustomer;
+    const prevClosePopup =
+      typeof prevCustomer.preferences?.closeGridPopup === 'boolean'
+        ? prevCustomer.preferences.closeGridPopup
+        : true;
+    const prevPrefs: CustomerPreferences = {
+      closeGridPopup: prevClosePopup,
+      gridAnimations: prevClosePopup ? false : Boolean(prevCustomer.preferences?.gridAnimations),
+      gridMusic: prevClosePopup ? false : Boolean(prevCustomer.preferences?.gridMusic)
+    };
+    const nextClosePopup = payload.closeGridPopup ?? prevPrefs.closeGridPopup;
+
+    if (nextClosePopup && (payload.gridAnimations === true || payload.gridMusic === true)) {
+      return {
+        ok: false,
+        error: 'Turn off Close Grid Pop-up first to enable animations or music.'
+      };
+    }
+
+    if (nextClosePopup) {
+      payload.gridAnimations = false;
+      payload.gridMusic = false;
+    }
+
+    const nextPrefs: CustomerPreferences = {
+      closeGridPopup: nextClosePopup,
+      gridAnimations: nextClosePopup ? false : (payload.gridAnimations ?? prevPrefs.gridAnimations),
+      gridMusic: nextClosePopup ? false : (payload.gridMusic ?? prevPrefs.gridMusic)
+    };
+
+    if (!nextPrefs.gridMusic) {
+      stopGridAudio();
+    }
+
+    setCurrentCustomer((curr) =>
+      curr && curr.customerNumber === prevCustomer.customerNumber
+        ? { ...curr, preferences: nextPrefs }
+        : curr
+    );
+
+    const rollbackPrefs = () => {
+      setCurrentCustomer((curr) =>
+        curr && curr.customerNumber === prevCustomer.customerNumber
+          ? { ...curr, preferences: prevPrefs }
+          : curr
+      );
+      if (!prevPrefs.gridMusic) stopGridAudio();
+    };
+
+    try {
+      const r = await fetch('/api/customers/preferences', {
+        method: 'POST',
+        headers: syncHeaders(),
+        credentials: 'include',
+        body: JSON.stringify(payload)
+      });
+      if (r.status === 429) {
+        noteRateLimit(r);
+      }
+      const body = await r.json().catch(() => ({} as any));
+      if (!r.ok || body?.ok === false) {
+        rollbackPrefs();
+        return {
+          ok: false,
+          error:
+            body?.error ||
+            (r.status === 429
+              ? 'Too many requests right now. Please wait a few seconds and try again.'
+              : r.status === 401
+              ? 'Your login ended. Please sign in again.'
+              : 'Could not save your preferences right now.')
+        };
+      }
+      setCurrentCustomer((curr) => {
+        const base =
+          curr && curr.customerNumber === prevCustomer.customerNumber ? curr : prevCustomer;
+        const savedCustomer: CustomerProfile =
+          body?.customer && typeof body.customer === 'object'
+            ? { ...base, ...body.customer }
+            : { ...base, preferences: nextPrefs };
+        try {
+          localStorage.setItem(STORAGE_KEYS.CURRENT_CUSTOMER, JSON.stringify(savedCustomer));
+        } catch {
+          // Ignore storage quota errors
+        }
+        return savedCustomer;
+      });
+      return { ok: true };
+    } catch {
+      rollbackPrefs();
+      return { ok: false, error: 'Network error. Could not save your preferences.' };
+    }
   };
 
   const updateCustomerProfile = async (data: Partial<CustomerProfile>): Promise<{ ok: boolean; error?: string }> => {
@@ -3119,6 +3262,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   });
 
   const exitCurrentPortal = () => {
+    stopGridAudio();
     // Locks sessions and logs out asynchronously on server so user must re-enter ID & password/passkey
     const tok = sessionStorage.getItem('np_session_token') || sessionToken;
     fetch('/api/auth/logout', {
@@ -3293,6 +3437,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         sessionBlacklisted,
         dismissSessionBlacklisted: () => setSessionBlacklisted(null),
         updateCustomerProfile,
+        updateCustomerPreferences,
         orders,
         customerOrders,
         cartPulseCount,

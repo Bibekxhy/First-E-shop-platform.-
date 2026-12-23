@@ -117,11 +117,15 @@ export const SYSTEM_SCHEMAS: EntitySchema[] = [
       { name: 'customerPhone', type: 'string', description: 'Customer telephone number in Nepal', required: true, indexed: true },
       { name: 'customerNumber', type: 'string', description: 'Customer account ID (C...)', required: false },
       { name: 'address', type: 'string', description: 'Full delivery location (district, municipality, ward, place)', required: true },
-      { name: 'status', type: 'string', description: '"pending" | "confirmed" | "shipped" | "cancelled"', required: true, indexed: true },
+      { name: 'status', type: 'string', description: '"pending" | "accepted" | "out_for_delivery" | "completed" | "cancelled" | "rejected" | "returned"', required: true, indexed: true },
+      { name: 'packing', type: 'boolean', description: 'True while an accepted order is being packed', required: false },
+      { name: 'packingAt', type: 'string', description: 'ISO timestamp when marked as packing', required: false },
+      { name: 'deliveredAt', type: 'string', description: 'ISO timestamp when delivery completed', required: false },
+      { name: 'rejectReason', type: 'string', description: 'Optional rejection reason (e.g. "out_of_stock")', required: false },
+      { name: 'driverId', type: 'string', description: 'Assigned delivery driver account ID', required: false },
       { name: 'items', type: 'OrderItem[]', description: 'List of purchased items', required: true },
       { name: 'createdAt', type: 'string', description: 'ISO timestamp of placement', required: true },
       { name: 'updatedAt', type: 'string', description: 'ISO timestamp of last update', required: false },
-      { name: 'shippedAt', type: 'string', description: 'ISO timestamp when handed to driver', required: false },
       { name: 'driverPhone', type: 'string', description: 'Assigned driver mobile number', required: false }
     ],
     relationships: [

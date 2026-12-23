@@ -2,7 +2,8 @@
 import { checkPin, checkEmail, LEGACY_DEFAULT_PIN, maskEmail as maskCustomerEmail } from '../customerAuth.ts';
 import { verifyFirebaseGoogleIdToken } from '../firebaseTokenVerify.ts';
 import { isSupabaseConfigured, sanitizeErr } from '../../db/supabaseAdmin.ts';
-import { upsertCustomerInSupabase } from '../../db/supabaseRepo.ts';
+import { deleteAuthSessionsInSupabase, upsertCustomerInSupabase, saveVolatileNamespaceInSupabase } from '../../db/supabaseRepo.ts';
+import { enqueueSupabaseWrite } from '../../db/supabaseWriteQueue.ts';
 import { cleanPin } from '../../utils/deliveryPin.ts';
 import { bcryptCompare, bcryptHash } from '../bcryptPool.ts';
 import crypto from 'crypto';
@@ -15,14 +16,19 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
   const { guardIds, loginGuard, accountPinGuard, lockedReply, isNepalMobile, customerCodes, codeProblem, shared, samePhone, flushShared, flushSharedAsync, pushCustomerNow, createSession, setSessionCookie, clearSessionCookie, publicCustomer, digitsOf, nudgeSentinelNow, customerAcctOfSession, ipMayAskForCode, mailCustomerCode, getSessionFromRequest, isPhoneBlacklisted, isEmailBlacklisted, isCustomerBlacklisted, getBlacklistInfo, BLACKLIST_BLOCK_MSG, findCustomerByNumber, findCustomerByPhone: findCustomerByPhoneDep, findCustomerByEmail: findCustomerByEmailDep, invalidateCustomerIndex, broadcastRealtimeSync, sessions, persistSessions } = deps;
   const revokeCustomerSessions = (customerNumber: string, keepToken?: string) => {
     if (!sessions || typeof sessions.entries !== 'function' || !customerNumber) return;
-    let changed = false;
+    const revoked: string[] = [];
     for (const [tok, sess] of Array.from(sessions.entries()) as Array<[string, any]>) {
       if (sess?.role === 'customer' && sess?.customerNumber === customerNumber && tok !== keepToken) {
-        sessions.delete(tok);
-        changed = true;
+        if (sessions.delete(tok)) revoked.push(tok);
       }
     }
-    if (changed) persistSessions?.();
+    if (revoked.length > 0) {
+      persistSessions?.();
+      if (isSupabaseConfigured()) {
+        const batch = [...revoked];
+        enqueueSupabaseWrite(`cust_revoke_sessions:${customerNumber}:${Date.now()}`, () => deleteAuthSessionsInSupabase(batch), { label: 'revokeCustomerSessions' });
+      }
+    }
   };
   const saveDiskAsync = async (): Promise<boolean> =>
     typeof flushSharedAsync === 'function' ? await flushSharedAsync() : Boolean(flushShared());
@@ -56,7 +62,32 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
     return true;
   }
 
+  const REG_RATE_WINDOW_MS = 15 * 60_000;
+  const MAX_REG_PER_IP_WINDOW = 12;
+  const regAttemptsByIp = new Map<string, number[]>();
+  const allowRegistrationAttempt = (ip: string): boolean => {
+    const key = ip || 'unknown';
+    const now = Date.now();
+    const recent = (regAttemptsByIp.get(key) || []).filter((t) => now - t < REG_RATE_WINDOW_MS);
+    if (recent.length >= MAX_REG_PER_IP_WINDOW) {
+      regAttemptsByIp.set(key, recent);
+      return false;
+    }
+    recent.push(now);
+    regAttemptsByIp.set(key, recent);
+    if (regAttemptsByIp.size > 5000) {
+      for (const [k, list] of regAttemptsByIp) {
+        if (!list.some((t) => now - t < REG_RATE_WINDOW_MS)) regAttemptsByIp.delete(k);
+      }
+    }
+    return true;
+  };
+
   app.post('/api/customers/register', async (req: any, res: any) => {
+    const regIp = String(guardIds?.(req, '')?.ip || req.ip || req.socket?.remoteAddress || 'unknown');
+    if (!allowRegistrationAttempt(regIp)) {
+      return res.status(429).json({ ok: false, error: 'Too many sign-up attempts from this connection. Please wait a few minutes and try again.' });
+    }
     const p = req.body?.profile || {};
     const name = String(p.name ?? '').trim();
     const phone = String(p.phone ?? '').trim();
@@ -106,6 +137,9 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
       const bl = getBlacklistInfo({ acct: existingPhoneAcct, phone });
       return blacklistReply(res, bl.reason);
     }
+    if (existingPhoneAcct) {
+      return res.json({ ok: false, error: 'Account already exists with this phone number. Please log in.' });
+    }
 
     if (!rawGoogleToken) {
       if (req.body?.emailCode) {
@@ -122,7 +156,7 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
       }
     }
 
-    // hash first (slow), then check + save in one go so two simultaneous sign-ups cannot create the same number twice
+    // hash first (slow), then re-check + save in one go so two simultaneous sign-ups cannot create the same number twice
     const passHash = password ? await bcryptHash(password, 10) : '';
     const loginPinHash = await bcryptHash(pinC.pin, 10);
 
@@ -159,6 +193,11 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
       loginPinHash,
       email: resolvedEmail,
       emailVerified,
+      preferences: {
+        closeGridPopup: true,
+        gridAnimations: false,
+        gridMusic: false
+      },
       createdAt: new Date().toISOString()
     };
 
@@ -572,9 +611,11 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
       }
     }
 
+    let passwordUpdated = false;
     if (data.password !== undefined && String(data.password).trim().length >= 8) {
       acct.passHash = await bcryptHash(String(data.password).trim(), 12);
       delete acct.passSalt;
+      passwordUpdated = true;
     }
 
     const restoreAcct = () => {
@@ -619,7 +660,115 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
         });
       }
     }
+    if (passwordUpdated) {
+      revokeCustomerSessions(acct.customerNumber, session.token);
+    }
     pushCustomerNow('customer profile updated');
+    return res.json({ ok: true, customer: publicCustomer(acct) });
+  });
+
+  // Individualized per-account experience preferences (strictly scoped to the authenticated customer session)
+  app.post('/api/customers/preferences', async (req: any, res: any) => {
+    const session = getSessionFromRequest(req);
+    if (!session) {
+      return res.status(401).json({ ok: false, error: 'Please sign in to save your account preferences.' });
+    }
+    if (session.role !== 'customer' || !session.customerNumber) {
+      return res.status(403).json({ ok: false, error: 'Only signed-in customer accounts can update personal preferences.' });
+    }
+
+    const acct = lookupByNum(String(session.customerNumber));
+    if (!acct) {
+      return res.status(404).json({ ok: false, error: 'Account not found.' });
+    }
+    if (isCustomerBlacklisted(acct)) {
+      return blacklistReply(res, getBlacklistInfo({ acct }).reason);
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const hasClosePopup = Object.prototype.hasOwnProperty.call(body, 'closeGridPopup');
+    const hasAnim = Object.prototype.hasOwnProperty.call(body, 'gridAnimations');
+    const hasMusic = Object.prototype.hasOwnProperty.call(body, 'gridMusic');
+    if (!hasClosePopup && !hasAnim && !hasMusic) {
+      return res.status(400).json({ ok: false, error: 'No valid preference fields provided.' });
+    }
+    if (hasClosePopup && typeof body.closeGridPopup !== 'boolean') {
+      return res.status(400).json({ ok: false, error: 'closeGridPopup must be a boolean.' });
+    }
+    if (hasAnim && typeof body.gridAnimations !== 'boolean') {
+      return res.status(400).json({ ok: false, error: 'gridAnimations must be a boolean.' });
+    }
+    if (hasMusic && typeof body.gridMusic !== 'boolean') {
+      return res.status(400).json({ ok: false, error: 'gridMusic must be a boolean.' });
+    }
+
+    const prevPrefs = acct.preferences ? { ...acct.preferences } : undefined;
+    const currentClosePopup =
+      typeof acct.preferences?.closeGridPopup === 'boolean'
+        ? acct.preferences.closeGridPopup
+        : true;
+    const nextClosePopup = hasClosePopup ? body.closeGridPopup : currentClosePopup;
+
+    if (
+      nextClosePopup &&
+      ((hasAnim && body.gridAnimations === true) || (hasMusic && body.gridMusic === true))
+    ) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Turn off Close Grid Pop-up first to enable animations or music.'
+      });
+    }
+
+    const nextPrefs = {
+      closeGridPopup: nextClosePopup,
+      gridAnimations: nextClosePopup
+        ? false
+        : hasAnim
+        ? body.gridAnimations
+        : Boolean(acct.preferences?.gridAnimations),
+      gridMusic: nextClosePopup
+        ? false
+        : hasMusic
+        ? body.gridMusic
+        : Boolean(acct.preferences?.gridMusic)
+    };
+    acct.preferences = nextPrefs;
+
+    if (!(await saveDiskAsync())) {
+      if (prevPrefs !== undefined) acct.preferences = prevPrefs;
+      else delete acct.preferences;
+      return res.status(500).json({ ok: false, error: 'Could not save your preferences right now. Please try again.' });
+    }
+
+    if (isSupabaseConfigured()) {
+      try {
+        const prefsMap: Record<string, { closeGridPopup: boolean; gridAnimations: boolean; gridMusic: boolean }> = {};
+        for (const c of shared.customers || []) {
+          if (!c?.customerNumber || !c.preferences) continue;
+          const cp =
+            typeof c.preferences.closeGridPopup === 'boolean' ? c.preferences.closeGridPopup : true;
+          const ga = cp ? false : Boolean(c.preferences.gridAnimations);
+          const gm = cp ? false : Boolean(c.preferences.gridMusic);
+          // Store only accounts with non-default preferences to keep payload compact even at 10,000+ accounts
+          if (!cp || ga || gm) {
+            prefsMap[String(c.customerNumber)] = {
+              closeGridPopup: cp,
+              gridAnimations: ga,
+              gridMusic: gm
+            };
+          }
+        }
+        await saveVolatileNamespaceInSupabase('__cust_prefs', prefsMap);
+      } catch (e) {
+        console.error('[supabase] customer preferences save failed:', sanitizeErr(e));
+        if (prevPrefs !== undefined) acct.preferences = prevPrefs;
+        else delete acct.preferences;
+        await saveDiskAsync();
+        return res.status(500).json({ ok: false, error: 'Could not save your preferences right now. Please try again.' });
+      }
+    }
+
+    pushCustomerNow('customer preferences updated');
     return res.json({ ok: true, customer: publicCustomer(acct) });
   });
 }
