@@ -1,6 +1,7 @@
 // Online payments: the HTTP side. One call from server.ts wires everything in: registerPayments(app, deps).
 // Removable: see PAYMENTS.md.
 import type { Express, Request, Response } from 'express';
+import { resolvePublicOrigin } from '../server/productMeta.ts';
 import { orderDeliveryCharge } from '../utils/delivery';
 import { computeBatchDeliveryCharge, orderActiveProductsTotal, orderStageKey } from '../utils/orderBatch';
 import { applyOutcome, canPay, enabledMethods, esewaForm, esewaStatus, khaltiInitiate, khaltiLookup, newRef, parseEsewaReturn, readPaymentsConfig, type Outcome, type OrderPayment, type PayMethod, type PaymentsConfig } from './core.ts';
@@ -21,15 +22,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 export const registerPayments = (app: Express, deps: PaymentsDeps) => {
   const cfg: PaymentsConfig = readPaymentsConfig(deps.env || process.env);
   const f = deps.fetchFn || ((url: string, init?: any) => fetch(url, init));
-  const baseUrl = (req: Request) => {
-    const fromEnv = String((deps.env || process.env).APP_URL || '').replace(/\/$/, '');
-    if (/^https?:\/\//.test(fromEnv)) return fromEnv;
-    const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim().toLowerCase();
-    const proto = rawProto === 'http' ? 'http' : 'https';
-    const rawHost = String(req.get('host') || '').split(',')[0].trim();
-    const safeHost = /^[a-zA-Z0-9._-]+(?::\d{1,5})?$/.test(rawHost) ? rawHost : 'localhost:3000';
-    return `${proto}://${safeHost}`;
-  };
+  const baseUrl = (req: Request) => resolvePublicOrigin(req, (deps.env || process.env).APP_URL);
   const findByRef = (ref: string) => deps.orders().find((o) => o?.payment?.ref === ref);
   const findAllByRef = (ref: string) => deps.orders().filter((o) => o?.payment?.ref === ref);
   const back = (res: Response, state: 'ok' | 'failed' | 'pending', orderId?: string) =>

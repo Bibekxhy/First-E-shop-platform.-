@@ -4,7 +4,7 @@ import { isSupabaseConfigured } from '../../db/supabaseAdmin.ts';
 import { deleteAuthSessionsInSupabase, saveSettingsAndVersionsToSupabase, syncAllAuthSessionsToSupabase, upsertRevokedSessionInSupabase } from '../../db/supabaseRepo.ts';
 import { enqueueSupabaseWrite } from '../../db/supabaseWriteQueue.ts';
 import { bcryptCompare, bcryptHash } from '../bcryptPool.ts';
-import { LEGACY_DEFAULT_PIN } from '../customerAuth.ts';
+import { LEGACY_DEFAULT_PIN, checkPin } from '../customerAuth.ts';
 import crypto from 'crypto';
 
 /** Everything the routes need from server.ts (loosely typed on purpose in this first pass). */
@@ -264,13 +264,15 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
       customerNumber: acct.customerNumber
     });
     setSessionCookie(res, session.token);
-    deps.noteCustomerSignIn?.(req, acct.customerNumber);
+    if (acct.loginPinHash) {
+      deps.noteCustomerSignIn?.(req, acct.customerNumber);
+    }
 
     return res.json({
       ok: true,
       role: 'customer',
       token: session.token,
-      customer: publicCustomer(acct),
+      customer: publicCustomer(acct, { redactUntilPinSet: true }),
       needsSetup: !acct.loginPinHash || !acct.email
     });
   });
@@ -485,7 +487,7 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
           ...(BLACKLIST_BLOCK_MSG ? { error: BLACKLIST_BLOCK_MSG } : {})
         });
       }
-      customerData = publicCustomer(acct);
+      customerData = publicCustomer(acct, { redactUntilPinSet: true });
     }
 
     return res.json({
@@ -543,18 +545,36 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
     }
     return requireRole('owner')(req, res, next);
   }, async (req: any, res: any) => {
+    const activeSession = getSessionFromRequest(req);
+    if (!((req as any).__codeKey) && activeSession && (String(activeSession.token || '').startsWith('api:') || String(activeSession.token || '').startsWith('driver:'))) {
+      return res.status(403).json({ ok: false, error: 'Temporary driver or integration keys cannot change owner credentials.' });
+    }
+    const currentPass = req.body?.currentPassword !== undefined ? String(req.body.currentPassword || '').trim() : '';
+    if (!((req as any).__codeKey) && req.body?.currentPassword !== undefined) {
+      const gids = guardIds(req, String(getCredentials().ownerId || 'owner').toLowerCase());
+      const waitNow = loginGuard.check('owner', gids);
+      if (waitNow > 0) return lockedReply(res, waitNow);
+      const curHash = getCredentials().ownerPasswordHash || shared.settings?.ownerPasswordHash;
+      if (!currentPass || !curHash || !(await bcryptCompare(currentPass, curHash))) {
+        const w = loginGuard.fail('owner', gids);
+        return w > 0 ? lockedReply(res, w) : res.status(401).json({ ok: false, error: 'Current owner password is incorrect.' });
+      }
+      loginGuard.success('owner', gids);
+    }
+
     const newId = String(req.body?.ownerId || req.body?.id || '').trim().toLowerCase();
     const newPass = String(req.body?.ownerPassword || req.body?.newPassword || req.body?.password || '').trim();
     const recoveryPhone = String(req.body?.recoveryPhone || '').trim();
 
     if (newId) {
-      if (newId.length < 3) return res.status(400).json({ ok: false, error: 'Owner ID must be at least 3 characters.' });
+      if (newId.length < 3 || newId.length > 64) return res.status(400).json({ ok: false, error: 'Owner ID must be between 3 and 64 characters.' });
       if (!shared.settings) shared.settings = {};
       if (newId === String(getCredentials().serviceId || '').toLowerCase()) return res.status(400).json({ ok: false, error: 'That username is already used by the manager. Choose a different one.' });
       shared.settings.ownerId = newId;
     }
     if (newPass) {
-      if (newPass.length < 4) return res.status(400).json({ ok: false, error: 'Password must be at least 4 characters.' });
+      const pinCheck = checkPin(newPass);
+      if (!pinCheck.ok) return res.status(400).json({ ok: false, error: pinCheck.error });
       if (!shared.settings) shared.settings = {};
       shared.settings.ownerPasswordHash = await bcryptHash(newPass, 12);
       delete shared.settings.ownerPassword;
@@ -642,17 +662,46 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
     }
     return requireRole('owner', 'service')(req, res, next);
   }, async (req: any, res: any) => {
+    const activeSession = getSessionFromRequest(req);
+    if (!((req as any).__codeKey) && activeSession && (String(activeSession.token || '').startsWith('api:') || String(activeSession.token || '').startsWith('driver:'))) {
+      return res.status(403).json({ ok: false, error: 'Temporary driver or integration keys cannot change manager credentials.' });
+    }
+    if (!((req as any).__codeKey) && activeSession?.role === 'service' && process.env.OWNER_LOCK_MANAGER_CREDENTIALS === '1') {
+      return res.status(403).json({ ok: false, error: 'Only the shop owner can change manager credentials.' });
+    }
+    const currentSecret = req.body?.currentPasskey !== undefined
+      ? String(req.body.currentPasskey || '').trim()
+      : req.body?.currentPassword !== undefined
+      ? String(req.body.currentPassword || '').trim()
+      : null;
+    if (!((req as any).__codeKey) && currentSecret !== null) {
+      const isOwnerCaller = activeSession?.role === 'owner';
+      const kind: LoginKind = isOwnerCaller ? 'owner' : 'manager';
+      const gids = guardIds(req, String(isOwnerCaller ? (getCredentials().ownerId || 'owner') : (getCredentials().serviceId || 'manager')).toLowerCase());
+      const waitNow = loginGuard.check(kind, gids);
+      if (waitNow > 0) return lockedReply(res, waitNow);
+      const curHash = isOwnerCaller
+        ? (getCredentials().ownerPasswordHash || shared.settings?.ownerPasswordHash)
+        : (getCredentials().servicePasskeyHash || shared.settings?.servicePasskeyHash);
+      if (!currentSecret || !curHash || !(await bcryptCompare(currentSecret, curHash))) {
+        const w = loginGuard.fail(kind, gids);
+        return w > 0 ? lockedReply(res, w) : res.status(401).json({ ok: false, error: 'Current password / passkey is incorrect.' });
+      }
+      loginGuard.success(kind, gids);
+    }
+
     const newId = String(req.body?.serviceId || req.body?.id || '').trim().toLowerCase();
     const newPasskey = String(req.body?.servicePasskey || req.body?.newPasskey || req.body?.passkey || req.body?.password || '').trim();
 
     if (newId) {
-      if (newId.length < 3) return res.status(400).json({ ok: false, error: 'Manager ID must be at least 3 characters.' });
+      if (newId.length < 3 || newId.length > 64) return res.status(400).json({ ok: false, error: 'Manager ID must be between 3 and 64 characters.' });
       if (!shared.settings) shared.settings = {};
       if (newId === String(getCredentials().ownerId || shared.settings.ownerId || '').toLowerCase()) return res.status(400).json({ ok: false, error: 'That username is already used by the owner. Choose a different one.' });
       shared.settings.serviceId = newId;
     }
     if (newPasskey) {
-      if (newPasskey.length < 4) return res.status(400).json({ ok: false, error: 'Manager passkey must be at least 4 characters.' });
+      const pinCheck = checkPin(newPasskey);
+      if (!pinCheck.ok) return res.status(400).json({ ok: false, error: pinCheck.error });
       if (!shared.settings) shared.settings = {};
       shared.settings.servicePasskeyHash = await bcryptHash(newPasskey, 12);
       delete shared.settings.servicePasskey;
@@ -665,6 +714,9 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
     } catch (err) {
       console.error('[auth] could not save the new manager login:', err);
       return res.status(500).json({ ok: false, error: 'The new login could not be saved on the server, so nothing was changed. Please try again.' });
+    }
+    if (activeSession?.role === 'service') {
+      console.warn(`[security-audit] Manager session (${String(activeSession.userId || 'service')}) updated manager credentials from IP ${String(req.ip || 'unknown')}`);
     }
     if ((req as any).__codeKey) emailVerificationCodes.delete((req as any).__codeKey);
     shared.sv++;

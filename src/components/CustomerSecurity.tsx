@@ -25,7 +25,37 @@ const INPUT_BASE =
   'w-full min-h-11 px-3.5 py-2.5 text-sm bg-white dark:bg-zinc-900 border rounded-xl text-zinc-950 dark:text-zinc-50 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 transition-colors focus:outline-none focus:ring-2';
 const LABEL = 'block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5';
 
-export const isValidPinShape = (v: string) => /^[\x21-\x7E]{4,64}$/.test(v.trim());
+const CLIENT_WEAK_PASSWORDS = new Set([
+  '0000', '1212', '2580', '1004', '2000', '4321', '6969', '00000', '000000',
+  '123123', '112233', '12345678', '123456789',
+  'password', 'password1', 'password123', 'pass1234', 'qwerty', 'qwerty123',
+  'admin', 'admin123', 'letmein', 'welcome', 'abc123', 'iloveyou'
+]);
+
+export const getPinValidationError = (raw: string): string | null => {
+  const p = String(raw ?? '').trim();
+  if (p.length < 4) return 'Password / PIN must be at least 4 characters.';
+  if (p.length > 64) return 'Password / PIN must be 64 characters or fewer.';
+  if (/\s/.test(p) || !/^[\x21-\x7E]{4,64}$/.test(p)) {
+    return 'Password / PIN can use numbers, letters, and standard special characters (no spaces).';
+  }
+  if (/^(.)\1+$/.test(p)) {
+    return 'Too easy to guess (all the same character). Choose another.';
+  }
+  const low = p.toLowerCase();
+  if (/^\d+$/.test(p) && ('0123456789'.includes(p) || '9876543210'.includes(p))) {
+    return 'Too easy to guess (1234 style sequence). Choose another.';
+  }
+  if (/^[a-z]+$/.test(low) && ('abcdefghijklmnopqrstuvwxyz'.includes(low) || 'zyxwvutsrqponmlkjihgfedcba'.includes(low))) {
+    return 'Too easy to guess (abcd style sequence). Choose another.';
+  }
+  if (CLIENT_WEAK_PASSWORDS.has(low)) {
+    return 'That password / PIN is too common. Choose another.';
+  }
+  return null;
+};
+
+export const isValidPinShape = (v: string) => getPinValidationError(v) === null;
 export const isValidEmailShape = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.trim());
 
 /** A customer password / PIN box: 4 to 64 characters (numbers, letters, and special characters; no spaces), with a show / hide eye. */

@@ -56,6 +56,9 @@ assert.ok(storeHeader.includes('data-testid="cust-zoom-controls"'), 'StoreHeader
 for (const n of [1, 2, 3, 4]) {
   assert.ok(storeHeader.includes('data-testid={`cust-cols-btn-${n}`}'), `StoreHeader must expose cust-cols-btn-${n}`);
 }
-assert.ok(storeHeader.includes('onClick={() => setProductGridColumns(n)}'), 'StoreHeader 1-4 buttons must invoke setProductGridColumns(n)');
+assert.ok(
+  /onClick=\{\([^)]*\)\s*=>\s*(?:setProductGridColumns\(n\)|\{[\s\S]*?setProductGridColumns\(n\)[\s\S]*?\})\}/.test(storeHeader),
+  'StoreHeader 1-4 buttons must invoke setProductGridColumns(n)'
+);
 
 console.log('✔ Card 3-dot menu + zoom grid columns (1, 2, 3, 4) non-blocking interaction tests passed.');

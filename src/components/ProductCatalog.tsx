@@ -60,7 +60,7 @@ import { resolveProductSizeChart } from '../utils/sizeChart';
 import { matchesProductCode } from '../utils/productCode';
 import { isCombo } from '../utils/combo';
 import { isAnimationRemoved, isAnimationClassDisabled } from '../utils/animations';
-import { ProductRatingLine, useFeedbackSummary, useMyProductRatings } from './ProductFeedback';
+import { FeedbackModal, ProductRatingLine, useFeedbackSummary, useMyProductRatings } from './ProductFeedback';
 import { HeartBurst } from './HeartBurst';
 import { ProductCardImageGallery } from './ProductCardImageGallery';
 import { ComboCardMedia } from './ComboCardShowcase';
@@ -75,7 +75,6 @@ import {
 } from '../utils/smoothScroll';
 
 const SizeChartModal = lazyNamed(() => import('./SizeChartModal'), 'SizeChartModal');
-const FeedbackModal = lazyNamed(() => import('./ProductFeedback'), 'FeedbackModal');
 const AddTileModal = lazyNamed(() => import('./AddTileModal'), 'AddTileModal');
 const ProductFullViewModal = lazyNamed(() => import('./ProductFullViewModal'), 'ProductFullViewModal');
 import {

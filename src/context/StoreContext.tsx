@@ -3,7 +3,7 @@ import { getDeviceId, getDeviceModelHint, setLock, clearLock, lockSecondsLeft, f
 import { usePersistedState, clearViewState } from '../utils/viewState';
 import { isExpired as isOrderExpired, isHiddenFromStaff } from '../server/orderExpiry';
 import React, { createContext, useContext, useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { setClientSessionToken } from '../utils/authSessionToken';
+import { getClientSessionToken, setClientSessionToken } from '../utils/authSessionToken';
 import { clampGridColumns, type GridColumnCount } from '../utils/galleryPinchMath';
 import { stopGridAudio } from '../utils/customGridAudio';
 import { setShoppingBagScope } from '../utils/shoppingBag';
@@ -120,18 +120,54 @@ export const StoreContext = createContext<StoreContextType | undefined>(undefine
 // Shared between the live-update link and the backup 4-second check
 const liveLink = { open: false, lastPoll: 0 };
 
+const sanitizeCatalogGroupsForGuest = (incoming: ProductGroup[]): ProductGroup[] => {
+  if (!Array.isArray(incoming)) return [];
+  const out: ProductGroup[] = [];
+  for (const g of incoming) {
+    if (!g || (g as any).hidden || !Array.isArray(g.items)) continue;
+    const items = g.items
+      .filter((it: any) => it && !it.hidden)
+      .map((it: any) => {
+        const { code: _c, productCode: _pc, internalCode: _ic, costPrice: _cp, supplierNotes: _sn, ...cleanItem } = it;
+        if (Array.isArray(cleanItem.comboParts)) {
+          cleanItem.comboParts = cleanItem.comboParts.map((part: any) => {
+            if (!part || typeof part !== 'object') return part;
+            const { code: _c2, productCode: _pc2, internalCode: _ic2, costPrice: _cp2, supplierNotes: _sn2, ...cleanPart } = part;
+            return cleanPart;
+          });
+        }
+        return cleanItem;
+      });
+    if (items.length > 0) {
+      const { costPrice: _gcp, supplierNotes: _gsn, internalCode: _gic, ...cleanGroup } = g as any;
+      out.push({ ...cleanGroup, items });
+    }
+  }
+  return out;
+};
+
 export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const bootData = getBootData();
 
-  // Settings (prefer instant server-injected public settings for 0ms first paint, falling back to localStorage)
+  // Settings (prefer authoritative server-injected settings so deleted private keys from a prior staff session in localStorage never leak back)
   const [settings, setSettings] = useState<StoreSettings>(() => {
     try {
+      if (bootData?.settings && typeof bootData.settings === 'object') {
+        const mergedBoot = {
+          ...INITIAL_STORE_SETTINGS,
+          ...bootData.settings
+        };
+        return {
+          ...mergedBoot,
+          logoUrl: mergedBoot.logoUrl && String(mergedBoot.logoUrl).trim() ? mergedBoot.logoUrl : undefined,
+          homeBannerUrl: mergedBoot.homeBannerUrl && String(mergedBoot.homeBannerUrl).trim() ? mergedBoot.homeBannerUrl : undefined
+        };
+      }
       const saved = localStorage.getItem(STORAGE_KEYS.SETTINGS);
       const localParsed = saved ? JSON.parse(saved) : null;
       const merged = {
         ...INITIAL_STORE_SETTINGS,
-        ...(localParsed && typeof localParsed === 'object' ? localParsed : {}),
-        ...(bootData?.settings && typeof bootData.settings === 'object' ? bootData.settings : {})
+        ...(localParsed && typeof localParsed === 'object' ? localParsed : {})
       };
       return {
         ...merged,
@@ -146,7 +182,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Staging & Catalog Groups (hydrate immediately from HTML boot payload when available so products paint at 0ms)
   const [publishedGroups, setPublishedGroups] = useState<ProductGroup[]>(() => {
     try {
-      if (Array.isArray(bootData?.groups) && bootData.groups.length > 0) {
+      if (Array.isArray(bootData?.groups)) {
         return sanitizeProductGroups(bootData.groups);
       }
       const saved = localStorage.getItem(STORAGE_KEYS.GROUPS);
@@ -162,13 +198,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const [groups, setGroups] = useState<ProductGroup[]>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEYS.STAGED_GROUPS);
-      if (saved !== null) {
-        const parsedStaged = sanitizeProductGroups(JSON.parse(saved));
-        const savedPub = localStorage.getItem(STORAGE_KEYS.GROUPS);
-        // Preserve genuine owner staged drafts if local staged differs from local published; otherwise use freshest server boot catalog
-        if (savedPub !== null && saved !== savedPub && parsedStaged.length > 0) {
-          return parsedStaged;
+      const ownerSessionHint = localStorage.getItem(STORAGE_KEYS.OWNER_SESSION) === 'true';
+      if (ownerSessionHint) {
+        const saved = localStorage.getItem(STORAGE_KEYS.STAGED_GROUPS);
+        if (saved !== null) {
+          const parsedStaged = sanitizeProductGroups(JSON.parse(saved));
+          const savedPub = localStorage.getItem(STORAGE_KEYS.GROUPS);
+          // Preserve genuine owner staged drafts if local staged differs from local published; otherwise use freshest server boot catalog
+          if (savedPub !== null && saved !== savedPub && parsedStaged.length > 0) {
+            return parsedStaged;
+          }
         }
       }
       return publishedGroups;
@@ -186,12 +225,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const [hasStagedChanges, setHasStagedChanges] = useState<boolean>(false);
 
-  // Check if staged != published
+  // Check if staged != published (persist STAGED_GROUPS only while an owner session is active)
   useEffect(() => {
     const isDifferent = JSON.stringify(groups) !== JSON.stringify(publishedGroups);
     setHasStagedChanges(isDifferent);
     try {
-      localStorage.setItem(STORAGE_KEYS.STAGED_GROUPS, JSON.stringify(groups));
+      if (localStorage.getItem(STORAGE_KEYS.OWNER_SESSION) === 'true') {
+        localStorage.setItem(STORAGE_KEYS.STAGED_GROUPS, JSON.stringify(groups));
+      }
     } catch (e) {
       console.warn("Storage quota exceeded", e);
     }
@@ -612,7 +653,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       try {
         const headers: Record<string, string> = {};
-        const tok = sessionStorage.getItem('np_session_token') || sessionToken;
+        const tok = getClientSessionToken() || sessionToken;
         if (tok) headers['Authorization'] = `Bearer ${tok}`;
         const res = await fetch('/api/auth/session', { headers, credentials: 'include' });
         if (res.status === 429) {
@@ -875,7 +916,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const syncHeaders = (): Record<string, string> => {
     const L = liveRef.current;
     const h: Record<string, string> = { 'Content-Type': 'application/json' };
-    const tok = sessionStorage.getItem('np_session_token') || sessionToken;
+    const tok = getClientSessionToken() || sessionToken;
     if (tok) {
       h['Authorization'] = `Bearer ${tok}`;
     }
@@ -1178,7 +1219,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       connecting = true;
       try {
         let sseTok = sessionToken;
-        try { sseTok = sessionStorage.getItem('np_session_token') || sessionToken; } catch { /* ignore */ }
+        try { sseTok = getClientSessionToken() || sessionToken; } catch { /* ignore */ }
         const wantsAuthenticatedStream = Boolean(
           isOwnerLoggedIn ||
           isServiceLoggedIn ||
@@ -1386,7 +1427,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }).catch(() => {});
     };
     const sendLeave = () => {
-      const tok = sessionStorage.getItem('np_session_token') || sessionToken || '';
+      const tok = getClientSessionToken() || sessionToken || '';
       const payload = JSON.stringify({ cid: CLIENT_TAB_ID, token: tok });
       try {
         if (navigator.sendBeacon) {
@@ -2708,19 +2749,51 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     s.mv = -1;
     s.cv = -1;
     s.gv = -1;
+    s.gh = '';
     s.k = '';
     liveRef.current.orders = [];
     prevChatUnreadRef.current = null;
+    setClientSessionToken('');
     setOrders([]);
+    setSavedCustomers([]);
     setDirectChatThreads([]);
     setCustomerChatThreads([]);
     setInboxMessages([]);
     setIsCustomerChatOpen(false);
     setIsManagerChatOpen(false);
     setCustomerChatOrderRef(null);
+    setPublishedGroups((prev) => {
+      const guestSafe = sanitizeCatalogGroupsForGuest(prev);
+      setGroups(guestSafe);
+      groupsRef.current = guestSafe;
+      return guestSafe;
+    });
+    setHasStagedChanges(false);
+    setSettings((prev) => {
+      const {
+        recoveryEmail: _re,
+        recoveryPhone: _rp,
+        salesResetAt: _sr,
+        defaultDeliveryPhone: _ddp,
+        deliveryDriverPhones: _ddps,
+        ownerId: _oid,
+        ownerPassword: _op,
+        ownerPasswordHash: _oph,
+        serviceId: _sid,
+        servicePasskey: _sp,
+        servicePasskeyHash: _sph,
+        ...pubSettings
+      } = prev as any;
+      return pubSettings as StoreSettings;
+    });
     try {
       sessionStorage.removeItem('np_session_token');
       localStorage.removeItem(STORAGE_KEYS.ORDERS);
+      localStorage.removeItem(STORAGE_KEYS.CUSTOMERS_LIST);
+      localStorage.removeItem(STORAGE_KEYS.GROUPS);
+      localStorage.removeItem(STORAGE_KEYS.STAGED_GROUPS);
+      localStorage.removeItem(STORAGE_KEYS.SETTINGS);
+      localStorage.removeItem('np_store_gv_v1');
       localStorage.removeItem(STORAGE_KEYS.OWNER_SESSION);
       localStorage.removeItem(STORAGE_KEYS.CURRENT_CUSTOMER);
       localStorage.removeItem('np_active_portal_v1');
@@ -2730,7 +2803,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const logoutCustomer = async () => {
     markLogoutNoticeGuard();
     try {
-      const tok = sessionStorage.getItem('np_session_token') || sessionToken;
+      const tok = getClientSessionToken() || sessionToken;
       await fetch('/api/auth/logout', {
         method: 'POST',
         headers: {
@@ -2988,7 +3061,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const logoutOwner = async () => {
     markLogoutNoticeGuard();
     try {
-      const tok = sessionStorage.getItem('np_session_token') || sessionToken;
+      const tok = getClientSessionToken() || sessionToken;
       await fetch('/api/auth/logout', {
         method: 'POST',
         credentials: 'include',
@@ -3019,7 +3092,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!cleanId && !cleanPass && !(recoveryPhone && recoveryPhone.trim())) return { ok: true };
     // The server is asked FIRST (it checks the e-mail code); nothing is changed on this device unless it says yes.
     try {
-      const tok = sessionStorage.getItem('np_session_token') || sessionToken;
+      const tok = getClientSessionToken() || sessionToken;
       const res = await fetch('/api/auth/credentials/owner', {
         method: 'POST',
         credentials: 'include',
@@ -3078,7 +3151,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const logoutService = async () => {
     markLogoutNoticeGuard();
     try {
-      const tok = sessionStorage.getItem('np_session_token') || sessionToken;
+      const tok = getClientSessionToken() || sessionToken;
       await fetch('/api/auth/logout', {
         method: 'POST',
         credentials: 'include',
@@ -3110,7 +3183,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     // The server is asked FIRST: the manager's login reads the server's copy, so an ID kept only on this device never really changed.
     // The ID alone is enough (the passkey is optional); nothing changes on this device unless the server says yes.
     try {
-      const tok = sessionStorage.getItem('np_session_token') || sessionToken;
+      const tok = getClientSessionToken() || sessionToken;
       const res = await fetch('/api/auth/credentials/service', {
         method: 'POST',
         credentials: 'include',
@@ -3264,7 +3337,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const exitCurrentPortal = () => {
     stopGridAudio();
     // Locks sessions and logs out asynchronously on server so user must re-enter ID & password/passkey
-    const tok = sessionStorage.getItem('np_session_token') || sessionToken;
+    const tok = getClientSessionToken() || sessionToken;
     fetch('/api/auth/logout', {
       method: 'POST',
       credentials: 'include',

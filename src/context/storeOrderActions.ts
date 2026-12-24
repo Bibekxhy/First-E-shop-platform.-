@@ -9,6 +9,7 @@ import type {
 } from '../types/store';
 import { generateUniqueProductToken } from '../utils/token';
 import { playOrderPlacedSound } from '../utils/orderSound';
+import { getClientSessionToken } from '../utils/authSessionToken';
 import type {
   AppliedPromoSummary,
   InboxMessage,
@@ -381,7 +382,7 @@ export function createOrderActions(deps: OrderActionDeps) {
     const nowIso = new Date().toISOString();
     setInboxMessages((cur) => cur.map((m) => (want.has(m.id) && !m.readAt ? { ...m, readAt: nowIso } : m)));
     if (ids.length === 0) return;
-    const tok = sessionStorage.getItem('np_session_token') || sessionToken;
+    const tok = getClientSessionToken() || sessionToken;
     fetch('/api/messages/read', {
       method: 'POST',
       credentials: 'include',
@@ -399,7 +400,7 @@ export function createOrderActions(deps: OrderActionDeps) {
     url: string,
     body: Record<string, unknown>
   ): Promise<T> => {
-    const tok = sessionStorage.getItem('np_session_token') || sessionToken;
+    const tok = getClientSessionToken() || sessionToken;
     try {
       const r = await fetch(url, {
         method: 'POST',

@@ -134,6 +134,20 @@ export function createIntegrationRouter(deps: IntegrationServerDeps): express.Ro
     saveAudit();
   };
 
+  // Throttle unauthenticated 401/403 audit writes so anonymous scanners cannot evict authenticated API key history
+  const anonAuditThrottle = new Map<string, number>();
+  const recordAnonymousFailureAudit = (req: Request, statusCode: number) => {
+    const ip = String(req.ip || req.socket?.remoteAddress || 'unknown');
+    const now = Date.now();
+    const prev = anonAuditThrottle.get(ip) || 0;
+    if (now - prev < 60_000) return;
+    if (anonAuditThrottle.size > 2000) {
+      for (const [k, ts] of anonAuditThrottle) if (now - ts >= 60_000) anonAuditThrottle.delete(k);
+    }
+    anonAuditThrottle.set(ip, now);
+    recordAudit(req, statusCode, 'anonymous');
+  };
+
   /**
    * Authentication Middleware for Integration Endpoints.
    * Accepts:
@@ -157,7 +171,7 @@ export function createIntegrationRouter(deps: IntegrationServerDeps): express.Ro
     }
 
     if (!rawToken) {
-      recordAudit(req, 401, 'anonymous');
+      recordAnonymousFailureAudit(req, 401);
       return res.status(401).json({
         ok: false,
         error: 'Authentication required for website discovery.',
@@ -212,7 +226,7 @@ export function createIntegrationRouter(deps: IntegrationServerDeps): express.Ro
       return next();
     }
 
-    recordAudit(req, 403, 'anonymous');
+    recordAnonymousFailureAudit(req, 403);
     return res.status(403).json({
       ok: false,
       error: 'Invalid or revoked integration credentials.'

@@ -3,10 +3,11 @@ import { EmailErrorBanner } from './EmailErrorBanner';
 import { BlacklistNoticeBanner } from './BlacklistNoticeBanner';
 import { OwnerApprovalPanel } from './OwnerApprovalPanel';
 import { buildClientErrorDetail, type ParsedSmtpError } from '../ops/smtpErrorParser';
-import React, { useState, useId, useEffect } from 'react';
+import React, { useState, useId, useEffect, useRef, useCallback } from 'react';
 import { useStore, type OwnerApprovalPending } from '../context/StoreContext';
 import { DISTRICT_NAMES, getWardsForLocalUnit, getSortedLocalUnits, hasVerifiedWards } from '../data/nepalLocations';
-import { PinField, isValidPinShape, isValidEmailShape } from './CustomerSecurity';
+import { PinField, isValidPinShape, isValidEmailShape, getPinValidationError } from './CustomerSecurity';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 import { GoogleGmailPickerField, type SelectedGoogleGmail } from './GoogleGmailPickerField';
 import { vibrateOnWrongCredentials } from '../utils/authHaptics';
 import {
@@ -82,12 +83,36 @@ export const CustomerAuthModal: React.FC = () => {
   const [registerBlacklistedReason, setRegisterBlacklistedReason] = useState<string | null>(null);
 
   const loginIdInputId = useId();
+  const dialogTitleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
   const nameInputId = useId();
   const phoneInputId = useId();
   const districtSelectId = useId();
   const unitSelectId = useId();
   const wardSelectId = useId();
   const placeInputId = useId();
+
+  const handleClose = useCallback(() => {
+    setIsCustomerAuthOpen(false);
+    setLoginError('');
+    setLoginBlacklistedReason(null);
+    setRegisterError('');
+    setRegisterBlacklistedReason(null);
+    setForgotError('');
+    setForgotErrorDetail(null);
+    setForgotBlacklistedReason(null);
+    setPendingApproval(null);
+    setRegGoogleGmail(null);
+    if (!currentCustomer?.customerNumber && !isOwnerLoggedIn && !isServiceLoggedIn) {
+      setCurrentScreen('welcome');
+    }
+  }, [currentCustomer?.customerNumber, isOwnerLoggedIn, isServiceLoggedIn, setCurrentScreen, setIsCustomerAuthOpen]);
+
+  useDialogA11y({
+    isOpen: isCustomerAuthOpen,
+    containerRef: dialogRef,
+    onClose: handleClose
+  });
 
   useEffect(() => {
     if (isCustomerAuthOpen) {
@@ -315,8 +340,9 @@ export const CustomerAuthModal: React.FC = () => {
       setForgotError('Please enter the 6-digit code from your e-mail.');
       return;
     }
-    if (!isValidPinShape(forgotPin)) {
-      setForgotError('The new password must be 4–64 characters (numbers, letters, and special characters allowed; no spaces).');
+    const forgotPinErr = getPinValidationError(forgotPin);
+    if (forgotPinErr) {
+      setForgotError(forgotPinErr);
       return;
     }
     if (forgotPin !== forgotPin2) {
@@ -351,22 +377,6 @@ export const CustomerAuthModal: React.FC = () => {
     }
   };
 
-  const handleClose = () => {
-    setIsCustomerAuthOpen(false);
-    setLoginError('');
-    setLoginBlacklistedReason(null);
-    setRegisterError('');
-    setRegisterBlacklistedReason(null);
-    setForgotError('');
-    setForgotErrorDetail(null);
-    setForgotBlacklistedReason(null);
-    setPendingApproval(null);
-    setRegGoogleGmail(null);
-    if (!currentCustomer?.customerNumber && !isOwnerLoggedIn && !isServiceLoggedIn) {
-      setCurrentScreen('welcome');
-    }
-  };
-
   const decor = resolvePageDecor(settings);
   const decorDark = decor.forceDark || settings.theme === 'dark';
 
@@ -376,6 +386,10 @@ export const CustomerAuthModal: React.FC = () => {
       className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-in fade-in duration-150 cursor-pointer overflow-y-auto"
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={dialogTitleId}
         onClick={(e) => e.stopPropagation()}
         className={`relative w-full max-w-md rounded-2xl shadow-2xl border flex flex-col max-h-[92vh] overflow-hidden cursor-default ${
           decor.forceDark
@@ -478,7 +492,7 @@ export const CustomerAuthModal: React.FC = () => {
             >
               <User size={21} />
             </div>
-            <h2 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+            <h2 id={dialogTitleId} className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white">
               {mode === 'login'
                 ? pendingApproval
                   ? 'Verify Sign In'
@@ -989,6 +1003,11 @@ export const CustomerAuthModal: React.FC = () => {
                     : 'neutral'
                 }
               />
+              {regPin.trim().length > 0 && getPinValidationError(regPin) && (
+                <p className="text-[11px] text-red-600 dark:text-red-400 -mt-1 font-medium">
+                  {getPinValidationError(regPin)}
+                </p>
+              )}
               <PinField
                 label="Confirm password *"
                 placeholder="Repeat password"

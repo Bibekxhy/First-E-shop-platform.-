@@ -108,18 +108,25 @@ export const PERMISSIONS_POLICY = 'camera=(self), microphone=(self), geolocation
 
 /** headers to set for one request */
 export const securityHeadersFor = (opts: { secure: boolean; mode: CspMode; production: boolean; frameAncestors?: string }): Record<string, string> => {
+  const resolvedFrameAncestors = opts.frameAncestors || resolveFrameAncestors();
   const h: Record<string, string> = {
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
-    'Permissions-Policy': PERMISSIONS_POLICY
+    'Permissions-Policy': PERMISSIONS_POLICY,
+    'Cross-Origin-Opener-Policy': 'same-origin-allow-popups'
   };
+  if (resolvedFrameAncestors === `'none'`) {
+    h['X-Frame-Options'] = 'DENY';
+  } else if (resolvedFrameAncestors === `'self'`) {
+    h['X-Frame-Options'] = 'SAMEORIGIN';
+  }
   // HSTS only over https (a browser ignores it on plain http anyway). One year; no includeSubDomains / preload on purpose
   // (those also affect other sub-sites of the domain and are hard to undo).
   if (opts.secure) h['Strict-Transport-Security'] = 'max-age=31536000';
   // CSP only for the built site: the development server needs inline / eval scripts for itself
   if (opts.production && opts.mode !== 'off') {
     h[opts.mode === 'report-only' ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy'] = buildCsp({
-      frameAncestors: opts.frameAncestors
+      frameAncestors: resolvedFrameAncestors
     });
   }
   return h;

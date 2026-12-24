@@ -44,3 +44,22 @@ try {
   }
 } catch (e) {}
 
+// Promote non-render-blocking Google Fonts stylesheet to media="all" once loaded (CSP-safe: no inline onload attribute)
+try {
+  var __npActivateFonts = function () {
+    var gf = document.getElementById('np-google-fonts');
+    if (!gf) return;
+    if (gf.sheet) {
+      gf.media = 'all';
+      return;
+    }
+    gf.addEventListener('load', function () {
+      gf.media = 'all';
+    });
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', __npActivateFonts, { once: true });
+  } else {
+    __npActivateFonts();
+  }
+} catch (e) {}

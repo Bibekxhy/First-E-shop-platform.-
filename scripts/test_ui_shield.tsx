@@ -103,6 +103,7 @@ check('useDialogA11y hook implements Tab trap, Escape close, and focus restorati
 
 check('All core Customer, Owner, Manager, AI & Chat dialogs wire useDialogA11y + aria-modal', () => {
   const dialogs = [
+    'src/components/CustomerAuthModal.tsx',
     'src/components/OrderConfirmModal.tsx',
     'src/components/CustomerOrdersModal.tsx',
     'src/components/ProductFullViewModal.tsx',

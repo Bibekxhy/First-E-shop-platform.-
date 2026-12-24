@@ -1,13 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SHOP } from '../shopConfig';
 import { useStore } from '../context/StoreContext';
 import { itemCategoryId } from '../data/categories';
 import { Menu, LogIn, ChevronLeft, ChevronRight, ShoppingBag, Loader2 } from 'lucide-react';
 import { HomepageInfoDrawer } from './HomepageInfoDrawer';
 import { HomepageHangingBanner } from './HomepageHangingBanner';
-import { ProductCatalog } from './ProductCatalog';
+import { CatalogSkeleton } from './CatalogSkeleton';
 import { LazyProductImage } from './LazyProductImage';
 import { useLongPress } from '../hooks/useLongPress';
+import { lazyNamed } from '../utils/lazyRetry';
 import {
   HeaderDecorTrim,
   HeaderFestiveParticles,
@@ -15,6 +16,8 @@ import {
 } from './PageDecorAtmosphere';
 import { resolvePageDecor } from '../data/pageDecorThemes';
 import type { ProductItem } from '../types/store';
+
+const ProductCatalog = lazyNamed(() => import('./ProductCatalog'), 'ProductCatalog');
 
 const AVAILABLE_DETAIL_DELAY_MS = 320;
 
@@ -466,7 +469,7 @@ export const WelcomeScreen: React.FC = () => {
                 })}
               </div>
             ) : (
-              <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
+              <p className="text-xs text-slate-500 dark:text-slate-400 pt-10 pb-4 text-center">
                 No available products at the moment.
               </p>
             )}
@@ -477,7 +480,9 @@ export const WelcomeScreen: React.FC = () => {
             VERTICAL PRODUCT CARDS, CATEGORIES & FILTERS (BANNER-FREE DIRECT PRICING)
             ========================================================================= */}
         <section id="homepage-catalog-section" aria-label="Product Catalog" className="w-full">
-          <ProductCatalog guestMode />
+          <Suspense fallback={<CatalogSkeleton columns={2} />}>
+            <ProductCatalog guestMode />
+          </Suspense>
         </section>
       </main>
     </div>

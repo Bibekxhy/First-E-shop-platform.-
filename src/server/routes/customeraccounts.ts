@@ -140,6 +140,9 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
     if (existingPhoneAcct) {
       return res.json({ ok: false, error: 'Account already exists with this phone number. Please log in.' });
     }
+    if (emailAcct) {
+      return res.status(409).json({ ok: false, error: 'Another account already uses this e-mail address. Please sign in or use a different e-mail.' });
+    }
 
     if (!rawGoogleToken) {
       if (req.body?.emailCode) {
@@ -147,21 +150,21 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
         if (v !== 'ok') return res.status(400).json({ ok: false, error: codeProblem(v) });
         emailVerified = true;
       } else if (req.body?.skipVerify === true && customerCodes.sendFailedRecently('signup', resolvedEmail)) {
-        if (emailAcct) {
-          return res.status(409).json({ ok: false, error: 'Another account already uses this e-mail address. Please verify with a 6-digit code or use a different e-mail.' });
-        }
         emailVerified = false; // the shop's mail was down when the code was asked for: the e-mail is saved unverified
       } else {
         return res.status(400).json({ ok: false, error: 'Please select your Gmail account to verify your e-mail.' });
       }
     }
 
-    // hash first (slow), then re-check + save in one go so two simultaneous sign-ups cannot create the same number twice
+    // hash first (slow), then re-check + save in one go so two simultaneous sign-ups cannot create the same number or email twice
     const passHash = password ? await bcryptHash(password, 10) : '';
     const loginPinHash = await bcryptHash(pinC.pin, 10);
 
     if (lookupByPhone(phone)) {
       return res.json({ ok: false, error: 'Account already exists with this phone number. Please log in.' });
+    }
+    if (findCustomerByEmail(resolvedEmail)) {
+      return res.status(409).json({ ok: false, error: 'Another account already uses this e-mail address. Please sign in or use a different e-mail.' });
     }
 
     let num = crypto.randomInt(100000, 1000000);
@@ -311,12 +314,14 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
       customerNumber: acct.customerNumber
     });
     setSessionCookie(res, session.token);
-    deps.noteCustomerSignIn?.(req, acct.customerNumber);
+    if (acct.loginPinHash) {
+      deps.noteCustomerSignIn?.(req, acct.customerNumber);
+    }
 
     return res.json({
       ok: true,
       token: session.token,
-      customer: publicCustomer(acct),
+      customer: publicCustomer(acct, { redactUntilPinSet: true }),
       needsSetup: !acct.loginPinHash || !acct.email
     });
   });
@@ -332,12 +337,18 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
       const bl = getBlacklistInfo({ acct: emailAcct, email: emC.email });
       return blacklistReply(res, bl.reason);
     }
+    if (purpose === 'signup' && emailAcct) {
+      return res.status(409).json({ ok: false, error: 'Another account already uses this e-mail address. Please sign in or use a different e-mail.' });
+    }
     if (purpose === 'email') {
       const sessionAcct = customerAcctOfSession(req);
       if (!sessionAcct) return res.status(401).json({ ok: false, error: 'Please log in first.' });
       if (isCustomerBlacklisted(sessionAcct)) {
         const bl = getBlacklistInfo({ acct: sessionAcct });
         return blacklistReply(res, bl.reason);
+      }
+      if (emailAcct && emailAcct !== sessionAcct) {
+        return res.status(409).json({ ok: false, error: 'Another account already uses this e-mail address. Please use a different e-mail.' });
       }
     }
     if (!ipMayAskForCode(req)) return res.status(429).json({ ok: false, error: 'Too many codes were requested from this network. Please try again in an hour.' });
@@ -474,6 +485,9 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
     if (isEmailBlacklisted(resolvedEmail) || (emailAcct && isCustomerBlacklisted(emailAcct))) {
       return blacklistReply(res, getBlacklistInfo({ acct: emailAcct, email: resolvedEmail }).reason);
     }
+    if (emailAcct && emailAcct !== acct) {
+      return res.status(409).json({ ok: false, error: 'Another account already uses this e-mail address. Please use a different e-mail.' });
+    }
     if (await wrongCurrentPin(req, res, acct)) return;
     if (!rawGoogleToken) {
       if (req.body?.code) {
@@ -481,13 +495,14 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
         if (v !== 'ok') return res.status(400).json({ ok: false, error: codeProblem(v) });
         verified = true;
       } else if (req.body?.skipVerify === true && customerCodes.sendFailedRecently('email', resolvedEmail)) {
-        if (emailAcct && emailAcct !== acct) {
-          return res.status(409).json({ ok: false, error: 'Another account already uses this e-mail address. Please verify with a 6-digit code or use a different e-mail.' });
-        }
         verified = false;
       } else {
         return res.status(400).json({ ok: false, error: 'Please select your Gmail account or enter the 6-digit verification code.' });
       }
+    }
+    const duplicateNow = findCustomerByEmail(resolvedEmail);
+    if (duplicateNow && duplicateNow !== acct) {
+      return res.status(409).json({ ok: false, error: 'Another account already uses this e-mail address. Please use a different e-mail.' });
     }
     const prev = { e: acct.email, v: acct.emailVerified };
     acct.email = resolvedEmail; acct.emailVerified = verified;
@@ -506,7 +521,7 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
       }
     }
     pushCustomerNow('customer recovery e-mail');
-    return res.json({ ok: true, customer: publicCustomer(acct) });
+    return res.json({ ok: true, customer: publicCustomer(acct, { redactUntilPinSet: true }) });
   });
 
   // Signed in: change (or, for an old account without one, first set) the login PIN
@@ -518,6 +533,7 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
     if (!pinC.ok) return res.status(400).json({ ok: false, error: pinC.error });
     if (await wrongCurrentPin(req, res, acct)) return;
     const prev = acct.loginPinHash;
+    const wasFirstPin = !prev;
     acct.loginPinHash = await bcryptHash(pinC.pin, 10);
     if (!(await saveDiskAsync())) { acct.loginPinHash = prev; return res.status(500).json({ ok: false, error: 'Could not save right now. Please try again.' }); }
     if (isSupabaseConfigured()) {
@@ -532,6 +548,9 @@ export function registerCustomerAccountRoutes(app: any, deps: CustomerAccountRou
     }
     pushCustomerNow('customer PIN changed');
     accountPinGuard.clear(acct.customerNumber);
+    if (wasFirstPin) {
+      deps.noteCustomerSignIn?.(req, acct.customerNumber, { silent: true });
+    }
     const currentSession = getSessionFromRequest(req);
     revokeCustomerSessions(acct.customerNumber, currentSession?.token);
     return res.json({ ok: true, customer: publicCustomer(acct) });

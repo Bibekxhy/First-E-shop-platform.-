@@ -106,12 +106,84 @@ export const sanitizeExternalImageUrl = (rawUrl: unknown): string => {
   }
 };
 
+const LOOPBACK_HOST_RE = /^(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/i;
+const TRUSTED_PLATFORM_HOST_RE =
+  /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:run\.app|ai\.studio|aistudio\.google\.com|onrender\.com)(?::\d{1,5})?$/i;
+
+const resolveShopConfiguredOrigin = (): URL | null => {
+  const raw = String(SHOP.siteUrl || '').trim();
+  if (!raw || /example\.com/i.test(raw)) return null;
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u : null;
+  } catch {
+    return null;
+  }
+};
+
+export const isTrustedPublicHost = (host: string, configuredHost = ''): boolean => {
+  const clean = String(host || '').trim().toLowerCase();
+  if (!clean || !HOST_HEADER_RE.test(clean)) return false;
+  if (configuredHost && clean === configuredHost.toLowerCase()) return true;
+  const shopOrigin = resolveShopConfiguredOrigin();
+  if (shopOrigin && clean === shopOrigin.host.toLowerCase()) return true;
+  if (LOOPBACK_HOST_RE.test(clean)) return true;
+  if (TRUSTED_PLATFORM_HOST_RE.test(clean)) return true;
+  return false;
+};
+
 /**
- * Resolves the canonical public origin for SSR OG/canonical URLs,
- * honoring `process.env.APP_URL` when configured and otherwise validating proxy headers safely.
+ * Resolves the trusted request host (`host:port`) without trusting arbitrary client-injected
+ * `X-Forwarded-Host` values. Only accepts `X-Forwarded-Host` when `trust proxy` is enabled on
+ * the Express app AND the forwarded host matches a configured or trusted platform domain.
+ */
+export const resolveTrustedRequestHost = (
+  req: Pick<express.Request, 'get'> & { app?: any },
+  envAppUrl = process.env.APP_URL
+): string => {
+  let configuredHost = '';
+  const configured = String(envAppUrl ?? '').trim();
+  if (configured && !/example\.com/i.test(configured)) {
+    try {
+      const u = new URL(configured);
+      if (u.protocol === 'https:' || u.protocol === 'http:') {
+        configuredHost = u.host.toLowerCase();
+      }
+    } catch {
+      /* ignore invalid APP_URL */
+    }
+  }
+
+  const trustProxy = Boolean(req?.app?.get?.('trust proxy'));
+  const xfh = String(req.get('x-forwarded-host') || '')
+    .split(',')[0]
+    .trim();
+  const directHost = String(req.get('host') || '')
+    .split(',')[0]
+    .trim();
+
+  if (trustProxy && xfh && isTrustedPublicHost(xfh, configuredHost)) {
+    return xfh.toLowerCase();
+  }
+  if (HOST_HEADER_RE.test(directHost)) {
+    if (process.env.NODE_ENV === 'production' && !isTrustedPublicHost(directHost, configuredHost)) {
+      if (configuredHost) return configuredHost;
+      const shopOrigin = resolveShopConfiguredOrigin();
+      if (shopOrigin) return shopOrigin.host.toLowerCase();
+    }
+    return directHost.toLowerCase();
+  }
+  if (configuredHost) return configuredHost;
+  const shopOrigin = resolveShopConfiguredOrigin();
+  return shopOrigin ? shopOrigin.host.toLowerCase() : 'localhost:3000';
+};
+
+/**
+ * Resolves the canonical public origin for SSR OG/canonical URLs and security e-mail links,
+ * honoring `process.env.APP_URL` when configured and rejecting untrusted `X-Forwarded-Host` headers.
  */
 export const resolvePublicOrigin = (
-  req: Pick<express.Request, 'get' | 'protocol' | 'secure'>,
+  req: Pick<express.Request, 'get' | 'protocol' | 'secure'> & { app?: any },
   envAppUrl = process.env.APP_URL
 ): string => {
   const configured = String(envAppUrl ?? '').trim();
@@ -126,17 +198,19 @@ export const resolvePublicOrigin = (
     }
   }
 
-  const forwardedHost = String(req.get('x-forwarded-host') || req.get('host') || '')
-    .split(',')[0]
-    .trim();
-  const safeHost = HOST_HEADER_RE.test(forwardedHost) ? forwardedHost : 'localhost:3000';
-  const rawProto = String(req.get('x-forwarded-proto') || (req.secure ? 'https' : req.protocol || 'http'))
-    .split(',')[0]
-    .trim()
-    .toLowerCase();
-  const safeProto = rawProto === 'https' || (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(safeHost) && rawProto !== 'http')
-    ? 'https'
-    : 'http';
+  const safeHost = resolveTrustedRequestHost(req, envAppUrl);
+  const trustProxy = Boolean(req?.app?.get?.('trust proxy'));
+  const forwardedProto = trustProxy
+    ? String(req.get('x-forwarded-proto') || '')
+        .split(',')[0]
+        .trim()
+        .toLowerCase()
+    : '';
+  const rawProto = forwardedProto || (req.secure ? 'https' : String(req.protocol || 'http').toLowerCase());
+  const safeProto =
+    rawProto === 'https' || (!LOOPBACK_HOST_RE.test(safeHost) && rawProto !== 'http')
+      ? 'https'
+      : 'http';
 
   return `${safeProto}://${safeHost}`;
 };
@@ -731,11 +805,24 @@ export function buildPublicProductPayload(opts: {
   };
 }
 
-export function resolveSharedProductFromGroups<T extends SlugProductLike, G extends SlugGroupLike<T>>(
+export function resolveSharedProductFromGroups<
+  T extends SlugProductLike & { hidden?: boolean },
+  G extends SlugGroupLike<T> & { hidden?: boolean }
+>(
   groups: G[] | null | undefined,
-  rawKey: string
+  rawKey: string,
+  opts?: { includeHidden?: boolean }
 ) {
-  const hit = findProductBySlugOrId(groups, rawKey);
+  const sourceGroups =
+    opts?.includeHidden || !Array.isArray(groups)
+      ? groups
+      : groups
+          .filter((g) => Boolean(g && !g.hidden && Array.isArray(g.items)))
+          .map((g) => ({
+            ...g,
+            items: (g.items || []).filter((it) => Boolean(it && !it.hidden))
+          }));
+  const hit = findProductBySlugOrId(sourceGroups, rawKey);
   if (!hit) return null;
   const canonicalSlug = hit.canonicalSlug || resolveProductSlug(hit.product);
   const requestedNorm = normalizeSlugSegment(rawKey);

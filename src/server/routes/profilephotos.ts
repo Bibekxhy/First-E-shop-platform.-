@@ -21,12 +21,18 @@ export function registerProfilePhotoRoutes(app: any, deps: Record<string, any>):
     if (changes.size > 5000) { const now = Date.now(); for (const [k, v] of changes) if (!v.some((t) => now - t < 86_400_000)) changes.delete(k); }
   };
   const SAFE_NUM_RE = /^(?=.*[A-Za-z0-9])[A-Za-z0-9_-]{1,40}$/;
+  const customerPinMissing = (custNum: string): boolean => {
+    const list = Array.isArray(shared?.customers) ? shared.customers : null;
+    if (!list) return false;
+    const acct = list.find((c: any) => c && c.customerNumber === custNum);
+    return Boolean(acct && !acct.loginPinHash);
+  };
   const numberFor = (req: any, sess: any): string | null => {
     const want = String(req.params.num || '').trim();
     if (!sess) return null;
     if (sess.role === 'customer') {
       const custNum = String(sess.customerNumber || '').trim();
-      if (!SAFE_NUM_RE.test(custNum)) return null;
+      if (!SAFE_NUM_RE.test(custNum) || customerPinMissing(custNum)) return null;
       return want === 'me' || want === custNum ? custNum : null; // a customer only ever sees their own
     }
     if ((sess.role === 'owner' || sess.role === 'service') && want !== 'me' && SAFE_NUM_RE.test(want)) return want;
@@ -61,6 +67,7 @@ export function registerProfilePhotoRoutes(app: any, deps: Record<string, any>):
   app.get('/api/customers/me/photo-info', async (req: any, res: any) => {
     const sess = getSessionFromRequest(req);
     if (!sess || sess.role !== 'customer' || !sess.customerNumber) return res.status(401).json({ ok: false });
+    if (customerPinMissing(String(sess.customerNumber))) return res.status(403).json({ ok: false, error: 'Please set your login password / PIN first.' });
     res.setHeader('Cache-Control', 'no-store');
     if (!PROFILE_PHOTOS_ENABLED) return res.json({ ok: true, v: 0, enabled: false }); // the page hides the photo card
     const cNum = String(sess.customerNumber);
@@ -87,6 +94,7 @@ export function registerProfilePhotoRoutes(app: any, deps: Record<string, any>):
   app.put('/api/customers/me/photo', async (req: any, res: any) => {
     const sess = getSessionFromRequest(req);
     if (!sess || sess.role !== 'customer' || !sess.customerNumber) return res.status(401).json({ ok: false, error: 'Please sign in first.' });
+    if (customerPinMissing(String(sess.customerNumber))) return res.status(403).json({ ok: false, error: 'Please set your login password / PIN first.' });
     if (!PROFILE_PHOTOS_ENABLED) return res.status(403).json({ ok: false, error: 'Profile photos are turned off.' });
     const raw = String(req.body?.data || '');
     if (!raw || raw.length > Math.ceil(PHOTO_MAX_BYTES * 1.4)) return res.status(400).json({ ok: false, error: 'The photo must be smaller than 10 MB.' });
@@ -123,6 +131,7 @@ export function registerProfilePhotoRoutes(app: any, deps: Record<string, any>):
   app.delete('/api/customers/me/photo', async (req: any, res: any) => {
     const sess = getSessionFromRequest(req);
     if (!sess || sess.role !== 'customer' || !sess.customerNumber) return res.status(401).json({ ok: false, error: 'Please sign in first.' });
+    if (customerPinMissing(String(sess.customerNumber))) return res.status(403).json({ ok: false, error: 'Please set your login password / PIN first.' });
     const cNum = String(sess.customerNumber);
     const hadLocal = Boolean(photoStore.version(cNum));
     const hadMap = Boolean(profilePhotoVersionMap instanceof Map && Number(profilePhotoVersionMap.get(cNum)) > 0);

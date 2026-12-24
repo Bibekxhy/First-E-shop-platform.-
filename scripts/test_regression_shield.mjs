@@ -26,6 +26,7 @@ const suites = [
   { name: 'Product Share & OG Meta SEO', cmd: npxBin, args: ['tsx', 'scripts/test_product_share_seo.ts'] },
   { name: 'Persistence Topology & Graceful Shutdown', cmd: npxBin, args: ['tsx', 'scripts/test_persistence_topology.ts'] },
   { name: 'Security Headers & CSP', cmd: npxBin, args: ['tsx', 'scripts/test_security_headers.ts'] },
+  { name: 'Security Audit & Bug Fixes', cmd: npxBin, args: ['tsx', 'scripts/test_security_audit_fixes.ts'] },
 ];
 
 const startedAll = Date.now();

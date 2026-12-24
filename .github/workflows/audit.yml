@@ -21,7 +21,7 @@ jobs:
           node-version: '26.15.1'
       - name: List the known problems
         run: |
-          npm install --package-lock-only --no-audit --no-fund >/dev/null 2>&1 || true
+          if [ ! -f package-lock.json ]; then npm install --package-lock-only --ignore-scripts --no-audit --no-fund --allow-remote=all >/dev/null 2>&1 || true; fi
           echo '### Libraries the live shop runs (production only)' >> "$GITHUB_STEP_SUMMARY"
           npm audit --omit=dev --json > /tmp/prod.json || true
           node -e '

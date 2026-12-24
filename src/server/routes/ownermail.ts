@@ -234,23 +234,30 @@ export function registerOwnerBackupAndMailRoutes(app: any, deps: OwnerBackupAndM
     const safePromos = Array.isArray(b.promos) ? b.promos.slice(0, 1_000) : [];
 
     const phoneKey = (p: any) => String(p || '').replace(/\D/g, '').slice(-10);
+    const emailNorm = (em: any) => String(em || '').trim().toLowerCase();
     const haveNum = new Set(shared.customers.map((c: any) => c?.customerNumber));
     const havePhone = new Set(shared.customers.map((c: any) => phoneKey(c?.phone)).filter(Boolean));
     const haveUser = new Set(shared.customers.map((c: any) => String(c?.username || '').toLowerCase()).filter(Boolean));
+    const haveEmail = new Set(shared.customers.map((c: any) => emailNorm(c?.email)).filter(Boolean));
     const prevCustomers = shared.customers, prevOrders = shared.orders;
     const addC: any[] = [];
     for (const rawC of safeCustomers) {
-      if (!rawC || typeof rawC !== 'object' || Array.isArray(rawC) || !rawC.customerNumber || haveNum.has(rawC.customerNumber)) continue;
+      if (!rawC || typeof rawC !== 'object' || Array.isArray(rawC) || typeof rawC.customerNumber !== 'string' || !rawC.customerNumber.trim() || haveNum.has(rawC.customerNumber)) continue;
+      if (rawC.customerNumber.length > 48 || (rawC.name !== undefined && typeof rawC.name !== 'string')) continue;
       const ph = phoneKey(rawC.phone);
       const un = String(rawC.username || '').toLowerCase();
-      if ((ph && havePhone.has(ph)) || (un && haveUser.has(un))) continue;
+      const em = emailNorm(rawC.email);
+      if ((ph && havePhone.has(ph)) || (un && haveUser.has(un)) || (em && haveEmail.has(em))) continue;
       const c = stripUnsafeKeys(rawC);
-      addC.push(c); haveNum.add(c.customerNumber); if (ph) havePhone.add(ph); if (un) haveUser.add(un);
+      if (typeof c.name === 'string') c.name = c.name.slice(0, 120);
+      if (typeof c.email === 'string') c.email = em.slice(0, 254);
+      addC.push(c); haveNum.add(c.customerNumber); if (ph) havePhone.add(ph); if (un) haveUser.add(un); if (em) haveEmail.add(em);
     }
     const haveOrd = new Set(shared.orders.map((o: any) => o?.id));
     const addO: any[] = [];
     for (const rawO of safeOrders) {
-      if (!rawO || typeof rawO !== 'object' || Array.isArray(rawO) || !rawO.id || haveOrd.has(rawO.id)) continue;
+      if (!rawO || typeof rawO !== 'object' || Array.isArray(rawO) || typeof rawO.id !== 'string' || !rawO.id.trim() || rawO.id.length > 80 || haveOrd.has(rawO.id)) continue;
+      if (!Array.isArray(rawO.items) || !Number.isFinite(Number(rawO.totalPrice)) || Number(rawO.totalPrice) < 0) continue;
       const o = stripUnsafeKeys(rawO);
       addO.push(o); haveOrd.add(o.id);
     }

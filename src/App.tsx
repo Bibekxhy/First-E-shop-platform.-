@@ -153,6 +153,14 @@ const hasSharedCategoryRoute = (): boolean => {
   return Boolean(extractCategorySlugFromPathname(window.location.pathname));
 };
 
+const hasUnknownStorefrontRoute = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  const p = String(window.location.pathname || '/').trim() || '/';
+  if (p === '/' || p === '/index.html' || /^\/owner-approve\/?$/i.test(p)) return false;
+  if (extractProductSlugFromPathname(p) || extractCategorySlugFromPathname(p)) return false;
+  return true;
+};
+
 const PortalLoadingFallback: React.FC = () => <StorefrontPageSkeleton />;
 
 /** Remembers how far down the page the person was and scrolls back there after a refresh (once the hub is on screen again). */
@@ -302,11 +310,13 @@ const StoreRoot: React.FC = () => {
   }, [activeGuideVariant, isOwnerLoggedIn]);
   const [isProductRoute, setIsProductRoute] = React.useState<boolean>(() => hasSharedProductRoute());
   const [isCategoryRoute, setIsCategoryRoute] = React.useState<boolean>(() => hasSharedCategoryRoute());
+  const [isNotFoundRoute, setIsNotFoundRoute] = React.useState<boolean>(() => hasUnknownStorefrontRoute());
 
   React.useEffect(() => {
     const syncRoutes = () => {
       setIsProductRoute(hasSharedProductRoute());
       setIsCategoryRoute(hasSharedCategoryRoute());
+      setIsNotFoundRoute(hasUnknownStorefrontRoute());
     };
     window.addEventListener('popstate', syncRoutes);
     window.addEventListener('np-product-route-change', syncRoutes);
@@ -549,6 +559,38 @@ const StoreRoot: React.FC = () => {
         >
           <SharedCategoryView />
         </Suspense>
+      ) : isNotFoundRoute ? (
+        <main
+          data-testid="not-found-page"
+          className="flex-1 min-h-screen flex items-center justify-center p-6 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+        >
+          <div className="max-w-md w-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl p-7 text-center space-y-4">
+            <div className="inline-flex items-center justify-center px-3 py-1 rounded-full text-xs font-extrabold tracking-wider uppercase bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-300">
+              404 — Page Not Found
+            </div>
+            <h1 className="text-xl font-extrabold tracking-tight">
+              We couldn&apos;t find that page
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+              The link you opened may have moved or no longer exists. Browse our latest collections on the storefront.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  window.history.pushState({}, '', '/');
+                  setIsNotFoundRoute(false);
+                  window.dispatchEvent(new PopStateEvent('popstate'));
+                } catch {
+                  window.location.href = '/';
+                }
+              }}
+              className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-900 text-xs sm:text-sm font-bold cursor-pointer transition-colors"
+            >
+              Browse Storefront
+            </button>
+          </div>
+        </main>
       ) : !authChecked && currentScreen === 'store' ? (
         <StorefrontPageSkeleton withHeader />
       ) : currentScreen === 'welcome' || !isPortalAllowed ? (

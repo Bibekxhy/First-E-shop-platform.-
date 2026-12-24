@@ -18,7 +18,7 @@ const edits: Edit[] = [
   { file: 'public/manifest.webmanifest', what: 'install name', re: /("name":\s*")[^"]*(")/, to: (m) => `${m[1]}${json(SHOP.appName)}${m[2]}` },
   { file: 'public/manifest.webmanifest', what: 'install short name', re: /("short_name":\s*")[^"]*(")/, to: (m) => `${m[1]}${json(SHOP.appName)}${m[2]}` },
   { file: 'metadata.json', what: 'app name', re: /("name":\s*")[^"]*(")/, to: (m) => `${m[1]}${json(SHOP.appName)}${m[2]}` },
-  { file: 'public/sw.js', what: 'header comment', re: /(\/\/ Web Push Service Worker for )[^\r\n]*/, to: (m) => `${m[1]}${SHOP.appName.replace(/[\r\n]+/g, ' ')}` }
+  { file: 'public/sw.js', what: 'header comment', re: /(\/\/ Web Push(?: & Smart Caching)? Service Worker for )[^\r\n]*/, to: (m) => `${m[1]}${SHOP.appName.replace(/[\r\n]+/g, ' ')}` }
 ];
 
 /** the files that do not match the config: [{ file, what }] */

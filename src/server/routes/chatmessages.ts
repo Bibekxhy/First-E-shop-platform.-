@@ -64,6 +64,9 @@ export function registerChatMessageRoutes(app: any, deps: ChatMessageRoutesDeps)
         return res.status(429).json({ ok: false, error: 'You are sending messages too quickly. Please wait a moment and try again.' });
       }
       const acct = lookupCustomerByNumber(custNum);
+      if (!acct?.loginPinHash) {
+        return res.status(403).json({ ok: false, error: 'Please set your login password / PIN first.' });
+      }
       const added = appendDirectChatMessage(shared.directChats, {
         channel: requestedChannel,
         customerNumber: custNum,

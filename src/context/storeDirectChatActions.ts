@@ -1,5 +1,6 @@
 import type React from 'react';
 import type { DirectChatChannel, DirectChatThread } from '../types/store';
+import { getClientSessionToken } from '../utils/authSessionToken';
 import type { StoreContextType } from './storeTypes';
 
 export interface DirectChatActionDeps {
@@ -45,7 +46,7 @@ export function createDirectChatActions(deps: DirectChatActionDeps) {
     targetCustomerNumber?: string,
     channel?: DirectChatChannel
   ): Promise<void> => {
-    const tok = sessionStorage.getItem('np_session_token') || sessionToken;
+    const tok = getClientSessionToken() || sessionToken;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (tok) headers['Authorization'] = `Bearer ${tok}`;
     const isStaff = isOwnerLoggedIn || isServiceLoggedIn;
@@ -99,7 +100,7 @@ export function createDirectChatActions(deps: DirectChatActionDeps) {
   ): Promise<{ ok: boolean; error?: string }> => {
     const clean = text.trim();
     if (!clean) return { ok: false, error: 'Please type a message.' };
-    const tok = sessionStorage.getItem('np_session_token') || sessionToken;
+    const tok = getClientSessionToken() || sessionToken;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (tok) headers['Authorization'] = `Bearer ${tok}`;
     const isStaff = isOwnerLoggedIn || isServiceLoggedIn;

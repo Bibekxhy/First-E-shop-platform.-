@@ -471,7 +471,7 @@ export const SlideMenuDrawer: React.FC = () => {
 
   const isOwnerDrawer = activePortal === 'owner' && isOwnerLoggedIn;
   const activeCategoriesCount = Array.isArray(categories)
-    ? categories.filter((c) => c.id !== 'new_arrivals').length
+    ? categories.length
     : 0;
   const guideDurationLabel = `${Math.floor(OWNER_GUIDE_VIDEO.durationSeconds / 60)}:${String(
     OWNER_GUIDE_VIDEO.durationSeconds % 60

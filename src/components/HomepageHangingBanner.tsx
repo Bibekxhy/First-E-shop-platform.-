@@ -3,37 +3,55 @@ import { Sparkles } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { resolvePageDecor } from '../data/pageDecorThemes';
 import { HeaderFestiveParticles } from './PageDecorAtmosphere';
-import {
-  acquireImageLoadSlot,
-  isInstantImageUrl,
-  markImageUrlLoaded,
-  warmSingleImageUrl
-} from '../utils/imageLoadQueue';
 
-const HANGING_BANNERS = [
+const HANGING_PLAQUES = [
   {
-    src: '/assets/banners/hanging-1.png',
-    topOffsetClass: '-mt-1'
+    bg: 'linear-gradient(180deg, #5c3a21 0%, #3f2613 100%)',
+    border: '#c8964b',
+    cord: '#b8833a',
+    titleColor: '#fde68a',
+    subColor: '#fffbeb',
+    glow: 'rgba(180, 120, 40, 0.32)'
   },
   {
-    src: '/assets/banners/hanging-2.png',
-    topOffsetClass: '-mt-1'
+    bg: 'linear-gradient(180deg, #1e293b 0%, #0f172a 100%)',
+    border: '#f59e0b',
+    cord: '#d97706',
+    titleColor: '#fcd34d',
+    subColor: '#f1f5f9',
+    glow: 'rgba(245, 158, 11, 0.28)'
   },
   {
-    src: '/assets/banners/hanging-3.png',
-    topOffsetClass: '-mt-1'
+    bg: 'linear-gradient(180deg, #065f46 0%, #064e3b 100%)',
+    border: '#6ee7b7',
+    cord: '#34d399',
+    titleColor: '#fef3c7',
+    subColor: '#ecfdf5',
+    glow: 'rgba(16, 185, 129, 0.28)'
   },
   {
-    src: '/assets/banners/hanging-4.png',
-    topOffsetClass: '-mt-1'
+    bg: 'linear-gradient(180deg, #7f1d1d 0%, #450a0a 100%)',
+    border: '#fbbf24',
+    cord: '#f59e0b',
+    titleColor: '#fde68a',
+    subColor: '#fef2f2',
+    glow: 'rgba(220, 38, 38, 0.28)'
   },
   {
-    src: '/assets/banners/hanging-5.png',
-    topOffsetClass: '-mt-2.5 sm:-mt-3'
+    bg: 'linear-gradient(180deg, #312e81 0%, #1e1b4b 100%)',
+    border: '#a5b4fc',
+    cord: '#818cf8',
+    titleColor: '#fde68a',
+    subColor: '#eef2ff',
+    glow: 'rgba(99, 102, 241, 0.28)'
   },
   {
-    src: '/assets/banners/hanging-6.png',
-    topOffsetClass: '-mt-1'
+    bg: 'linear-gradient(180deg, #27272a 0%, #18181b 100%)',
+    border: '#e4e4e7',
+    cord: '#a1a1aa',
+    titleColor: '#fafafa',
+    subColor: '#d4d4d8',
+    glow: 'rgba(24, 24, 27, 0.32)'
   }
 ] as const;
 
@@ -69,45 +87,8 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
   const showDualThemedBars = decor.isDiscountLive || decor.active;
   const palette = decor.hangingBarPalette;
 
-  const activeSrc = HANGING_BANNERS[bannerIndex]?.src || HANGING_BANNERS[0].src;
-  const [allowedSrc, setAllowedSrc] = useState<string | null>(() =>
-    isInstantImageUrl(activeSrc) ? activeSrc : null
-  );
-
-  // Pace hanging banner image load through the shared queue instead of preloading all 6 at once
-  useEffect(() => {
-    if (isInstantImageUrl(activeSrc)) {
-      setAllowedSrc(activeSrc);
-      return;
-    }
-    let cancelled = false;
-    const release = acquireImageLoadSlot(activeSrc, false, () => {
-      if (!cancelled) setAllowedSrc(activeSrc);
-    });
-    return () => {
-      cancelled = true;
-      release();
-    };
-  }, [activeSrc]);
-
-  // Quietly warm only the next banner right before its turn while hidden
-  useEffect(() => {
-    if (phase !== 'hidden') return;
-    const nextIdx = (bannerIndex + 1) % HANGING_BANNERS.length;
-    const nextSrc = HANGING_BANNERS[nextIdx]?.src;
-    if (!nextSrc) return;
-    let cancelWarm: (() => void) | null = null;
-    const t = window.setTimeout(() => {
-      cancelWarm = warmSingleImageUrl(nextSrc);
-    }, 3500);
-    return () => {
-      window.clearTimeout(t);
-      cancelWarm?.();
-    };
-  }, [phase, bannerIndex]);
-
   // Continuous cycle:
-  // slide down slowly (1.4s) -> remain visible (5s) -> retract into header (1.2s) -> wait (10s) -> next PNG
+  // slide down slowly (1.4s) -> remain visible (5s) -> retract into header (1.2s) -> wait (10s) -> next plaque style
   useEffect(() => {
     let cancelled = false;
     const timers: number[] = [];
@@ -132,8 +113,7 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
             setPhase('hidden');
 
             schedule(() => {
-              setBannerIndex((prev) => (prev + 1) % HANGING_BANNERS.length);
-              // Give the browser a frame to apply the next PNG while hidden before sliding down
+              setBannerIndex((prev) => (prev + 1) % HANGING_PLAQUES.length);
               schedule(() => {
                 runCycle();
               }, 60);
@@ -151,7 +131,7 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
     };
   }, []);
 
-  const current = HANGING_BANNERS[bannerIndex];
+  const plaque = HANGING_PLAQUES[bannerIndex % HANGING_PLAQUES.length];
   const isShown = phase === 'entering' || phase === 'visible';
   const isRetracting = phase === 'retracting';
 
@@ -170,7 +150,7 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
     if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  // Standard centered PNG hanging sign when neither a discount nor a festive page decoration is active
+  // Standard centered vector hanging sign when neither a discount nor a festive page decoration is active
   if (!showDualThemedBars) {
     return (
       <div
@@ -186,21 +166,35 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
             tabIndex={isShown ? 0 : -1}
             aria-label="Sign in for more features"
             data-testid="homepage-hanging-banner-btn"
-            className={`group block bg-transparent border-0 p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-xl ${
+            className={`group flex flex-col items-center bg-transparent border-0 p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-xl ${
               isShown ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none'
             }`}
           >
-            {allowedSrc === current.src || isInstantImageUrl(current.src) ? (
-              <img
-                src={current.src}
-                alt="Sign in for more features"
-                draggable={false}
-                onLoad={() => markImageUrlLoaded(current.src)}
-                className={`${current.topOffsetClass} w-28 sm:w-32 md:w-36 h-auto select-none drop-shadow-[0_10px_16px_rgba(15,23,42,0.26)] transition-transform duration-300 group-hover:scale-[1.03] group-active:scale-[0.98]`}
-              />
-            ) : (
-              <span aria-hidden="true" className="block w-28 sm:w-32 md:w-36 h-12" />
-            )}
+            <div className="w-20 sm:w-24 flex items-center justify-between px-3">
+              <span className="w-[2px] h-2.5 sm:h-3 rounded-b-full" style={{ backgroundColor: plaque.cord }} />
+              <span className="w-[2px] h-2.5 sm:h-3 rounded-b-full" style={{ backgroundColor: plaque.cord }} />
+            </div>
+            <div
+              className="px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-xl border-[1.5px] text-center transition-transform duration-300 group-hover:scale-[1.03] group-active:scale-[0.98]"
+              style={{
+                background: plaque.bg,
+                borderColor: plaque.border,
+                boxShadow: `0 10px 20px -5px ${plaque.glow}, 0 4px 10px -3px rgba(15,23,42,0.32), inset 0 1px 0 rgba(255,255,255,0.22)`
+              }}
+            >
+              <span
+                className="block text-[11px] sm:text-xs font-black tracking-wider uppercase leading-none"
+                style={{ color: plaque.titleColor, textShadow: '0 1px 3px rgba(0,0,0,0.45)' }}
+              >
+                SIGN IN
+              </span>
+              <span
+                className="block text-[9px] sm:text-[10px] font-semibold tracking-tight leading-tight mt-0.5 whitespace-nowrap"
+                style={{ color: plaque.subColor, textShadow: '0 1px 2px rgba(0,0,0,0.4)' }}
+              >
+                for more Features
+              </span>
+            </div>
           </button>
         </div>
       </div>
@@ -348,21 +342,32 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
               />
             </div>
 
-            {/* Clean unboxed transparent Sign-In PNG hanging directly from the theme-colored mounting bar */}
-            {allowedSrc === current.src || isInstantImageUrl(current.src) ? (
-              <img
-                src={current.src}
-                alt="Sign in for more features"
-                draggable={false}
-                onLoad={() => markImageUrlLoaded(current.src)}
-                style={{
-                  filter: `drop-shadow(0 8px 14px ${palette.glow}) drop-shadow(0 4px 6px rgba(15,23,42,0.28))`,
-                }}
-                className={`${current.topOffsetClass} w-24 sm:w-28 md:w-32 h-auto select-none transition-transform duration-300 group-hover:scale-[1.03] group-active:scale-[0.98]`}
-              />
-            ) : (
-              <span aria-hidden="true" className="block w-24 sm:w-28 md:w-32 h-10" />
-            )}
+            {/* Clean themed vector Sign-In plaque hanging directly from the theme-colored mounting bar */}
+            <div className="w-16 sm:w-20 flex items-center justify-between px-2">
+              <span className="w-[2px] h-1.5 rounded-b-full" style={{ backgroundColor: palette.accent }} />
+              <span className="w-[2px] h-1.5 rounded-b-full" style={{ backgroundColor: palette.accent }} />
+            </div>
+            <div
+              className="px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-xl border text-center transition-transform duration-300 group-hover:scale-[1.03] group-active:scale-[0.98]"
+              style={{
+                background: palette.bg,
+                borderColor: palette.border,
+                color: palette.text,
+                boxShadow: palette.isLight
+                  ? `0 8px 18px -5px rgba(15,23,42,0.22), inset 0 1px 0 rgba(255,255,255,0.78)`
+                  : `0 8px 18px -5px ${palette.glow}, inset 0 1px 0 rgba(255,255,255,0.22)`
+              }}
+            >
+              <span className="block text-[10px] sm:text-xs font-black tracking-wide uppercase leading-none">
+                SIGN IN
+              </span>
+              <span
+                className="block text-[8px] sm:text-[9px] font-semibold leading-tight mt-0.5 whitespace-nowrap"
+                style={{ color: palette.subText }}
+              >
+                for more Features
+              </span>
+            </div>
           </button>
         </div>
       </div>

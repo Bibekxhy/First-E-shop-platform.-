@@ -338,9 +338,25 @@ export async function autoResolveSupabaseFromAccessToken(
       const activeProjects = projects.filter((p) => String(p?.status || '').toUpperCase().includes('ACTIVE'));
       const pool = activeProjects.length > 0 ? activeProjects : projects;
       const preferredRef = cleanEnvVal(env.SUPABASE_PROJECT_REF) || extractSupabaseProjectRef(cleanEnvVal(env.SUPABASE_URL)) || '';
-      const chosen =
-        pool.find((p) => String(p?.id || '') === preferredRef) ||
-        [...pool].sort((a, b) => String(b?.created_at || '').localeCompare(String(a?.created_at || '')))[0];
+      if (!preferredRef && pool.length > 1) {
+        return {
+          ok: false,
+          resolved: false,
+          projectCount: projects.length,
+          error: `Multiple Supabase projects (${pool.length}) found on SUPABASE_ACCESS_TOKEN. Set SUPABASE_PROJECT_REF or SUPABASE_URL explicitly so the wrong database is never selected.`
+        };
+      }
+      const chosen = preferredRef
+        ? pool.find((p) => String(p?.id || '') === preferredRef)
+        : pool[0];
+      if (!chosen) {
+        return {
+          ok: false,
+          resolved: false,
+          projectCount: projects.length,
+          error: `Configured SUPABASE_PROJECT_REF (${preferredRef}) was not found among accessible Supabase projects.`
+        };
+      }
 
       const ref = String(chosen?.id || '').trim();
       if (!ref || !/^[a-z0-9]{8,40}$/i.test(ref)) {

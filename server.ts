@@ -27,7 +27,8 @@ import {
   injectProductMetaIntoHtml,
   resolveProductOgImageSource,
   resolvePublicOrigin,
-  resolveSharedProductFromGroups
+  resolveSharedProductFromGroups,
+  resolveTrustedRequestHost
 } from './src/server/productMeta.ts';
 import {
   buildGoogleShoppingFeedXml,
@@ -196,6 +197,7 @@ import {
   BLACKLIST_BLOCK_MSG,
   SECRET_SETTING_KEYS,
   publicSettings,
+  publicGroupsForRole,
   publicCustomer,
   createCustomerIndex,
   createBlacklistHelpers
@@ -264,9 +266,18 @@ const installExpressAsyncErrorGuard = (expressApp: any) => {
   }
 };
 installExpressAsyncErrorGuard(app);
+app.disable('x-powered-by');
 // Behind Google's proxy (AI Studio / Cloud Run) every visitor would otherwise look like the same IP, so one attacker could use up the
-// login and rate limits for everybody. Trust exactly one proxy hop (the last address Google's proxy added cannot be faked by a visitor).
-app.set('trust proxy', 1);
+// login and rate limits for everybody. Default to trusting 1 proxy hop, while allowing TRUST_PROXY=0/false on direct VPS deployments.
+const resolveTrustProxySetting = (raw = process.env.TRUST_PROXY): boolean | number | string => {
+  const v = String(raw ?? '').trim().toLowerCase();
+  if (!v) return 1;
+  if (v === '0' || v === 'false' || v === 'off' || v === 'no') return false;
+  if (v === 'true' || v === 'on' || v === 'yes') return true;
+  if (/^\d+$/.test(v)) return parseInt(v, 10);
+  return String(raw).trim();
+};
+app.set('trust proxy', resolveTrustProxySetting());
 // In AI Studio containers where Nginx listens on NGINX_PORT (8080) and proxies to DEFAULT_APP_PORT (3000),
 // Node must never bind to NGINX_PORT (that causes EADDRINUSE). In standalone Cloud Run deployments without Nginx,
 // Node binds directly to process.env.PORT (e.g. 8080).
@@ -299,11 +310,21 @@ const CREDENTIALS_FILE = path.join(DATA_DIR, 'credentials.json');
 const CRITICAL_FILE = path.join(DATA_DIR, 'customers_orders.json'); // small, separate copy of customers + orders
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 
-// Canonical phone helper routines
+// Canonical phone helper routines (rejects foreign country prefixes such as +91-... from matching Nepal 10-digit numbers)
 const digitsOf = (v: unknown) => String(v ?? '').replace(/\D/g, '');
+const canonicalPhoneDigits = (v: unknown): string => {
+  const d = digitsOf(v);
+  if (d.length < 7) return '';
+  if (d.length <= 10) return d;
+  if (d.startsWith('00977') && d.length <= 15) return d.slice(5);
+  if (d.startsWith('0977') && d.length <= 14) return d.slice(4);
+  if (d.startsWith('977') && d.length <= 13) return d.slice(3);
+  if (d.startsWith('0') && d.length === 11) return d.slice(1);
+  return d; // preserve non-Nepal country code so foreign prefixes never collide with local 10-digit numbers
+};
 const samePhone = (a: unknown, b: unknown) => {
-  const x = digitsOf(a), y = digitsOf(b);
-  return x.length >= 7 && y.length >= 7 && x.slice(-10) === y.slice(-10);
+  const x = canonicalPhoneDigits(a), y = canonicalPhoneDigits(b);
+  return x.length >= 7 && y.length >= 7 && x.length <= 10 && y.length <= 10 && x === y;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -400,11 +421,13 @@ configureWriteRateLimiter({
 });
 app.use('/api', writeRateLimiter(300)); // generous per-IP cap on orders/logins/uploads; reads are never limited
 
-// Payload limit: default 256 KB across API routes; only catalog/settings/backup/media upload routes accept up to 50 MB.
-const BIG_JSON_BODY = /^\/api\/(groups|settings|restore\/chunk|owner\/backup|ai-classify-product|ai-infer-size-chart|customers\/me\/photo|v1\/integration\/(products|shop|orders\/[^/]+\/proof)|v1\/driver\/orders\/[^/]+\/proof)\b/;
+// Payload limit: default 256 KB across API routes; /api/settings accepts up to 8 MB (logo/banner), and catalog/backup/media upload routes accept up to 50 MB.
+const MEDIUM_JSON_BODY = /^\/api\/settings\b/;
+const BIG_JSON_BODY = /^\/api\/(groups|restore\/chunk|owner\/backup|ai-classify-product|ai-infer-size-chart|customers\/me\/photo|v1\/integration\/(products|shop|orders\/[^/]+\/proof)|v1\/driver\/orders\/[^/]+\/proof)\b/;
 const smallJson = express.json({ limit: '256kb' });
+const mediumJson = express.json({ limit: '8mb' });
 const bigJson = express.json({ limit: '50mb' });
-app.use((req, res, next) => (BIG_JSON_BODY.test(req.path) ? bigJson : smallJson)(req, res, next)); // exactly one parser per request
+app.use((req, res, next) => (BIG_JSON_BODY.test(req.path) ? bigJson : MEDIUM_JSON_BODY.test(req.path) ? mediumJson : smallJson)(req, res, next)); // exactly one parser per request
 // Forms are not used by this app: a cookie-carrying form post from another website cannot reach a route
 app.use(express.urlencoded({ extended: true, limit: '100kb' }));
 // Browser security headers: CSP (built site only), HSTS (https only), Permissions-Policy, nosniff, referrer policy.
@@ -461,7 +484,7 @@ app.use((req, res, next) => {
   if (!req.cookies?.[SESSION_COOKIE_NAME] && !req.signedCookies?.[SESSION_COOKIE_NAME]) return next(); // nothing to abuse
 
   const secFetchSite = String(req.get('sec-fetch-site') || '').trim().toLowerCase();
-  const host = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim().toLowerCase();
+  const host = resolveTrustedRequestHost(req);
   const origin = req.get('origin');
   const referer = req.get('referer');
 
@@ -1088,33 +1111,7 @@ const warmCatalogThumbnails = async (): Promise<void> => {
   }
 };
 
-const stripPrivateGuestProductFields = (item: any) => {
-  if (!item || typeof item !== 'object') return item;
-  const { productCode: _pc, code: _c, internalCode: _ic, costPrice: _cp, supplierNotes: _sn, ...pub } = item;
-  if (Array.isArray(pub.comboParts)) {
-    pub.comboParts = pub.comboParts.map((part: any) => {
-      if (!part || typeof part !== 'object') return part;
-      const { productCode: _ppc, code: _pc2, costPrice: _pcp, ...pubPart } = part;
-      return pubPart;
-    });
-  }
-  return pub;
-};
-
-const publicGuestGroups = (groups: any[]): any[] => {
-  if (!Array.isArray(groups)) return [];
-  const out: any[] = [];
-  for (const g of groups) {
-    if (!g || g.hidden || !Array.isArray(g.items)) continue;
-    const visibleItems = g.items
-      .filter((it: any) => it && !it.hidden)
-      .map(stripPrivateGuestProductFields);
-    if (visibleItems.length > 0) {
-      out.push({ ...g, items: visibleItems });
-    }
-  }
-  return out;
-};
+const publicGuestGroups = (groups: any[]): any[] => publicGroupsForRole(groups, 'guest');
 
 const escapeJsonForScriptTag = (rawJson: string): string =>
   rawJson
@@ -1127,10 +1124,11 @@ const escapeJsonForScriptTag = (rawJson: string): string =>
 const injectBootDataIntoHtml = (html: string, req: express.Request): { html: string; authenticated: boolean } => {
   try {
     const session = getSessionFromRequest(req);
-    const role = session?.role || 'customer';
+    const role = (session?.role || 'customer') as 'customer' | 'service' | 'owner';
+    const viewerRole = session ? role : 'guest';
     const isStaff = Boolean(session && (role === 'owner' || role === 'service'));
     const rawGroups = Array.isArray(shared.groups) ? shared.groups : [];
-    const bootGroups = session ? rawGroups : publicGuestGroups(rawGroups);
+    const bootGroups = publicGroupsForRole(rawGroups, viewerRole);
     const lqipMap: Record<string, string> = {};
     for (const name of collectCatalogLocalImageNames(60)) {
       const key = `/api/img/${name}`;
@@ -1150,7 +1148,7 @@ const injectBootDataIntoHtml = (html: string, req: express.Request): { html: str
       try {
         payload.gh = crypto
           .createHash('sha1')
-          .update(JSON.stringify(rawGroups))
+          .update(JSON.stringify(bootGroups))
           .digest('hex')
           .slice(0, 12);
       } catch {
@@ -1620,10 +1618,16 @@ function parseAndValidateImage(rawImage: any, defaultMime = 'image/jpeg'): {
 
 // Lock-out timers: 5 wrong tries lock a device for 1 minute, then 5, 15, 60 minutes, 6 hours, 24 hours (owner, manager and customer logins)
 const loginGuard = createLoginGuard();
+const normalizeGuardAccountKey = (account: string): string => {
+  const raw = String(account || '').trim().toLowerCase();
+  if (!raw || /[a-z@]/.test(raw)) return raw;
+  const canon = canonicalPhoneDigits(raw);
+  return canon || raw;
+};
 const guardIds = (req: express.Request, account: string) => ({
   ip: String(req.ip || req.socket.remoteAddress || 'unknown'),
   device: cleanDeviceId(req.get('x-device-id')),
-  account
+  account: normalizeGuardAccountKey(account)
 });
 const lockedReply = (res: express.Response, seconds: number) =>
   res.status(429).set('Retry-After', String(seconds)).json({
@@ -2314,7 +2318,13 @@ const opsDeps = {
     ...(PROFILE_PHOTOS_ENABLED ? [photoSpaceCheck(photoStore)] : []),
     envGuardCheck(),
     ...goLiveChecks({
-      isProduction: IS_PRODUCTION,
+      isProduction:
+        IS_PRODUCTION &&
+        Boolean(
+          process.env.K_SERVICE ||
+          process.env.RENDER ||
+          (process.env.APP_URL && !/localhost|127\.0\.0\.1/i.test(String(process.env.APP_URL)))
+        ),
       durableConfigured: Boolean(durableRef?.configured || isSupabaseConfigured()),
       persistenceTopology: durableRef?.topology || null,
       credentialSource: credentialStore.source,
@@ -3041,14 +3051,15 @@ app.get('/api/public/catalog', async (req, res) => {
   const qRaw = String(req.query.q || '').trim().slice(0, 80);
   const qLower = qRaw.toLowerCase();
   const resolvedCats = resolveCategories(shared.settings || {}).filter((c) => !c.hidden && !c.deleted);
-  const allProducts = ((shared.groups as any[]) || []).flatMap((g) => (Array.isArray(g?.items) ? g.items : []));
+  const visiblePublicGroups = ((shared.groups as any[]) || []).filter((g) => g && !g.hidden && Array.isArray(g.items));
+  const allProducts = visiblePublicGroups.flatMap((g) => g.items.filter((it: any) => it && !it.hidden));
   const ratings = summaryByProduct(shared.feedback || []);
 
   const entries: Array<{ product: any; group: any; slug: string }> = [];
   const seenSlugs = new Set<string>();
-  for (const g of (shared.groups as any[]) || []) {
-    for (const it of g?.items || []) {
-      if (!it || !it.id) continue;
+  for (const g of visiblePublicGroups) {
+    for (const it of g.items || []) {
+      if (!it || !it.id || it.hidden) continue;
       const slug = resolveProductSlug(it, allProducts);
       if (!slug || seenSlugs.has(slug)) continue;
       seenSlugs.add(slug);
@@ -3207,10 +3218,11 @@ app.get('/api/og/category-image/:slug', async (req, res) => {
   const categories = resolveCategories(shared.settings || {});
   const catHit = findCategoryBySlug(categories, rawSlug);
   if (catHit) {
-    const allItems = ((shared.groups as any[]) || []).flatMap((g) => (Array.isArray(g?.items) ? g.items : []));
-    for (const g of (shared.groups as any[]) || []) {
-      for (const it of g?.items || []) {
-        if (!it || !it.id) continue;
+    const visibleGroups = ((shared.groups as any[]) || []).filter((g) => g && !g.hidden && Array.isArray(g.items));
+    const allItems = visibleGroups.flatMap((g) => g.items.filter((it: any) => it && !it.hidden));
+    for (const g of visibleGroups) {
+      for (const it of g.items || []) {
+        if (!it || !it.id || it.hidden) continue;
         if (catHit.category.id !== 'new_arrivals' && !itemMatchesCategory(it, g, catHit.category.id)) continue;
         const candidates = collectProductImageCandidates(it, { shopLogoUrl: shared.settings?.logoUrl });
         if (candidates.length > 0) {
@@ -3235,12 +3247,13 @@ app.get('/api/public/categories/:slug', async (req, res) => {
   if (!hit) {
     return res.status(404).set('Cache-Control', 'no-store').json({ ok: false, error: 'Category not found' });
   }
-  const allProducts = ((shared.groups as any[]) || []).flatMap((g) => (Array.isArray(g?.items) ? g.items : []));
+  const visibleGroups = ((shared.groups as any[]) || []).filter((g) => g && !g.hidden && Array.isArray(g.items));
+  const allProducts = visibleGroups.flatMap((g) => g.items.filter((it: any) => it && !it.hidden));
   const ratings = summaryByProduct(shared.feedback || []);
   const matched: Array<{ product: any; group: any; slug: string }> = [];
-  for (const g of (shared.groups as any[]) || []) {
-    for (const it of g?.items || []) {
-      if (!it || !it.id) continue;
+  for (const g of visibleGroups) {
+    for (const it of g.items || []) {
+      if (!it || !it.id || it.hidden) continue;
       if (hit.category.id !== 'new_arrivals' && !itemMatchesCategory(it, g, hit.category.id)) continue;
       matched.push({ product: it, group: g, slug: resolveProductSlug(it, allProducts) });
     }

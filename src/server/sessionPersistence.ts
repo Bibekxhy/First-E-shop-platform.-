@@ -285,12 +285,37 @@ export function createSessionPersistence(deps: SessionPersistenceDeps) {
     return false;
   };
 
+  const resolveCookieSameSite = (https: boolean): 'lax' | 'strict' | 'none' => {
+    const explicit = String(process.env.COOKIE_SAMESITE || '').trim().toLowerCase();
+    if (explicit === 'strict' || explicit === 'lax') return explicit;
+    if (explicit === 'none') return https ? 'none' : 'lax';
+    if (!https) return 'lax';
+    const appUrl = String(process.env.APP_URL || '').trim();
+    if (appUrl && !/example\.com/i.test(appUrl)) {
+      try {
+        const host = new URL(appUrl).hostname.toLowerCase();
+        const isEmbeddedPreviewHost =
+          host === 'localhost' ||
+          host === '127.0.0.1' ||
+          host === 'aistudio.google.com' ||
+          host.endsWith('.run.app') ||
+          host.endsWith('.ai.studio');
+        if (host && !isEmbeddedPreviewHost) {
+          return 'lax';
+        }
+      } catch {
+        /* fall back to none for embedded preview compatibility */
+      }
+    }
+    return 'none';
+  };
+
   const setSessionCookie = (res: express.Response, token: string) => {
     const https = isHttpsRequest(res);
     res.cookie(SESSION_COOKIE_NAME, token, {
       httpOnly: true,
       secure: https,
-      sameSite: https ? 'none' : 'lax',
+      sameSite: resolveCookieSameSite(https),
       maxAge: SESSION_DURATION_MS,
       path: '/'
     });
@@ -301,7 +326,7 @@ export function createSessionPersistence(deps: SessionPersistenceDeps) {
     res.clearCookie(SESSION_COOKIE_NAME, {
       httpOnly: true,
       secure: https,
-      sameSite: https ? 'none' : 'lax',
+      sameSite: resolveCookieSameSite(https),
       path: '/'
     });
   };

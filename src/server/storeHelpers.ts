@@ -34,24 +34,83 @@ export function publicSettings(s: any, forOwner = false, forStaff = false) {
   return copy;
 }
 
-export function publicCustomer(c: any) {
+export type CatalogViewerRole = 'guest' | 'customer' | 'service' | 'owner';
+
+export function stripPrivateProductFieldsForRole(item: any, role: CatalogViewerRole) {
+  if (!item || typeof item !== 'object') return item;
+  if (role === 'owner') return item;
+
+  // Owner-only financial & supplier metadata must never leave the server for guests, customers, or managers.
+  // Signed-in customers & managers retain `code` in memory so exact product-code search and WhatsApp inquiry links work
+  // (per PROTECTED_FEATURES.md §3), while unauthenticated guests have `code` stripped as well.
+  const {
+    productCode: _pc,
+    internalCode: _ic,
+    costPrice: _cp,
+    supplierNotes: _sn,
+    ...rest
+  } = item;
+  if (role === 'guest') {
+    delete (rest as any).code;
+  }
+  if (Array.isArray(rest.comboParts)) {
+    rest.comboParts = rest.comboParts.map((part: any) => {
+      if (!part || typeof part !== 'object') return part;
+      const {
+        productCode: _ppc,
+        internalCode: _pic,
+        costPrice: _pcp,
+        supplierNotes: _psn,
+        ...pubPart
+      } = part;
+      if (role === 'guest') {
+        delete (pubPart as any).code;
+      }
+      return pubPart;
+    });
+  }
+  return rest;
+}
+
+export function publicGroupsForRole(groups: any[], role: CatalogViewerRole = 'guest'): any[] {
+  if (!Array.isArray(groups)) return [];
+  if (role === 'owner') return groups;
+  const hideHidden = role === 'guest' || role === 'customer';
+  const out: any[] = [];
+  for (const g of groups) {
+    if (!g || !Array.isArray(g.items)) continue;
+    if (hideHidden && g.hidden) continue;
+    const items = (hideHidden ? g.items.filter((it: any) => it && !it.hidden) : g.items.filter(Boolean)).map((it: any) =>
+      stripPrivateProductFieldsForRole(it, role)
+    );
+    if (!hideHidden || items.length > 0) {
+      const { costPrice: _gcp, supplierNotes: _gsn, internalCode: _gic, ...cleanGroup } = g;
+      out.push({ ...cleanGroup, items });
+    }
+  }
+  return out;
+}
+
+export function publicCustomer(c: any, opts?: { redactUntilPinSet?: boolean }) {
+  const hasLoginPin = Boolean(c?.loginPinHash);
+  const redact = Boolean(opts?.redactUntilPinSet && !hasLoginPin);
   const closeGridPopup =
     typeof c?.preferences?.closeGridPopup === 'boolean'
       ? c.preferences.closeGridPopup
       : true;
   return {
     customerNumber: c.customerNumber,
-    username: c.username,
+    username: redact ? '' : c.username,
     name: c.name,
     phone: c.phone,
-    district: c.district,
-    municipality: c.municipality,
-    wardNo: c.wardNo,
-    place: c.place,
-    pin: cleanPin(c.pin),
-    email: c.email || '',
-    emailVerified: Boolean(c.emailVerified),
-    hasLoginPin: Boolean(c.loginPinHash),
+    district: redact ? '' : c.district,
+    municipality: redact ? '' : c.municipality,
+    wardNo: redact ? '' : c.wardNo,
+    place: redact ? '' : c.place,
+    pin: redact ? null : cleanPin(c.pin),
+    email: redact ? '' : (c.email || ''),
+    emailVerified: redact ? false : Boolean(c.emailVerified),
+    hasLoginPin,
     preferences: {
       closeGridPopup,
       gridAnimations: closeGridPopup ? false : Boolean(c?.preferences?.gridAnimations),

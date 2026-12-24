@@ -73,8 +73,9 @@ export const entries = (shop: ShopData): Entry[] => {
   ]);
   const groupsToUse = Array.isArray(shop.groups) ? shop.groups : [];
   for (const g of groupsToUse) {
+    if (!g || g.hidden) continue;
     for (const it of Array.isArray(g?.items) ? g.items : []) {
-      if (!it || typeof it.id !== 'string' || typeof it.name !== 'string') continue;
+      if (!it || it.hidden || typeof it.id !== 'string' || typeof it.name !== 'string') continue;
       if (hidden.has(String(it.category))) continue;
       const price = Number(it.price);
       if (!Number.isFinite(price) || price < 0) continue;

@@ -53,6 +53,7 @@ import {
   syncDirectChatsToSupabase
 } from '../../db/supabaseRepo.ts';
 
+import { publicGroupsForRole, type CatalogViewerRole } from '../storeHelpers.ts';
 import type { OrdersAndSyncRoutesDeps } from '../routeTypes.ts';
 export type { OrdersAndSyncRoutesDeps };
 
@@ -66,23 +67,31 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
       : (shared.customers || []).find((c: any) => c && c.customerNumber === num) || null;
   let cachedGroupsGv = -1;
   let cachedGroupsRef: any = null;
-  let cachedGroupsHash = '';
-  const currentGroupsHash = (): string => {
+  const cachedGroupsByRole = new Map<CatalogViewerRole, { groups: any[]; hash: string }>();
+  const getRoleGroupsAndHash = (role: CatalogViewerRole): { groups: any[]; hash: string } => {
     const gvNow = Number(shared.gv) || 0;
     if (gvNow !== cachedGroupsGv || shared.groups !== cachedGroupsRef) {
       cachedGroupsGv = gvNow;
       cachedGroupsRef = shared.groups;
+      cachedGroupsByRole.clear();
+    }
+    let entry = cachedGroupsByRole.get(role);
+    if (!entry) {
+      const groups = publicGroupsForRole(Array.isArray(shared.groups) ? shared.groups : [], role);
+      let hash = String(gvNow);
       try {
-        cachedGroupsHash = crypto
+        hash = crypto
           .createHash('sha1')
-          .update(JSON.stringify(shared.groups || []))
+          .update(JSON.stringify(groups))
           .digest('hex')
           .slice(0, 12);
       } catch {
-        cachedGroupsHash = String(gvNow);
+        hash = String(gvNow);
       }
+      entry = { groups, hash };
+      cachedGroupsByRole.set(role, entry);
     }
-    return cachedGroupsHash;
+    return entry;
   };
 
   let cachedSettingsSv = -1;
@@ -214,7 +223,9 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
       }
     }
     const serverCv = shared.cv || 0;
-    const serverGh = session ? currentGroupsHash() : '';
+    const viewerRole: CatalogViewerRole = session ? ((role as CatalogViewerRole) || 'customer') : 'guest';
+    const roleCatalog = session ? getRoleGroupsAndHash(viewerRole) : { groups: [], hash: '' };
+    const serverGh = session ? roleCatalog.hash : '';
 
     // The product catalog is only for signed-in people (customer, manager, owner). A visitor without a valid session
     // gets the public shop settings (name, logo, colours) but no products; gv/ov/mv/cv are reported as -1 so that
@@ -255,7 +266,7 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
       }
     }
     const groupsMatch = shared.gv === gv && (!clientGh || clientGh === serverGh);
-    if (session && shared.groups && !groupsMatch) out.groups = shared.groups;
+    if (session && shared.groups && !groupsMatch) out.groups = roleCatalog.groups;
     // the owner's or manager's first two polls after signing in always carry the settings (with private staff/owner fields)
     const isStaffRole = role === 'owner' || role === 'service';
     const staffAsk = isStaffRole && session && ((session as any).ownerSyncs = ((session as any).ownerSyncs || 0) + 1) <= 2;
@@ -378,16 +389,109 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
       });
     }
 
-    // Prevent overwriting internal security credentials or prototype keys through general settings update
+    // Strict allowlist of StoreSettings keys + length bounds so arbitrary unknown or megabyte fields cannot pollute shared.settings
+    const ALLOWED_STORE_SETTING_KEYS = new Set([
+      'shopName',
+      'shopNameColor',
+      'location',
+      'logoUrl',
+      'homeBannerUrl',
+      'curvedTitle',
+      'theme',
+      'phone',
+      'whatsapp',
+      'email',
+      'tiktokFb',
+      'facebookUrl',
+      'instagramUrl',
+      'tiktokUrl',
+      'deliveryFee',
+      'deliveryInfo',
+      'returnPolicy',
+      'privacyNotice',
+      'defaultDeliveryPhone',
+      'deliveryDriverPhones',
+      'isOwnerConfigured',
+      'cardBgColor',
+      'cardOrderButtonColor',
+      'cardOrderButtonText',
+      'cardButtonTextColor',
+      'cardPriceColor',
+      'cardTextColor',
+      'discountPercent',
+      'isDiscountActive',
+      'homeTheme',
+      'categorySale',
+      'pageDecor',
+      'customCategories',
+      'removedCategoryIds',
+      'removeAnimation',
+      'removedAnimations',
+      'disabledAnimationClasses',
+      'hideChatbot',
+      'categoryTree',
+      'customGridPackId',
+      'seo'
+    ]);
+    const SHORT_STRING_LIMITS: Record<string, number> = {
+      shopName: 120,
+      shopNameColor: 40,
+      location: 200,
+      phone: 40,
+      whatsapp: 40,
+      tiktokFb: 200,
+      defaultDeliveryPhone: 40,
+      cardBgColor: 40,
+      cardOrderButtonColor: 40,
+      cardOrderButtonText: 60,
+      cardButtonTextColor: 40,
+      cardPriceColor: 40,
+      cardTextColor: 40,
+      homeTheme: 80
+    };
     const sanitized: any = {};
     for (const [k, v] of Object.entries(incoming)) {
       if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      if (!ALLOWED_STORE_SETTING_KEYS.has(k)) continue;
+      if (SHORT_STRING_LIMITS[k] !== undefined) {
+        if (typeof v !== 'string') continue;
+        sanitized[k] = v.slice(0, SHORT_STRING_LIMITS[k]);
+        continue;
+      }
       sanitized[k] = v;
     }
     SECRET_SETTING_KEYS.forEach((k: any) => delete sanitized[k]);
     delete sanitized.mailAppPassword;
     delete sanitized.recoveryEmail; // changed only by the checked Gmail connect or the verified e-mail code, never by a stale device
     delete sanitized.salesResetAt; // changed only by the owner sales reset endpoint, never by a stale device
+    if (sanitized.deliveryDriverPhones !== undefined) {
+      sanitized.deliveryDriverPhones = Array.isArray(sanitized.deliveryDriverPhones)
+        ? sanitized.deliveryDriverPhones
+            .filter((p: any) => typeof p === 'string')
+            .map((p: string) => p.trim().slice(0, 32))
+            .filter(Boolean)
+            .slice(0, 30)
+        : [];
+    }
+    if (sanitized.removedCategoryIds !== undefined) {
+      sanitized.removedCategoryIds = Array.isArray(sanitized.removedCategoryIds)
+        ? sanitized.removedCategoryIds
+            .filter((id: any) => typeof id === 'string')
+            .map((id: string) => id.trim().slice(0, 60))
+            .filter(Boolean)
+            .slice(0, 50)
+        : [];
+    }
+    if (sanitized.customCategories !== undefined) {
+      sanitized.customCategories = Array.isArray(sanitized.customCategories)
+        ? sanitized.customCategories.slice(0, 40)
+        : [];
+    }
+    for (const imgKey of ['logoUrl', 'homeBannerUrl'] as const) {
+      if (sanitized[imgKey] !== undefined) {
+        sanitized[imgKey] = typeof sanitized[imgKey] === 'string' ? sanitized[imgKey].slice(0, 8_000_000) : '';
+      }
+    }
 
     // The public contact e-mail is one clean address only (stops other text from being saved into it by mistake)
     if (sanitized.email !== undefined) {
@@ -552,8 +656,16 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
     }
     const next = new Map<string, any>();
     for (const g of shared.groups || []) {
+      const groupHidden = Boolean(g?.hidden);
       for (const it of g?.items || []) {
-        if (it?.id) next.set(String(it.id), { ...it, __cat: itemCategoryId(it, g), __sub: String(it.subcategory || g?.subcategory || '') });
+        if (it?.id) {
+          next.set(String(it.id), {
+            ...it,
+            __cat: itemCategoryId(it, g),
+            __sub: String(it.subcategory || g?.subcategory || ''),
+            __hidden: groupHidden || Boolean(it.hidden)
+          });
+        }
       }
     }
     cachedCatalogMap = next;
@@ -569,7 +681,7 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
     const out: any[] = [];
     for (const raw of items) {
       const product = catalog.get(String(raw?.productId));
-      if (!product) continue; // not in the shop (removed or made up)
+      if (!product || product.__hidden) continue; // not in the shop (removed, hidden, or made up)
       let base = Number(product.price);
       if (raw?.comboPartId && Array.isArray(product.comboParts)) {
         const part = product.comboParts.find((p: any) => String(p?.id) === String(raw.comboPartId));
@@ -1111,6 +1223,18 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
           const STAFF_FIELDS = ['status', 'packingAt', 'driverId', 'assignedDriverId', 'assignedRider', 'deliveredAt', 'cancelledAt', 'serviceNotes', 'orderToken', 'place'];
           const staffPatch: any = {};
           for (const k of STAFF_FIELDS) if (o[k] !== undefined) staffPatch[k] = o[k];
+          if (staffPatch.place !== undefined) {
+            staffPatch.place = typeof staffPatch.place === 'string' ? staffPatch.place.trim().slice(0, 300) : '';
+          }
+          if (staffPatch.serviceNotes !== undefined) {
+            staffPatch.serviceNotes = Array.isArray(staffPatch.serviceNotes)
+              ? staffPatch.serviceNotes.filter((n: any) => typeof n === 'string').map((n: string) => n.slice(0, 400)).slice(0, 40)
+              : prevOrder.serviceNotes;
+          }
+          if (staffPatch.place !== undefined || staffPatch.serviceNotes !== undefined || staffPatch.status !== undefined) {
+            staffPatch.lastStaffModifiedBy = `${session.role}:${String(session.userId || session.role)}`;
+            staffPatch.lastStaffModifiedAt = nowIso;
+          }
           const newStatus = staffPatch.status !== undefined ? staffPatch.status : oldStatus;
           if (oldStatus === 'pending' && newStatus === 'accepted') {
             acceptEvents.push({ ...prevOrder, ...staffPatch, acceptedAt: prevOrder.acceptedAt || nowIso });

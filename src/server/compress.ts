@@ -137,6 +137,13 @@ export function writeRateLimiter(maxPerMinute = 300, opts?: WriteRateLimiterOpti
       hits.set(key, h);
     }
     h.n += 1;
+    const remaining = Math.max(0, effectiveLimit - h.n);
+    const resetUnix = Math.ceil(h.reset / 1000);
+    if (typeof res.setHeader === 'function') {
+      res.setHeader('X-RateLimit-Limit', String(effectiveLimit));
+      res.setHeader('X-RateLimit-Remaining', String(remaining));
+      res.setHeader('X-RateLimit-Reset', String(resetUnix));
+    }
     if (h.n > effectiveLimit) {
       res.setHeader('Retry-After', String(Math.ceil((h.reset - now) / 1000)));
       return res.status(429).json({ ok: false, error: 'Too many requests. Please wait a minute and try again.' });

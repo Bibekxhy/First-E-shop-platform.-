@@ -179,15 +179,17 @@ function getVisibleCategories(settings: any): ResolvedCategory[] {
 function flattenCatalog(groups: any[]): Array<{ product: any; group: any; slug: string }> {
   const allProducts: any[] = [];
   for (const g of groups || []) {
+    if (!g || g.hidden) continue;
     for (const it of g?.items || []) {
-      if (it && it.id) allProducts.push(it);
+      if (it && it.id && !it.hidden) allProducts.push(it);
     }
   }
   const out: Array<{ product: any; group: any; slug: string }> = [];
   const seenSlugs = new Set<string>();
   for (const g of groups || []) {
+    if (!g || g.hidden) continue;
     for (const it of g?.items || []) {
-      if (!it || !it.id) continue;
+      if (!it || !it.id || it.hidden) continue;
       const slug = resolveProductSlug(it, allProducts);
       if (!slug || seenSlugs.has(slug)) continue;
       seenSlugs.add(slug);

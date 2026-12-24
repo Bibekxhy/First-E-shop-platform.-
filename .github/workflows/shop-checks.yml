@@ -101,8 +101,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '26.15.1'
-      # the repository has no lock file, so one is made just for this check (nothing is committed)
-      - run: npm install --package-lock-only --ignore-scripts --no-fund
+      # Use committed package-lock.json when present; otherwise generate one safely on npm 12
+      - run: if [ ! -f package-lock.json ]; then npm install --package-lock-only --ignore-scripts --no-fund --allow-remote=all; fi
       - name: Full report (for reading)
         run: npm audit --omit=dev || true
       - name: Fail on HIGH / CRITICAL problems in packages the running shop uses
