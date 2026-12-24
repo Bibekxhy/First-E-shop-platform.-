@@ -131,7 +131,12 @@ export function createIntegrationRouter(deps: IntegrationServerDeps): express.Ro
     };
     auditLogs.push(log);
     if (auditLogs.length > 500) auditLogs = auditLogs.slice(-500);
-    saveAudit();
+    if (req.method !== 'GET') {
+      auditDirty = true;
+      flushAuditSync();
+    } else {
+      saveAudit();
+    }
   };
 
   // Throttle unauthenticated 401/403 audit writes so anonymous scanners cannot evict authenticated API key history
@@ -529,6 +534,13 @@ export function createIntegrationRouter(deps: IntegrationServerDeps): express.Ro
       if (r.guard !== 'public-or-checked-inside') op.security = [{ BearerAuth: [] }, { SessionCookie: [] }, { IntegrationKeyAuth: [] }];
       paths[oaPath] = { ...(paths[oaPath] || {}) };
       if (!paths[oaPath][method]) paths[oaPath][method] = op;
+    }
+    for (const r of live().routes) {
+      const oaPath = r.path.replace(/:([A-Za-z_][A-Za-z0-9_]*)/g, '{$1}');
+      const method = r.method.toLowerCase();
+      if (paths[oaPath]?.[method] && !paths[oaPath][method]['x-guard']) {
+        paths[oaPath] = { ...paths[oaPath], [method]: { ...paths[oaPath][method], 'x-guard': r.guard } };
+      }
     }
     const dynamicSpec = {
       ...OPENAPI_SPEC,

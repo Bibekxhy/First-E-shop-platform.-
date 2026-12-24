@@ -50,7 +50,8 @@ try {
   await call('PUT', '/api/groups', { groups: [{ id: 'g1', name: 'G', category: 'men', gender: 'men', defaultPrice: 500, items: [{ id: 'prod-1', name: 'Tee', price: 500, imageUrl: '/x.jpg', images: ['/x.jpg'], category: 'men', gender: 'men', availableSizes: ['M'] }] }] }, o3);
   await call('POST', '/api/orders', { orders: [{ id: 'live-1', customerNumber: cn, items: [{ productId: 'prod-1', name: 'Tee', price: 500, quantity: 1, selectedSize: 'M' }], status: 'pending' }] }, c3);
   const ovB = (await sync(mB)).j.ov;
-  const stream = await fetch(B + '/api/sync/stream?token=' + encodeURIComponent(mB)); const rd = stream.body.getReader(); let seen = '';
+  const tk = (await call('POST', '/api/sync/ticket', {}, mB)).j?.ticket;
+  const stream = await fetch(B + '/api/sync/stream?ticket=' + encodeURIComponent(tk || '')); const rd = stream.body.getReader(); let seen = '';
   (async () => { for (;;) { const { value, done } = await rd.read(); if (done) break; seen += Buffer.from(value).toString(); } })().catch(() => {});
   await sleep(300);
   await call('POST', '/api/orders', { orders: [{ id: 'live-1', status: 'accepted' }] }, mA);

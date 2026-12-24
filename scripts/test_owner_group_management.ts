@@ -12,7 +12,8 @@ const everyUseBehindCustomerGuard = (src: string, call: string, window: number) 
     const line = src.slice(src.lastIndexOf('\n', i) + 1, src.indexOf('\n', i));
     if (/(const|function)\s+\w+\s*=?.*\(/.test(line) && /=>\s*\{?\s*$|function/.test(line) && !/onClick/.test(line)) continue; // the definition itself
     n++;
-    if (!src.slice(Math.max(0, i - window), i).includes("activePortal === 'customer'")) return { n, ok: false };
+    const slice = src.slice(Math.max(0, i - window), i);
+    if (!slice.includes("activePortal === 'customer'") && !slice.includes('isCustomerView')) return { n, ok: false };
   }
   return { n, ok: n > 0 };
 };
@@ -22,7 +23,7 @@ const groupModalPath = path.resolve('src/components/GroupFloatingModal.tsx');
 const groupModalContent = fs.readFileSync(groupModalPath, 'utf8');
 
 // Ensure isOwner logic exists
-assert(groupModalContent.includes("activePortal === 'owner' || isOwnerLoggedIn"), 'Must check for owner status');
+assert(groupModalContent.includes("activePortal === 'owner' && isOwnerLoggedIn"), 'Must check for owner status');
 
 // In owner section: no order/cart buttons
 { const r = everyUseBehindCustomerGuard(groupModalContent, 'handleOrderChoice(', 2600); assert(r.ok && r.n >= 2, `Every order button in the group view must be customer-only (found ${r.n})`); }

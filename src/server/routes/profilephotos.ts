@@ -138,10 +138,6 @@ export function registerProfilePhotoRoutes(app: any, deps: Record<string, any>):
     if (!hadLocal && !hadMap) {
       return res.json({ ok: true, v: 0 });
     }
-    if (!mayChange(cNum)) {
-      return res.status(429).json({ ok: false, error: 'You are changing your photo too often. Please wait a little and try again.' });
-    }
-    noteChange(cNum);
     photoStore.remove(cNum);
     if (profilePhotoVersionMap instanceof Map) profilePhotoVersionMap.delete(cNum);
     if (isSupabaseConfigured()) {

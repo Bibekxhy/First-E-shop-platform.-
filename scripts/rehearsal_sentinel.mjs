@@ -45,7 +45,8 @@ try {
   for (let i = 0; i < 40 && !back; i++) { r = await call('POST', '/api/customers/login', { identifier: '9800000001', pin: '4827' }); back = !!(r.j?.ok && r.j.token); if (!back) await sleep(1500); }
   ok(back, 'customer can log in again by themselves after ' + Math.round((Date.now() - t0) / 1000) + ' s (no button pressed)');
   o = await ownerTok('bibek', 'newpass99'); ok(!!o, 'the owner\'s own login (bibek) works again, not the default');
-  r = await call('GET', '/api/ops/live?since=0', null, await ownerTok('bibek', 'newpass99'));
+  o = await ownerTok('bibek', 'newpass99');
+  r = await call('GET', '/api/ops/live?since=0', null, o);
   ok((r.j?.events || []).some((e) => e.agent === 'Login Sentinel' && e.kind === 'fixed'), 'the live feed shows: Login Sentinel fixed it');
   r = await call('GET', '/api/owner/backup', null, o); ok(r.j?.counts?.customers === 4, 'all 4 customers are back');
 } catch (e) { fail++; console.log('  FAIL crashed: ' + (e?.stack || e)); }

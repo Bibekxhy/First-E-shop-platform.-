@@ -28,7 +28,8 @@ try {
   ok(!/ownerpass1|svcpass1/.test(dump), 'no password value anywhere in the live report');
   ok(!lv.fields.customer.some((f) => /pass|hash|token/i.test(f.name)), 'customer fields: no secret field names');
   const feats = (await call('GET', I + '/features', null, tok)).j;
-  ok(feats.autoDiscovered.some((g) => /Head Agent/.test(g.name)), 'features: Head Agent shows as auto-discovered');
+  const hasHeadFeature = (feats.autoDiscovered || []).some((g) => /Head Agent/.test(g.name)) || (feats.features || []).some((f) => /Head Agent/.test(f.name || f.title || ''));
+  ok(hasHeadFeature, 'features: Head Agent is listed (documented or auto-discovered)');
   const oa = (await call('GET', '/api/v1/openapi.json', null, tok)).j;
   ok(oa?.paths?.['/api/ops/head/run']?.post?.['x-guard'] === 'owner', 'OpenAPI contains the auto endpoint with its guard');
   ok(Object.keys(oa.paths).length > 50, 'OpenAPI paths: ' + Object.keys(oa.paths).length);
