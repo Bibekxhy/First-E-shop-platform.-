@@ -29,7 +29,7 @@ const files = git('ls-files').split('\n').filter(Boolean);
 console.log('Clean copy: ' + dest + '\n  ' + files.length + ' files, 1 commit, no earlier history.');
 
 // 4. what still belongs to the FIRST shop and must be changed (or checked) in the new one
-const FIRST_SHOP = ['store-1f3d0', 'bibeksite.ai.studio', 'shags8921', 'trendwear', 'TrendWear', 'Trend Ware', 'Bibek'];
+const FIRST_SHOP = ['store-1f3d0', 'nepaleshop.ai.studio', 'bibeksite.ai.studio', 'shags8921', 'trendwear', 'TrendWear', 'Trend Ware', 'Bibek'];
 const hits = new Map();
 let fixtureFiles = 0;
 for (const f of files) {

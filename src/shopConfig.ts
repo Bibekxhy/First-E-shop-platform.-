@@ -42,7 +42,7 @@ export const SHOP: ShopConfig = {
   recoveryPhone: '+977-9841000000',
   defaultDeliveryPhone: '9841234567',
   deliveryDriverPhones: ['9841234567'],
-  siteUrl: 'https://bibeksite.ai.studio',
+  siteUrl: 'https://nepaleshop.ai.studio',
   chatbotTitle: 'Trend Ware Nepal Chatbot',
   chatbotReferer: 'https://trendwearnepal.app',
   integrationName: 'Trend Ware Nepal',

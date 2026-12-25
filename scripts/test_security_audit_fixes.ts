@@ -148,10 +148,10 @@ check('SEC-02: resolvePublicOrigin and resolveTrustedRequestHost reject attacker
 
   const cloudPreview = makeReq({
     host: '127.0.0.1:3000',
-    'x-forwarded-host': 'bibeksite.ai.studio',
+    'x-forwarded-host': 'nepaleshop.ai.studio',
     'x-forwarded-proto': 'https'
   });
-  assert.equal(resolvePublicOrigin(cloudPreview as any, ''), 'https://bibeksite.ai.studio');
+  assert.equal(resolvePublicOrigin(cloudPreview as any, ''), 'https://nepaleshop.ai.studio');
   assert.equal(resolvePublicOrigin(poisoned as any, 'https://mycustomshop.com.np'), 'https://mycustomshop.com.np');
 });
 
