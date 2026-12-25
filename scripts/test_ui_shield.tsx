@@ -222,10 +222,18 @@ check('tsconfig.json enforces hardened strictness flags and StoreContext stays m
   }
 
   const storeCtx = read('src/context/StoreContext.tsx');
+  assert.ok(storeCtx.includes("from './storeAuthActions'"), 'StoreContext must delegate auth actions to storeAuthActions.ts');
   assert.ok(storeCtx.includes("from './storeOrderActions'"), 'StoreContext must delegate order actions to storeOrderActions.ts');
   assert.ok(storeCtx.includes("from './storeDirectChatActions'"), 'StoreContext must delegate direct chat actions to storeDirectChatActions.ts');
+  assert.ok(fs.existsSync(path.join(root, 'src/context/storeAuthActions.ts')), 'storeAuthActions.ts module must exist');
   assert.ok(fs.existsSync(path.join(root, 'src/context/storeOrderActions.ts')), 'storeOrderActions.ts module must exist');
   assert.ok(fs.existsSync(path.join(root, 'src/context/storeDirectChatActions.ts')), 'storeDirectChatActions.ts module must exist');
+
+  const srvSrc = read('server.ts');
+  assert.ok(srvSrc.includes("from './src/server/routes/publicSeo.ts'"), 'server.ts must delegate public catalog/SEO routes to routes/publicSeo.ts');
+  assert.ok(srvSrc.includes("from './src/server/routes/media.ts'"), 'server.ts must delegate image/thumbnail media routes to routes/media.ts');
+  assert.ok(fs.existsSync(path.join(root, 'src/server/routes/publicSeo.ts')), 'routes/publicSeo.ts module must exist');
+  assert.ok(fs.existsSync(path.join(root, 'src/server/routes/media.ts')), 'routes/media.ts module must exist');
 });
 
 // ── 7. Universal Hold-to-Open-Full-Page & Combo Inside-Card Full Zoom ───────

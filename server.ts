@@ -9,37 +9,27 @@ import nodemailer from 'nodemailer';
 import cookieParser from 'cookie-parser';
 import bcrypt from 'bcryptjs';
 import { fileURLToPath } from 'url';
-import sharp from 'sharp';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { mergePieces, catalogChecksum, countProducts, RESET_COUNTDOWN_SECONDS } from './src/utils/shopBackup.ts';
 import { INITIAL_STORE_SETTINGS } from './src/data/initialCatalog.ts';
-import { sanitizeCategoryTree, itemCategoryId, itemMatchesCategory } from './src/data/categories.ts';
+import { sanitizeCategoryTree, itemCategoryId } from './src/data/categories.ts';
 import { assignProductCodes } from './src/utils/productCode.ts';
-import { assignProductSlugs, resolveProductSlug } from './src/utils/productSlug.ts';
+import { assignProductSlugs } from './src/utils/productSlug.ts';
 import { categorySlugFor, findCategoryBySlug } from './src/utils/categorySlug.ts';
-import { auditStoreSeo } from './src/utils/seoAudit.ts';
 import { collectProductImageCandidates } from './src/utils/productImage.ts';
-import { prioritizePromotionalItems } from './src/utils/pricing.ts';
 import {
   buildProductShareMeta,
-  buildPublicProductPayload,
   escapeHtmlAttr,
   injectProductMetaIntoHtml,
-  resolveProductOgImageSource,
   resolvePublicOrigin,
   resolveSharedProductFromGroups,
   resolveTrustedRequestHost
 } from './src/server/productMeta.ts';
 import {
-  buildGoogleShoppingFeedXml,
-  buildLlmsTxt,
-  buildRobotsTxt,
-  buildSitemapXml,
   collectAllPublicProductImageUrls,
   injectCategorySeoIntoHtml,
   injectHomepageSeoIntoHtml,
   injectNotFoundSeoIntoHtml,
-  renderStorefrontOgBanner,
   resolveBingSiteVerification,
   resolveGoogleSiteVerification
 } from './src/server/seoEngine.ts';
@@ -55,6 +45,8 @@ import { registerIntegrationRoutes } from './src/server/routes/integration.ts';
 import { registerChatMessageRoutes } from './src/server/routes/chatmessages.ts';
 import { registerOrdersAndSyncRoutes } from './src/server/routes/orderssync.ts';
 import { registerOwnerCustomerRoutes } from './src/server/routes/ownercustomers.ts';
+import { registerPublicSeoRoutes } from './src/server/routes/publicSeo.ts';
+import { registerMediaRoutes } from './src/server/routes/media.ts';
 import { registerAiRoutes } from './src/server/routes/ai.ts';
 import { registerAuthRoutes } from './src/server/routes/auth.ts';
 import { codeEmailBody } from './src/server/codeMail.ts';
@@ -174,13 +166,7 @@ import {
   upsertCustomerInSupabase
 } from './src/db/supabaseRepo.ts';
 import { healDataIntegrity, inspectHealability } from './src/ops/guardian.ts';
-import {
-  trackPendingImageUpload,
-  flushPendingImageUploads,
-  downloadProductImageToDir,
-  uploadOgImage,
-  downloadOgImage
-} from './src/db/supabaseStorage.ts';
+import { flushPendingImageUploads } from './src/db/supabaseStorage.ts';
 import {
   cancelPendingSupabaseWritesOnAuthFailure,
   enqueueSupabaseWrite,
@@ -816,300 +802,24 @@ if (needsInitialPersist) {
   persistShared();
 }
 
-// ── Photos live in their own cached files ──────────────────────────────────
-const IMG_DIR = path.join(DATA_DIR, 'img');
-const IMG_EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
-const IMG_MIME: Record<string, string> = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif' };
-const DATA_IMG = /^data:(image\/(?:jpeg|jpg|png|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/;
-
-const IMG_CDN_BASE_URL = (() => {
-  const raw = String(process.env.IMG_CDN_BASE_URL || '').trim().replace(/\/+$/, '');
-  return /^https?:\/\/[^/\s]+/i.test(raw) ? raw : '';
-})();
-
-const LQIP_DIR = path.join(DATA_DIR, 'img-lqip');
-const lqipCache = new Map<string, string>();
-const pendingLqipBuilds = new Map<string, Promise<string | null>>();
-
-const ensureLqipForImage = async (name: string, srcBuf?: Buffer): Promise<string | null> => {
-  const key = `/api/img/${name}`;
-  const cached = lqipCache.get(key);
-  if (cached) return cached;
-  const inflight = pendingLqipBuilds.get(name);
-  if (inflight) return inflight;
-
-  const task = (async () => {
-    try {
-      const stem = name.replace(/\.[^.]+$/, '');
-      const lqipFile = path.resolve(LQIP_DIR, `${stem}.webp.b64`);
-      const resolvedLqipDir = path.resolve(LQIP_DIR);
-      const isSafePath = lqipFile.startsWith(resolvedLqipDir + path.sep);
-      if (isSafePath && (await fileExistsAsync(lqipFile))) {
-        const stored = (await fs.promises.readFile(lqipFile, 'utf8')).trim();
-        if (stored.startsWith('data:image/webp;base64,')) {
-          lqipCache.set(key, stored);
-          return stored;
-        }
-      }
-      const buf = srcBuf || (await fs.promises.readFile(path.join(IMG_DIR, name)));
-      const tinyBuf = await sharp(buf)
-        .rotate()
-        .resize(20, 20, { fit: 'inside', withoutEnlargement: true })
-        .blur(1.2)
-        .webp({ quality: 28 })
-        .toBuffer();
-      const dataUri = `data:image/webp;base64,${tinyBuf.toString('base64')}`;
-      lqipCache.set(key, dataUri);
-      if (isSafePath) {
-        try {
-          await fs.promises.mkdir(LQIP_DIR, { recursive: true });
-          const tmpFile = `${lqipFile}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-          await fs.promises.writeFile(tmpFile, dataUri, 'utf8');
-          await fs.promises.rename(tmpFile, lqipFile);
-        } catch { /* non-fatal lqip cache error */ }
-      }
-      return dataUri;
-    } catch {
-      return null;
-    }
-  })().finally(() => {
-    pendingLqipBuilds.delete(name);
-  });
-
-  pendingLqipBuilds.set(name, task);
-  return task;
-};
-
-const prebuildSingleImageAssets = async (name: string, srcBuf: Buffer): Promise<void> => {
-  if (shuttingDown) return;
-  const thumbDir = path.join(DATA_DIR, 'img-thumbs');
-  const resolvedThumbDir = path.resolve(thumbDir);
-  const stem = name.replace(/\.[^.]+$/, '');
-  try {
-    await fs.promises.mkdir(thumbDir, { recursive: true });
-    for (const targetW of [320, 480] as const) {
-      if (shuttingDown) return;
-      const thumbFile = path.resolve(thumbDir, `${stem}-w${targetW}.webp`);
-      if (!thumbFile.startsWith(resolvedThumbDir + path.sep)) continue;
-      if (await fileExistsAsync(thumbFile)) continue;
-      const outBuf = await sharp(srcBuf)
-        .rotate()
-        .resize(targetW, targetW, { fit: 'inside', withoutEnlargement: true })
-        .webp({ quality: 82 })
-        .toBuffer();
-      const tmpFile = `${thumbFile}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-      await fs.promises.writeFile(tmpFile, outBuf);
-      await fs.promises.rename(tmpFile, thumbFile);
-    }
-    await ensureLqipForImage(name, srcBuf);
-  } catch { /* non-fatal background asset generation */ }
-};
-
-const savePhoto = (value: string): string => {
-  if (value.length < 2000) return value;
-  const m = DATA_IMG.exec(value);
-  if (!m) return value;
-  try {
-    const buf = Buffer.from(m[2], 'base64');
-    if (!buf.length) return value;
-    const name = `${crypto.createHash('sha1').update(buf).digest('hex')}.${IMG_EXT[m[1]]}`;
-    const file = path.join(IMG_DIR, name);
-    if (!fs.existsSync(file)) {
-      fs.mkdirSync(IMG_DIR, { recursive: true });
-      fs.writeFileSync(file + '.tmp', buf);
-      fs.renameSync(file + '.tmp', file);
-    }
-    trackPendingImageUpload(name, buf, m[1]);
-    setImmediate(() => {
-      void prebuildSingleImageAssets(name, buf).catch(() => {});
-    });
-    return `/api/img/${name}`;
-  } catch (e) {
-    console.warn('Could not save photo file, keeping it inside the data:', e);
-    return value;
-  }
-};
-
-const externalizePhotos = (v: any): any => {
-  if (typeof v === 'string') return v.startsWith('data:image/') ? savePhoto(v) : v;
-  if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) v[i] = externalizePhotos(v[i]); return v; }
-  if (v && typeof v === 'object') { for (const k of Object.keys(v)) v[k] = externalizePhotos(v[k]); return v; }
-  return v;
-};
-
-const pendingImgFetches = new Map<string, Promise<boolean>>();
-const pendingThumbBuilds = new Map<string, Promise<Buffer>>();
-const fileExistsAsync = (p: string): Promise<boolean> =>
-  fs.promises.access(p, fs.constants.R_OK).then(() => true, () => false);
-
-app.get('/api/img/:name', async (req, res) => {
-  const name = String(req.params.name);
-  const m = /^[a-f0-9]{40}\.(jpg|png|webp|gif)$/.exec(name);
-  const file = path.join(IMG_DIR, name);
-  if (!m) return res.status(404).end();
-  // The photo is missing from this server's disk (for example after the host wiped it): fetch it back from Supabase/cloud once, then serve it.
-  if (!(await fileExistsAsync(file))) {
-    res.locals.__opsWarmup = true; // one-time cold-cache restore from cloud storage after a restart/redeploy
-    let inflight = pendingImgFetches.get(name);
-    if (!inflight) {
-      inflight = (async () => {
-        try { await downloadProductImageToDir(name, IMG_DIR); } catch { /* fallback below */ }
-        if (!(await fileExistsAsync(file))) {
-          try { await durableRef?.fetchPhoto?.(name); } catch { /* falls through to 404 */ }
-        }
-        return fileExistsAsync(file);
-      })().finally(() => {
-        pendingImgFetches.delete(name);
-      });
-      pendingImgFetches.set(name, inflight);
-    }
-    const ok = await inflight;
-    if (!ok) return res.status(404).set('Cache-Control', 'no-store').end();
-  }
-  const rawW = Number(req.query.w || 0);
-  const targetW = rawW > 0 ? (rawW <= 360 ? 320 : rawW <= 560 ? 480 : 800) : 0;
-  const wantsWebp = targetW > 0 && /\bimage\/webp\b/i.test(String(req.headers.accept || ''));
-  const etag = `"img-${name}-${targetW || 'orig'}-${targetW > 0 ? (wantsWebp ? 'webp' : 'jpg') : 'raw'}"`;
-  const applyImmutableImgHeaders = (contentType: string, varyAccept: boolean) => {
-    res.set('Content-Type', contentType);
-    res.set('Cache-Control', 'public, max-age=31536000, immutable');
-    res.set('CDN-Cache-Control', 'public, max-age=31536000, immutable');
-    res.set('Cloudflare-CDN-Cache-Control', 'public, max-age=31536000, immutable');
-    res.set('ETag', etag);
-    res.set('Cross-Origin-Resource-Policy', 'cross-origin');
-    res.set('Access-Control-Allow-Origin', '*');
-    res.set('X-Content-Type-Options', 'nosniff');
-    if (varyAccept) res.set('Vary', 'Accept');
-  };
-  if (req.headers['if-none-match'] === etag) {
-    applyImmutableImgHeaders(
-      targetW > 0 ? (wantsWebp ? 'image/webp' : 'image/jpeg') : IMG_MIME[m[1]],
-      targetW > 0
-    );
-    return res.status(304).end();
-  }
-  if (targetW > 0) {
-    try {
-      const thumbDir = path.join(DATA_DIR, 'img-thumbs');
-      const extOut = wantsWebp ? 'webp' : 'jpg';
-      const thumbName = `${name.replace(/\.[^.]+$/, '')}-w${targetW}.${extOut}`;
-      const thumbFile = path.resolve(thumbDir, thumbName);
-      const isSafeThumbPath = thumbFile.startsWith(path.resolve(thumbDir) + path.sep);
-      if (isSafeThumbPath && (await fileExistsAsync(thumbFile))) {
-        applyImmutableImgHeaders(wantsWebp ? 'image/webp' : 'image/jpeg', true);
-        return res.sendFile(thumbFile);
-      }
-      // Deduplicate concurrent cold-cache thumbnail builds so 100 simultaneous shoppers only invoke sharp once per image+size
-      let buildPromise = pendingThumbBuilds.get(thumbName);
-      if (!buildPromise) {
-        buildPromise = (async () => {
-          const srcBuf = await fs.promises.readFile(file);
-          const pipeline = sharp(srcBuf).rotate().resize(targetW, targetW, { fit: 'inside', withoutEnlargement: true });
-          const outBuf = wantsWebp
-            ? await pipeline.webp({ quality: 82 }).toBuffer()
-            : await pipeline.flatten({ background: '#ffffff' }).jpeg({ quality: 84, mozjpeg: true }).toBuffer();
-          if (isSafeThumbPath) {
-            try {
-              await fs.promises.mkdir(thumbDir, { recursive: true });
-              const tmpFile = `${thumbFile}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-              await fs.promises.writeFile(tmpFile, outBuf);
-              await fs.promises.rename(tmpFile, thumbFile);
-            } catch { /* non-fatal thumb cache error */ }
-          }
-          return outBuf;
-        })().finally(() => {
-          pendingThumbBuilds.delete(thumbName);
-        });
-        pendingThumbBuilds.set(thumbName, buildPromise);
-      }
-      const outBuf = await buildPromise;
-      applyImmutableImgHeaders(wantsWebp ? 'image/webp' : 'image/jpeg', true);
-      return res.send(outBuf);
-    } catch { /* fall through to original file */ }
-  }
-  applyImmutableImgHeaders(IMG_MIME[m[1]], false);
-  res.sendFile(file);
+// ── Photos, thumbnails, LQIP cache, and /api/img/:name route (extracted to src/server/routes/media.ts) ──
+let mediaApi: ReturnType<typeof registerMediaRoutes>;
+mediaApi = registerMediaRoutes(app, {
+  DATA_DIR,
+  shared,
+  isShuttingDown: () => shuttingDown,
+  getDurableRef: () => durableRef
 });
-
-const collectCatalogLocalImageNames = (limit = 60): string[] => {
-  const seen = new Set<string>();
-  const addLocalImg = (url: unknown) => {
-    if (typeof url !== 'string') return;
-    const m = url.match(/^\/api\/img\/([a-f0-9]{16,64}\.(?:jpe?g|png|webp|gif))(?:[?#].*)?$/i);
-    if (m && !seen.has(m[1])) seen.add(m[1]);
-  };
-  const groups = Array.isArray(shared.groups) ? shared.groups : [];
-  for (const g of groups) {
-    if (!g || !Array.isArray(g.items)) continue;
-    for (const it of g.items) {
-      if (!it || it.hidden) continue;
-      addLocalImg(it.imageUrl);
-      if (Array.isArray(it.images) && it.images[0]) addLocalImg(it.images[0]);
-    }
-  }
-  const customCats = Array.isArray(shared.settings?.customCategories) ? shared.settings.customCategories : [];
-  for (const cat of customCats) {
-    addLocalImg(cat?.stickerUrl);
-    if (Array.isArray(cat?.subcategories)) {
-      for (const sub of cat.subcategories) addLocalImg(sub?.imageUrl);
-    }
-  }
-  return Array.from(seen).slice(0, limit);
-};
-
-let thumbWarmupRunning = false;
-const warmCatalogThumbnails = async (): Promise<void> => {
-  if (thumbWarmupRunning || shuttingDown) return;
-  thumbWarmupRunning = true;
-  try {
-    const thumbDir = path.join(DATA_DIR, 'img-thumbs');
-    const resolvedThumbDir = path.resolve(thumbDir);
-    const targets = collectCatalogLocalImageNames(60);
-    if (targets.length === 0) return;
-    await fs.promises.mkdir(thumbDir, { recursive: true });
-
-    for (const name of targets) {
-      if (shuttingDown) break;
-      const srcFile = path.join(IMG_DIR, name);
-      if (!(await fileExistsAsync(srcFile))) continue;
-      let srcBuf: Buffer | null = null;
-      const stem = name.replace(/\.[^.]+$/, '');
-
-      for (const targetW of [320, 480] as const) {
-        if (shuttingDown) break;
-        const thumbName = `${stem}-w${targetW}.webp`;
-        const thumbFile = path.resolve(thumbDir, thumbName);
-        if (!thumbFile.startsWith(resolvedThumbDir + path.sep)) continue;
-        if (await fileExistsAsync(thumbFile)) continue;
-        if (pendingThumbBuilds.has(thumbName)) continue;
-
-        try {
-          if (!srcBuf) srcBuf = await fs.promises.readFile(srcFile);
-          const outBuf = await sharp(srcBuf)
-            .rotate()
-            .resize(targetW, targetW, { fit: 'inside', withoutEnlargement: true })
-            .webp({ quality: 82 })
-            .toBuffer();
-          const tmpFile = `${thumbFile}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-          await fs.promises.writeFile(tmpFile, outBuf);
-          await fs.promises.rename(tmpFile, thumbFile);
-        } catch { /* non-fatal background warmup error */ }
-
-        await new Promise((r) => setImmediate(r));
-      }
-
-      if (!shuttingDown && !lqipCache.has(`/api/img/${name}`)) {
-        try {
-          if (!srcBuf) srcBuf = await fs.promises.readFile(srcFile);
-          await ensureLqipForImage(name, srcBuf);
-        } catch { /* non-fatal lqip warmup error */ }
-        await new Promise((r) => setImmediate(r));
-      }
-    }
-  } finally {
-    thumbWarmupRunning = false;
-  }
-};
+const {
+  IMG_DIR,
+  IMG_EXT,
+  DATA_IMG,
+  IMG_CDN_BASE_URL,
+  lqipCache,
+  externalizePhotos,
+  collectCatalogLocalImageNames,
+  warmCatalogThumbnails
+} = mediaApi;
 
 const publicGuestGroups = (groups: any[]): any[] => publicGroupsForRole(groups, 'guest');
 
@@ -2928,416 +2638,16 @@ app.get('/api/v1/openapi.json', (req, res, next) => {
   integrationRouter(req, res, next);
 });
 
-// Public optimized OpenGraph / social preview image for any shared product (no auth required, never falls back to shop logo)
+// Public catalog, OpenGraph image, sitemap, robots, shopping feed, and SEO audit routes (extracted to src/server/routes/publicSeo.ts)
 const PUBLIC_ASSETS_ROOT = path.resolve(__dirname, 'public');
-const OG_CACHE_DIR = path.join(DATA_DIR, 'og-cache');
-
-app.get('/api/og/product-image/:key', async (req, res) => {
-  const rawKey = String(req.params.key || '').replace(/\.(?:jpe?g|png|webp)$/i, '');
-  const hit = resolveSharedProductFromGroups(shared.groups as any[], rawKey);
-  if (!hit) return res.status(404).set('Cache-Control', 'no-store').end();
-
-  const candidates = collectProductImageCandidates(hit.product as any, { shopLogoUrl: shared.settings?.logoUrl });
-  const source = await resolveProductOgImageSource(candidates, {
-    imgDir: IMG_DIR,
-    publicDir: PUBLIC_ASSETS_ROOT,
-    fetchRemoteCachePhoto: async (name) => {
-      const ok = await downloadProductImageToDir(name, IMG_DIR);
-      if (!ok) await durableRef?.fetchPhoto?.(name);
-    }
-  });
-  if (!source) return res.status(404).set('Cache-Control', 'no-store').end();
-
-  if (source.kind === 'external') {
-    if (!/^https:\/\//i.test(source.url)) return res.status(404).set('Cache-Control', 'no-store').end();
-    res.set('Cache-Control', 'public, max-age=3600');
-    return res.redirect(302, source.url);
-  }
-
-  try {
-    const safeCacheDir = path.resolve(OG_CACHE_DIR);
-    const cachedName = `${source.key.replace(/[^a-f0-9]/gi, '').slice(0, 40) || 'img'}-800.jpg`;
-    const cachedFile = path.resolve(safeCacheDir, cachedName);
-    let outBuf: Buffer | null = null;
-    if (cachedFile.startsWith(safeCacheDir + path.sep) && fs.existsSync(cachedFile)) {
-      outBuf = await fs.promises.readFile(cachedFile);
-    } else {
-      outBuf = await downloadOgImage(cachedName, safeCacheDir);
-    }
-    if (!outBuf) {
-      outBuf = await sharp(source.buffer)
-        .rotate()
-        .resize(800, 800, { fit: 'inside', withoutEnlargement: true })
-        .flatten({ background: '#ffffff' })
-        .jpeg({ quality: 84, mozjpeg: true })
-        .toBuffer();
-      try {
-        await fs.promises.mkdir(safeCacheDir, { recursive: true });
-        if (cachedFile.startsWith(safeCacheDir + path.sep)) {
-          await fs.promises.writeFile(cachedFile + '.tmp', outBuf);
-          await fs.promises.rename(cachedFile + '.tmp', cachedFile);
-        }
-      } catch {
-        /* non-fatal cache write */
-      }
-      void uploadOgImage(cachedName, outBuf, 'image/jpeg').catch(() => {});
-    }
-    res.setHeader('Content-Type', 'image/jpeg');
-    res.setHeader('Cache-Control', 'public, max-age=86400');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    return res.send(outBuf);
-  } catch (err) {
-    console.warn('[og-image] failed to optimize product preview image:', err);
-    return res.status(404).set('Cache-Control', 'no-store').end();
-  }
-});
-
-// Public single-product lookup by clean slug, historical slug, or legacy ID (no auth required, excludes internal codes)
-app.get('/api/public/products/:key', async (req, res) => {
-  await ensureSupabaseHydrated();
-  const hit = resolveSharedProductFromGroups(shared.groups as any[], String(req.params.key || ''));
-  if (!hit) {
-    return res.status(404).set('Cache-Control', 'no-store').json({ ok: false, error: 'Product not found' });
-  }
-  const pub = buildPublicProductPayload({
-    product: hit.product,
-    group: hit.group,
-    canonicalSlug: hit.canonicalSlug,
-    settings: shared.settings
-  });
-  const catId = itemCategoryId(hit.product as any, hit.group as any);
-  const resolvedCats = resolveCategories(shared.settings || {});
-  const catObj = resolvedCats.find((c) => c.id === catId && !c.hidden && !c.deleted);
-  const ratingSummary = summarizeFeedback(shared.feedback || [], String(hit.product.id));
-  const reviewList = publicReviews(shared.feedback || [], String(hit.product.id), undefined, 6).map((r) => ({
-    id: r.id,
-    author: r.name,
-    rating: r.rating,
-    comment: r.comment,
-    createdAt: r.updatedAt || r.createdAt
-  }));
-  return res.set('Cache-Control', 'no-cache').json({
-    ok: true,
-    canonicalSlug: hit.canonicalSlug,
-    redirected: hit.needsRedirect,
-    product: {
-      ...pub,
-      ...(catObj ? { categoryName: catObj.name, categorySlug: categorySlugFor(catObj) } : {}),
-      ...(ratingSummary.count > 0 ? { ratingAvg: ratingSummary.avg, ratingCount: ratingSummary.count } : {}),
-      reviews: reviewList
-    },
-    categories: resolvedCats
-      .filter((c) => !c.hidden && !c.deleted)
-      .map((c) => ({ id: c.id, name: c.name, slug: categorySlugFor(c) })),
-    shopName: String(shared.settings?.shopName || SHOP.shopName),
-    location: String(shared.settings?.location || SHOP.location || ''),
-    whatsapp: String(shared.settings?.whatsapp || ''),
-    phone: String(shared.settings?.phone || ''),
-    email: cleanEmail(shared.settings?.email || ''),
-    facebookUrl: String(shared.settings?.facebookUrl || ''),
-    instagramUrl: String(shared.settings?.instagramUrl || ''),
-    tiktokUrl: String(shared.settings?.tiktokUrl || ''),
-    deliveryFee: deliveryFeeOf(shared.settings),
-    deliveryMinDays: typeof shared.settings?.seo?.deliveryMinDays === 'number' ? shared.settings.seo.deliveryMinDays : 1,
-    deliveryMaxDays: typeof shared.settings?.seo?.deliveryMaxDays === 'number' ? shared.settings.seo.deliveryMaxDays : 4,
-    returnDays: typeof shared.settings?.seo?.returnDays === 'number' ? shared.settings.seo.returnDays : 7
-  });
-});
-
-// Public homepage/search catalog summary (no auth required, excludes internal codes & customer data)
-app.get('/api/public/catalog', async (req, res) => {
-  await ensureSupabaseHydrated();
-  const qRaw = String(req.query.q || '').trim().slice(0, 80);
-  const qLower = qRaw.toLowerCase();
-  const resolvedCats = resolveCategories(shared.settings || {}).filter((c) => !c.hidden && !c.deleted);
-  const visiblePublicGroups = ((shared.groups as any[]) || []).filter((g) => g && !g.hidden && Array.isArray(g.items));
-  const allProducts = visiblePublicGroups.flatMap((g) => g.items.filter((it: any) => it && !it.hidden));
-  const ratings = summaryByProduct(shared.feedback || []);
-
-  const entries: Array<{ product: any; group: any; slug: string }> = [];
-  const seenSlugs = new Set<string>();
-  for (const g of visiblePublicGroups) {
-    for (const it of g.items || []) {
-      if (!it || !it.id || it.hidden) continue;
-      const slug = resolveProductSlug(it, allProducts);
-      if (!slug || seenSlugs.has(slug)) continue;
-      seenSlugs.add(slug);
-      entries.push({ product: it, group: g, slug });
-    }
-  }
-
-  const categories = resolvedCats.map((cat) => {
-    const count =
-      cat.id === 'new_arrivals'
-        ? entries.length
-        : entries.filter(({ product, group }) => itemMatchesCategory(product, group, cat.id)).length;
-    return {
-      id: cat.id,
-      name: cat.name,
-      slug: categorySlugFor(cat),
-      description: cat.description || '',
-      count
-    };
-  });
-
-  const filtered = qLower
-    ? entries.filter(({ product, group }) => {
-        const hay = `${product.name || ''} ${product.description || ''} ${product.subcategory || ''} ${group?.name || ''}`.toLowerCase();
-        return hay.includes(qLower);
-      })
-    : [...entries].sort((a, b) => {
-        const stockA = a.product?.isOutOfStock ? 1 : 0;
-        const stockB = b.product?.isOutOfStock ? 1 : 0;
-        if (stockA !== stockB) return stockA - stockB;
-        return Date.parse(String(b.product?.createdAt || 0)) - Date.parse(String(a.product?.createdAt || 0));
-      });
-
-  const products = filtered.slice(0, qLower ? 48 : 24).map(({ product, group, slug }) => {
-    const pub = buildPublicProductPayload({
-      product,
-      group,
-      canonicalSlug: slug,
-      settings: shared.settings
-    });
-    const rating = ratings[String(product.id)];
-    return {
-      ...pub,
-      ...(rating ? { ratingAvg: rating.avg, ratingCount: rating.count } : {})
-    };
-  });
-
-  return res.set('Cache-Control', 'no-cache').json({
-    ok: true,
-    query: qRaw,
-    totalProducts: entries.length,
-    matchedCount: filtered.length,
-    categories,
-    products,
-    shopName: String(shared.settings?.shopName || SHOP.shopName),
-    location: String(shared.settings?.location || SHOP.location || ''),
-    whatsapp: String(shared.settings?.whatsapp || ''),
-    phone: String(shared.settings?.phone || ''),
-    email: cleanEmail(shared.settings?.email || ''),
-    deliveryFee: deliveryFeeOf(shared.settings),
-    deliveryMinDays: typeof shared.settings?.seo?.deliveryMinDays === 'number' ? shared.settings.seo.deliveryMinDays : 1,
-    deliveryMaxDays: typeof shared.settings?.seo?.deliveryMaxDays === 'number' ? shared.settings.seo.deliveryMaxDays : 4,
-    returnDays: typeof shared.settings?.seo?.returnDays === 'number' ? shared.settings.seo.returnDays : 7
-  });
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Google Search, Bing, AI Search (/llms.txt), Sitemap, Robots, Shopping Feed & Category Public SEO Routes
-// ─────────────────────────────────────────────────────────────────────────────
-app.get('/robots.txt', (req, res) => {
-  const origin = resolvePublicOrigin(req);
-  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-  res.setHeader('Cache-Control', 'public, max-age=3600');
-  return res.send(buildRobotsTxt(origin));
-});
-
-app.get('/llms.txt', async (req, res) => {
-  await ensureSupabaseHydrated();
-  const origin = resolvePublicOrigin(req);
-  const md = buildLlmsTxt({
-    origin,
-    groups: (shared.groups as any[]) || [],
-    settings: shared.settings,
-    feedback: shared.feedback || []
-  });
-  res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
-  res.setHeader('Cache-Control', 'public, max-age=600');
-  return res.send(md);
-});
-
-app.get('/sitemap.xml', async (req, res) => {
-  await ensureSupabaseHydrated();
-  const origin = resolvePublicOrigin(req);
-  const xml = buildSitemapXml({
-    origin,
-    groups: (shared.groups as any[]) || [],
-    settings: shared.settings,
-    imgDir: IMG_DIR,
-    publicDir: PUBLIC_ASSETS_ROOT
-  });
-  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-  res.setHeader('Cache-Control', 'public, max-age=600');
-  return res.send(xml);
-});
-
-app.get('/feeds/google-shopping.xml', async (req, res) => {
-  await ensureSupabaseHydrated();
-  const origin = resolvePublicOrigin(req);
-  const xml = buildGoogleShoppingFeedXml({
-    origin,
-    groups: (shared.groups as any[]) || [],
-    settings: shared.settings,
-    imgDir: IMG_DIR,
-    publicDir: PUBLIC_ASSETS_ROOT
-  });
-  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-  res.setHeader('Cache-Control', 'public, max-age=600');
-  return res.send(xml);
-});
-
-let cachedStorefrontBanner: { key: string; buffer: Buffer } | null = null;
-app.get('/api/og/storefront.jpg', async (_req, res) => {
-  await ensureSupabaseHydrated();
-  const productsCount = countProducts(shared.groups as any[]);
-  const cacheKey = `logo-v4:${shared.sv}:${productsCount}:${String(shared.settings?.shopName || '')}:${String(shared.settings?.homeBannerUrl || '')}`;
-  try {
-    if (!cachedStorefrontBanner || cachedStorefrontBanner.key !== cacheKey) {
-      const buf = await renderStorefrontOgBanner({
-        settings: shared.settings,
-        productsCount,
-        deps: {
-          imgDir: IMG_DIR,
-          publicDir: PUBLIC_ASSETS_ROOT,
-          fetchRemoteCachePhoto: async (name) => {
-            const ok = await downloadProductImageToDir(name, IMG_DIR);
-            if (!ok) await durableRef?.fetchPhoto?.(name);
-          }
-        }
-      });
-      cachedStorefrontBanner = { key: cacheKey, buffer: buf };
-    }
-    res.setHeader('Content-Type', 'image/jpeg');
-    res.setHeader('Cache-Control', 'public, max-age=1800');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    return res.send(cachedStorefrontBanner.buffer);
-  } catch (err) {
-    console.warn('[og-storefront] banner render failed:', err);
-    return res.status(404).set('Cache-Control', 'no-store').end();
-  }
-});
-
-app.get('/api/og/category-image/:slug', async (req, res) => {
-  await ensureSupabaseHydrated();
-  const rawSlug = String(req.params.slug || '').replace(/\.(?:jpe?g|png|webp)$/i, '');
-  const categories = resolveCategories(shared.settings || {});
-  const catHit = findCategoryBySlug(categories, rawSlug);
-  if (catHit) {
-    const visibleGroups = ((shared.groups as any[]) || []).filter((g) => g && !g.hidden && Array.isArray(g.items));
-    const allItems = visibleGroups.flatMap((g) => g.items.filter((it: any) => it && !it.hidden));
-    for (const g of visibleGroups) {
-      for (const it of g.items || []) {
-        if (!it || !it.id || it.hidden) continue;
-        if (catHit.category.id !== 'new_arrivals' && !itemMatchesCategory(it, g, catHit.category.id)) continue;
-        const candidates = collectProductImageCandidates(it, { shopLogoUrl: shared.settings?.logoUrl });
-        if (candidates.length > 0) {
-          const prodSlug = resolveProductSlug(it, allItems);
-          if (prodSlug) {
-            res.set('Cache-Control', 'public, max-age=1800');
-            return res.redirect(302, `/api/og/product-image/${encodeURIComponent(prodSlug)}.jpg`);
-          }
-        }
-      }
-    }
-  }
-  res.set('Cache-Control', 'public, max-age=1800');
-  return res.redirect(302, '/api/og/storefront.jpg?v=4');
-});
-
-// Public category catalog payload for `/category/:slug` landing pages (no auth required, excludes internal codes)
-app.get('/api/public/categories/:slug', async (req, res) => {
-  await ensureSupabaseHydrated();
-  const categories = resolveCategories(shared.settings || {});
-  const hit = findCategoryBySlug(categories, String(req.params.slug || ''));
-  if (!hit) {
-    return res.status(404).set('Cache-Control', 'no-store').json({ ok: false, error: 'Category not found' });
-  }
-  const visibleGroups = ((shared.groups as any[]) || []).filter((g) => g && !g.hidden && Array.isArray(g.items));
-  const allProducts = visibleGroups.flatMap((g) => g.items.filter((it: any) => it && !it.hidden));
-  const ratings = summaryByProduct(shared.feedback || []);
-  const matched: Array<{ product: any; group: any; slug: string }> = [];
-  for (const g of visibleGroups) {
-    for (const it of g.items || []) {
-      if (!it || !it.id || it.hidden) continue;
-      if (hit.category.id !== 'new_arrivals' && !itemMatchesCategory(it, g, hit.category.id)) continue;
-      matched.push({ product: it, group: g, slug: resolveProductSlug(it, allProducts) });
-    }
-  }
-  const ordered =
-    hit.category.id === 'new_arrivals'
-      ? matched.sort((a, b) => Date.parse(String(b.product?.createdAt || 0)) - Date.parse(String(a.product?.createdAt || 0))).slice(0, 48)
-      : matched;
-
-  const products = prioritizePromotionalItems(
-    ordered.map(({ product, group, slug }) => {
-      const pub = buildPublicProductPayload({
-        product,
-        group,
-        canonicalSlug: slug,
-        settings: shared.settings
-      });
-      const rating = ratings[String(product.id)];
-      return {
-        ...pub,
-        ...(rating ? { ratingAvg: rating.avg, ratingCount: rating.count } : {})
-      };
-    }),
-    (p) => Boolean(p.onSale),
-    (p) => Boolean(p.isOutOfStock)
-  );
-
-  return res.set('Cache-Control', 'no-cache').json({
-    ok: true,
-    canonicalSlug: hit.canonicalSlug,
-    redirected: hit.needsRedirect,
-    category: {
-      id: hit.category.id,
-      name: hit.category.name,
-      slug: hit.canonicalSlug,
-      description: hit.category.description || '',
-      subcategories: hit.category.subcategories || []
-    },
-    categories: categories
-      .filter((c) => !c.hidden && !c.deleted)
-      .map((c) => ({ id: c.id, name: c.name, slug: categorySlugFor(c) })),
-    products,
-    shopName: String(shared.settings?.shopName || SHOP.shopName),
-    location: String(shared.settings?.location || ''),
-    whatsapp: String(shared.settings?.whatsapp || ''),
-    phone: String(shared.settings?.phone || ''),
-    email: cleanEmail(shared.settings?.email || ''),
-    deliveryFee: deliveryFeeOf(shared.settings),
-    deliveryMinDays: typeof shared.settings?.seo?.deliveryMinDays === 'number' ? shared.settings.seo.deliveryMinDays : 1,
-    deliveryMaxDays: typeof shared.settings?.seo?.deliveryMaxDays === 'number' ? shared.settings.seo.deliveryMaxDays : 4,
-    returnDays: typeof shared.settings?.seo?.returnDays === 'number' ? shared.settings.seo.returnDays : 7
-  });
-});
-
-// Owner Only: Live SEO Readiness & Catalog Audit endpoint
-app.get('/api/owner/seo/audit', requireRole('owner'), async (req, res) => {
-  await ensureSupabaseHydrated();
-  const origin = resolvePublicOrigin(req);
-  const appUrl = String(process.env.APP_URL || '').trim();
-  const reviewCountsByProduct = summaryByProduct(shared.feedback || []);
-  const report = auditStoreSeo({
-    groups: (shared.groups as any[]) || [],
-    settings: shared.settings,
-    origin,
-    appUrl,
-    reviewCountsByProduct
-  });
-  const categoriesCount = resolveCategories(shared.settings || {}).filter((c) => !c.hidden && !c.deleted).length;
-  res.setHeader('Cache-Control', 'no-store');
-  return res.json({
-    ok: true,
-    origin,
-    appUrl,
-    gscVerified: Boolean(resolveGoogleSiteVerification(shared.settings)),
-    categoriesCount,
-    endpoints: {
-      robots: `${origin}/robots.txt`,
-      llmsTxt: `${origin}/llms.txt`,
-      sitemap: `${origin}/sitemap.xml`,
-      shoppingFeed: `${origin}/feeds/google-shopping.xml`,
-      storefrontOg: `${origin}/api/og/storefront.jpg?v=4`
-    },
-    report
-  });
+registerPublicSeoRoutes(app, {
+  shared,
+  DATA_DIR,
+  IMG_DIR,
+  PUBLIC_ASSETS_ROOT,
+  getDurableRef: () => durableRef,
+  ensureSupabaseHydrated,
+  requireRole
 });
 
 // Mount Vite middleware in development (opsErrorHandler is attached after HTML/static routes inside startServer)
