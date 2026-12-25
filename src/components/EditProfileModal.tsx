@@ -129,7 +129,14 @@ export const EditProfileModal: React.FC = () => {
       syncDraftFromCustomer();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentCustomer, isEditProfileOpen]);
+  }, [isEditProfileOpen]);
+
+  useEffect(() => {
+    if (isEditProfileOpen) {
+      syncDraftFromCustomer();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentCustomer?.customerNumber]);
 
   useEffect(() => {
     if (!isEditProfileOpen) return;
