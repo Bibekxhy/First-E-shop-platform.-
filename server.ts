@@ -865,10 +865,25 @@ const injectBootDataIntoHtml = (html: string, req: express.Request): { html: str
         payload.gh = String(payload.gv);
       }
     }
+    let lcpPreloadTag = '';
+    for (const g of bootGroups) {
+      if (!g || !Array.isArray(g.items)) continue;
+      for (const it of g.items) {
+        if (!it || it.isOutOfStock) continue;
+        const firstImg = String(it.imageUrl || (Array.isArray(it.images) ? it.images[0] : '') || '').trim();
+        const m = /^\/api\/img\/([a-f0-9]{16,64}\.(?:jpe?g|png|webp|gif))$/i.exec(firstImg);
+        if (m) {
+          const href = `${IMG_CDN_BASE_URL || ''}/api/img/${m[1]}?w=320`;
+          lcpPreloadTag = `<link rel="preload" as="image" href="${escapeHtmlAttr(href)}" fetchpriority="high" />\n`;
+          break;
+        }
+      }
+      if (lcpPreloadTag) break;
+    }
     const safeJson = escapeJsonForScriptTag(JSON.stringify(payload));
     const scriptTag = `<script id="np-boot-data" type="application/json">${safeJson}</script>`;
     const nextHtml = html.includes('</head>')
-      ? html.replace('</head>', `${scriptTag}\n</head>`)
+      ? html.replace('</head>', `${lcpPreloadTag}${scriptTag}\n</head>`)
       : `${scriptTag}\n${html}`;
     return { html: nextHtml, authenticated: Boolean(session) };
   } catch {

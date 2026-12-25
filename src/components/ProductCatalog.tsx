@@ -1747,7 +1747,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
             <span className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-200">
               Categories
             </span>
-            <span className="text-[11px] text-slate-400 font-medium">
+            <span className="text-[11px] text-slate-600 dark:text-slate-400 font-medium">
               ({totalProductsCount} items)
             </span>
           </div>
@@ -2654,7 +2654,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
                         : columns === 3
                         ? 'py-1.5 px-1.5 sm:py-2 sm:px-2.5 text-[11px] sm:text-xs lg:py-2.5 lg:px-3 lg:text-sm'
                         : 'py-2 px-3 text-xs sm:text-sm'
-                    } bg-[#25D366] hover:bg-[#1ebe5a] active:scale-95 text-white font-bold rounded-xl flex items-center justify-center gap-1 sm:gap-1.5 shadow-xs transition-all cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-slate-900`}
+                    } bg-[#128C43] hover:bg-[#0F7537] active:scale-95 text-white font-bold rounded-xl flex items-center justify-center gap-1 sm:gap-1.5 shadow-xs transition-all cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-slate-900`}
                   >
                     <MessageCircle size={isCompact ? 12 : 14} className="shrink-0" aria-hidden="true" />
                     {isCompact ? (<><span className="lg:hidden">Chat</span><span className="hidden lg:inline">Chat on WhatsApp</span></>) : <span>Chat on WhatsApp</span>}
@@ -2991,7 +2991,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => void handleWhatsAppClick(e, outOfStockToast.waOpts)}
-              className="py-1 px-2.5 rounded-lg bg-[#25D366] hover:bg-[#1ebe5a] text-white text-xs font-bold transition-transform active:scale-95 flex items-center gap-1"
+              className="py-1 px-2.5 rounded-lg bg-[#128C43] hover:bg-[#0F7537] text-white text-xs font-bold transition-transform active:scale-95 flex items-center gap-1"
             >
               <MessageCircle size={13} />
               <span>WhatsApp</span>

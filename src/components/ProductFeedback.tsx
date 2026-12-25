@@ -125,10 +125,10 @@ export const ProductRatingLine: React.FC<{
 }> = ({ productId, summary, compact, canRate = false, myRating, onOpen }) => {
   const s = summary[productId];
   const label = s
-    ? `${s.avg.toFixed(1)} stars from ${s.count} ${s.count === 1 ? 'review' : 'reviews'}. Open reviews`
+    ? `${s.avg.toFixed(1)} (${s.count})${canRate && !myRating && !compact ? ' · Rate' : ''} — ${s.count === 1 ? '1 review' : `${s.count} reviews`}. Open reviews`
     : canRate
-      ? 'Delivered order ready to rate. Open reviews'
-      : 'No reviews yet. Open reviews';
+      ? `${compact ? 'Rate' : 'Rate product'}. Delivered order ready to rate. Open reviews`
+      : `${compact ? 'Reviews' : 'No reviews'}. Open reviews`;
 
   return (
     <button
@@ -142,7 +142,7 @@ export const ProductRatingLine: React.FC<{
         <>
           <Star size={compact ? 11 : 13} className="fill-amber-400 text-amber-400 shrink-0" />
           <span className="tabular-nums font-bold text-slate-900 dark:text-white">{s.avg.toFixed(1)}</span>
-          <span className="tabular-nums text-slate-500 dark:text-slate-400">({s.count})</span>
+          <span className="tabular-nums text-slate-600 dark:text-slate-400">({s.count})</span>
           {canRate && !myRating && !compact && (
             <span className="text-amber-700 dark:text-amber-300 font-bold">· Rate</span>
           )}
@@ -154,8 +154,8 @@ export const ProductRatingLine: React.FC<{
         </>
       ) : (
         <>
-          <Star size={compact ? 11 : 13} className="text-slate-300 dark:text-slate-600 shrink-0" />
-          <span className="text-slate-400 dark:text-slate-500">{compact ? 'Reviews' : 'No reviews'}</span>
+          <Star size={compact ? 11 : 13} className="text-slate-400 dark:text-slate-500 shrink-0" />
+          <span className="text-slate-600 dark:text-slate-400">{compact ? 'Reviews' : 'No reviews'}</span>
         </>
       )}
     </button>
