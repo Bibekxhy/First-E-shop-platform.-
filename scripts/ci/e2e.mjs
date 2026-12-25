@@ -450,7 +450,8 @@ async function browserChecks() {
     await page.fill('input[placeholder="Enter mobile number or email"]', phone);
     await page.fill('input[aria-label="Password *"]', 'Shop@5829!');
     await page.locator('button[type=submit]:has-text("Sign In")').first().click(); await page.waitForTimeout(1200);
-    ck('browser: the OLD password is refused after the change', (await txt()).includes('Incorrect password / PIN'));
+    const oldPwTxt = await txt();
+    ck('browser: the OLD password is refused after the change', (await page.locator('button[aria-label="Customer Profile"]').count()) === 0 && /Invalid login details|Incorrect password/i.test(oldPwTxt), oldPwTxt.slice(0, 180));
     await page.fill('input[aria-label="Password *"]', 'Trend#3917');
     await page.locator('button[type=submit]:has-text("Sign In")').first().click();
     await page.locator('button[aria-label="Customer Profile"]').first().waitFor({ timeout: 15000 });
