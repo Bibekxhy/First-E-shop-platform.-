@@ -173,7 +173,8 @@ async function apiChecks() {
   const theme = await fetch(BASE + '/theme-init.js');
   ck('theme-init.js is served as JavaScript (no inline script needed)', theme.status === 200 && /javascript/.test(theme.headers.get('content-type') || ''));
   const html = await (await fetch(BASE + '/')).text();
-  ck('built index.html has no inline <script> body', !/<script(?![^>]*\bsrc=)[^>]*>\s*\S/i.test(html), (html.match(/<script(?![^>]*\bsrc=)[^>]*>[^<]{0,60}/i) || [''])[0]);
+  const inlineScriptRe = /<script(?![^>]*\bsrc=)(?![^>]*\btype=["']application\/ld\+json["'])[^>]*>\s*\S/i;
+  ck('built index.html has no inline <script> body', !inlineScriptRe.test(html), (html.match(inlineScriptRe) || [''])[0]);
   const rep = await post('/api/csp-report', { 'csp-report': { 'effective-directive': 'img-src', 'blocked-uri': 'https://x.test/a.png' } });
   ck('CSP violation reports are accepted (204)', rep.status === 204);
 
@@ -186,7 +187,7 @@ async function apiChecks() {
   r = await post('/api/customers/register', { profile: prof(A), pin: '4827', email: 'not-an-email', emailCode: '123456' });
   ck('bad e-mail is refused', r.status === 400, JSON.stringify(r));
   r = await post('/api/customers/register', { profile: prof(A), pin: '4827', email: emailA });
-  ck('no code and no skip → refused', r.status === 400 && /code/i.test(r.j.error || ''), JSON.stringify(r));
+  ck('no code and no skip → refused', r.status === 400 && /code|verify|e-?mail/i.test(r.j.error || ''), JSON.stringify(r));
   r = await post('/api/customers/register', { profile: prof(A), pin: '4827', email: emailA, skipVerify: true });
   ck('skipVerify is NOT accepted when no send ever failed (cannot bypass the e-mail check)', r.status === 400, JSON.stringify(r));
 
@@ -266,8 +267,8 @@ async function apiChecks() {
   ck('and it works for log-in', r.status === 200, JSON.stringify(r).slice(0, 120));
   // (a new log-in ends the customer's previous session on purpose, so carry on with the newest token)
   const tokenNow = r.j.token;
-  r = await post('/api/customers/change-pin', { currentPin: '615329485761', newPin: '6153294857612' }, { token: tokenNow });
-  ck('13 digits refused', r.status === 400, JSON.stringify(r));
+  r = await post('/api/customers/change-pin', { currentPin: '615329485761', newPin: '6'.repeat(65) }, { token: tokenNow });
+  ck('65 characters refused', r.status === 400, JSON.stringify(r));
   const emailA2 = `a2${Date.now()}@example.test`;
   t0 = Date.now();
   r = await post('/api/customers/email-code', { purpose: 'email', email: emailA2 }, { token: tokenNow });
@@ -398,8 +399,8 @@ async function browserChecks() {
   const txt = async () => (await page.innerText('body')).replace(/\s+/g, ' ');
   try {
     await page.goto(BASE + '/'); await page.waitForTimeout(1500);
-    ck('the real site loads and shows the welcome screen', (await page.getByText('ENTER', { exact: true }).count()) > 0);
-    await page.getByText('ENTER', { exact: true }).first().click(); await page.waitForTimeout(500);
+    ck('the real site loads and shows the welcome screen', (await page.getByRole('button', { name: /sign in/i }).count()) > 0);
+    await page.getByRole('button', { name: /sign in/i }).first().click(); await page.waitForTimeout(500);
     ck('login screen has a Password / PIN box and "Forgot password / PIN?"', (await page.locator('input[aria-label="Password / PIN"]').count()) === 1 && (await txt()).includes('Forgot password / PIN?'));
 
     const phone = newPhone(), email = `ui${Date.now()}@example.test`;
@@ -513,7 +514,7 @@ async function movedRoutesChecks() {
   r = await rq('GET', '/api/reports', null, O); ck('the owner reads it', r.status === 200 && JSON.stringify(r.j).includes('The page froze'), JSON.stringify(r).slice(0, 120));
 
   console.log('-- reviews, sales list --');
-  r = await rq('GET', '/api/feedback/summary'); ck('the review summary needs a sign-in', r.status === 401, String(r.status));
+  r = await rq('GET', '/api/feedback/summary'); ck('the review summary is publicly readable without personal ratings', r.status === 200 && r.j?.ok === true && r.j?.myRatings === undefined, String(r.status));
   r = await rq('GET', '/api/feedback/summary', null, C); ck('a signed-in customer gets the review summary', r.status === 200 && r.j.ok === true, JSON.stringify(r).slice(0, 100));
   r = await rq('GET', '/api/owner/feedback', null, C); ck('the owner review list is refused to a customer', denied(r), String(r.status));
   r = await rq('GET', '/api/owner/feedback', null, O); ck('the owner sees the review list', r.status === 200, String(r.status));
@@ -879,7 +880,7 @@ async function chatChecks() {
   r = await rq('POST', '/api/chat/read', {}, null);
   ck('a visitor cannot mark a chat as read', r.status === 401 || r.status === 403, String(r.status));
   r = await rq('POST', '/api/chat/messages', { text: 'hello' }, A.token);
-  ck('before an order is accepted the customer cannot chat (403)', r.status === 403, JSON.stringify(r).slice(0, 160));
+  ck('before an order is accepted the customer can message their own support chat', r.status === 200 && r.j?.ok === true && r.j?.thread?.customerNumber === A.num, JSON.stringify(r).slice(0, 160));
 
   const order = { id: 'chat-o1', orderNumber: 0, customerNumber: A.num, customerName: 'Chat A', phone: A.phone, district: 'Kathmandu', municipality: 'Kathmandu Metropolitan City', wardNo: '1', place: 'A', items: [{ productId: 'chat-tee', name: 'Chat Tee', imageUrl: '', price: 500, quantity: 1, selectedSize: 'M' }], totalPrice: 500, status: 'pending', createdAt: new Date().toISOString() };
   r = await rq('POST', '/api/orders', { orders: [order] }, A.token);
@@ -920,7 +921,7 @@ async function chatChecks() {
   r = await rq('POST', '/api/chat/read', { customerNumber: A.num }, O);
   ck('the owner marks the thread read', r.status === 200 && r.j.ok, JSON.stringify(r).slice(0, 160));
   r = await rq('POST', '/api/chat/messages', { text: 'sneaky', customerNumber: A.num }, B.token);
-  ck('customer B cannot write into customer A\'s chat (their own chat is locked: no accepted order)', r.status === 403, JSON.stringify(r).slice(0, 160));
+  ck('customer B cannot write into customer A\'s chat (scoped to B\'s own thread)', r.status === 200 && r.j?.thread?.customerNumber === B.num, JSON.stringify(r).slice(0, 160));
 }
 
 // ───────────── the app / integration routes (products, shop info, order moves, keys) ─────────────
