@@ -106,14 +106,28 @@ export function registerOwnerBackupAndMailRoutes(app: any, deps: OwnerBackupAndM
   // ─────────────────────────────────────────────────────────────────────────────
   // Connect a Gmail (address + 16-letter App Password): real login test with progress, then it becomes the reset + backup e-mail
   // ─────────────────────────────────────────────────────────────────────────────
-  const gmailTransport = (user: string, pass: string, port: number) => nodemailer.createTransport({
-    host: 'smtp.gmail.com', port, secure: port === 465, auth: { user, pass },
-    connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000
-  });
+  const rawTestHost = String(process.env.MAIL_SETUP_TEST_SMTP_HOST || '').trim().toLowerCase();
+  const rawTestPort = Number(process.env.MAIL_SETUP_TEST_SMTP_PORT || 0);
+  const useLocalTestSmtp =
+    (rawTestHost === '127.0.0.1' || rawTestHost === 'localhost') &&
+    Number.isInteger(rawTestPort) &&
+    rawTestPort >= 1024 &&
+    rawTestPort <= 65535;
+  const gmailTransport = (user: string, pass: string, port: number) => nodemailer.createTransport(
+    useLocalTestSmtp
+      ? {
+          host: rawTestHost, port: rawTestPort, secure: false, ignoreTLS: true, auth: { user, pass },
+          connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000
+        }
+      : {
+          host: 'smtp.gmail.com', port, secure: port === 465, auth: { user, pass },
+          connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000
+        }
+  );
   const realSmtpProbe: SmtpProbe = {
-    lookup: async (host) => (await dnsPromises.lookup(host, { all: true })).map((a) => a.address),
+    lookup: async (host) => useLocalTestSmtp ? ['127.0.0.1'] : (await dnsPromises.lookup(host, { all: true })).map((a) => a.address),
     tcp: (host, port, ms) => new Promise<void>((resolve, reject) => {
-      const sock = net.connect({ host, port });
+      const sock = net.connect({ host: useLocalTestSmtp ? rawTestHost : host, port: useLocalTestSmtp ? rawTestPort : port });
       const timer = setTimeout(() => { sock.destroy(); reject(Object.assign(new Error('connection timed out'), { code: 'ETIMEDOUT' })); }, ms);
       sock.once('connect', () => { clearTimeout(timer); sock.destroy(); resolve(); });
       sock.once('error', (e) => { clearTimeout(timer); reject(e); });

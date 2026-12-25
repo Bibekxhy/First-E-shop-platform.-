@@ -36,6 +36,10 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Build the site (the real server serves it)
         run: npm run build
+      - name: Install a test browser (for rehearsal_refresh)
+        run: |
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
       - name: Run every rehearsal
         env:
           PATTERN: ${{ github.event.inputs.pattern }}
