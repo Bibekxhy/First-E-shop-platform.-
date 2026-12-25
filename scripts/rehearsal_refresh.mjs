@@ -61,17 +61,18 @@ try {
   const login = async (role, id, password) => (await call('POST', '/api/auth/login', { role, id, password })).j?.token;
   const seedTok = await login('owner', 'owner', 'ownerpass1');
   // Seed enough products so Owner Hub and Customer Shop are taller than the mobile viewport and scroll position is meaningful
-  const items = Array.from({ length: 16 }, (_, i) => ({
+  const TINY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const items = Array.from({ length: 24 }, (_, i) => ({
     id: `rp-${i + 1}`,
     name: `Refresh Item ${i + 1}`,
     price: 999 + i * 50,
-    category: 'shirt',
+    category: 'men',
     gender: 'men',
     availableSizes: ['M', 'L'],
-    imageUrl: '',
-    images: []
+    imageUrl: TINY_PNG,
+    images: [TINY_PNG]
   }));
-  await call('PUT', '/api/groups', { groups: [{ id: 'rg-1', name: 'Refresh Catalog', category: 'shirt', gender: 'men', items }] }, seedTok);
+  await call('PUT', '/api/groups', { groups: [{ id: 'rg-1', name: 'Refresh Catalog', category: 'men', gender: 'men', items }] }, seedTok);
   await call('POST', '/api/auth/logout', {}, seedTok);
 
   const custPhone = '9800000055';
@@ -139,11 +140,12 @@ try {
     const ownerY = await page.evaluate(() => window.scrollY);
     ok(Math.abs(ownerY - 450) < 80, `owner: scroll position is kept after a refresh (y=${Math.round(ownerY)})`);
 
-    ok((await page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('np_view_')).length)) > 0, 'the view spot is saved while signed in');
+    const ownerViewKeys = () => page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('np_view_own_') || k === 'np_view_scroll_owner'));
+    ok((await ownerViewKeys()).length > 0, 'the owner view spot is saved while signed in');
     await ctx.request.post(B + '/api/auth/logout', { headers: { Origin: B } });
     await page.reload(); await page.waitForTimeout(2200);
     ok((await page.locator('button[aria-label="Owner Profile"]').count()) === 0, 'after logout a refresh does not open the Owner Hub');
-    ok((await page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('np_view_')).length)) === 0, 'the saved view spot is forgotten after logout');
+    ok((await ownerViewKeys()).length === 0, 'the saved owner view spot is forgotten after logout');
     await ctx.close();
   }
 
