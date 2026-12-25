@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import {
   publicProductShareUrl,
@@ -96,7 +98,21 @@ try {
     size: 'L'
   });
   assert.equal(openRes, 'opened_text', 'openProductWhatsApp falls back to opened_text without crashing');
-  console.log('✅ All WhatsApp image sharing & OG link assertions passed!');
+
+  // 4. Verify Send Photo + WhatsAppPhotoToast consistency across all 5 product surfaces
+  const read = (rel: string) => fs.readFileSync(path.resolve(rel), 'utf8');
+  const catalogSrc = read('src/components/ProductCatalog.tsx');
+  assert.ok(catalogSrc.includes('WhatsAppPhotoToast') && catalogSrc.includes('card-menu-send-photo-btn') && catalogSrc.includes('prewarmProductImage'), 'ProductCatalog must wire WhatsAppPhotoToast, card menu Send Photo, and prewarmProductImage');
+  const pfvSrc = read('src/components/ProductFullViewModal.tsx');
+  assert.ok(pfvSrc.includes('pfv-send-photo-btn') && pfvSrc.includes('sendOrSaveProductPhoto') && pfvSrc.includes('prewarmProductImage'), 'ProductFullViewModal must wire Send Photo and prewarmProductImage');
+  const comboSrc = read('src/components/ComboDetailModal.tsx');
+  assert.ok(comboSrc.includes('WhatsAppPhotoToast') && comboSrc.includes('combo-send-photo-btn') && comboSrc.includes('prewarmProductImage'), 'ComboDetailModal must wire WhatsAppPhotoToast, Send Photo, and prewarmProductImage');
+  const favSrc = read('src/components/FavouriteProductOverlay.tsx');
+  assert.ok(favSrc.includes('WhatsAppPhotoToast') && favSrc.includes('fav-send-photo-btn') && favSrc.includes('prewarmProductImage'), 'FavouriteProductOverlay must wire WhatsAppPhotoToast, Send Photo, and prewarmProductImage');
+  const sharedSrc = read('src/components/SharedProductView.tsx');
+  assert.ok(sharedSrc.includes('WhatsAppPhotoToast') && sharedSrc.includes('shared-product-send-photo-btn') && sharedSrc.includes('prewarmProductImage'), 'SharedProductView must wire WhatsAppPhotoToast, Send Photo, and prewarmProductImage');
+
+  console.log('✅ All WhatsApp image sharing & cross-surface Send Photo assertions passed!');
 })().catch((err) => {
   console.error(err);
   process.exit(1);

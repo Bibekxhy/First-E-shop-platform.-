@@ -1,11 +1,13 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, ShoppingCart, MessageCircle } from 'lucide-react';
+import { X, ShoppingCart, MessageCircle, Share2 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { itemCategoryId, defaultSizesFor } from '../data/categories';
-import { productWhatsAppLink, openProductWhatsApp } from '../utils/whatsapp';
+import { productWhatsAppLink, openProductWhatsApp, prewarmProductImage, type ProductWhatsAppOptions } from '../utils/whatsapp';
 import { isCombo } from '../utils/combo';
 import { ComboDetailModal } from './ComboDetailModal';
+import { WhatsAppPhotoToast, sendOrSaveProductPhoto, type WhatsAppPhotoToastState } from './WhatsAppPhotoToast';
+import { pushCraftToast } from '../utils/craftMotion';
 import type { ProductItem } from '../types/store';
 
 /** 4:5 product card shown from the favourites list: same order options as the shop, no 3-dot menu. */
@@ -13,16 +15,49 @@ export const FavouriteProductOverlay: React.FC<{ item: ProductItem; onClose: () 
   const { settings, currentCustomer, getPriceInfo, getEffectivePrice, setOrderTargetItem } = useStore();
   const sizes = item.availableSizes && item.availableSizes.length > 0 ? item.availableSizes : defaultSizesFor(itemCategoryId(item));
   const [size, setSize] = useState<string>(sizes[0] || 'Free Size');
-  const [waNote, setWaNote] = useState<string | null>(null);
+  const [waPhotoToast, setWaPhotoToast] = useState<WhatsAppPhotoToastState | null>(null);
+  const [sendingPhoto, setSendingPhoto] = useState(false);
+  const dismissWaToast = useCallback(() => setWaPhotoToast(null), []);
+  const image = (item.imageUrl && item.imageUrl.trim()) || (Array.isArray(item.images) && item.images[0]) || '';
+
+  useEffect(() => {
+    if (image) prewarmProductImage(image);
+  }, [image]);
+
   if (isCombo(item)) {
     return <ComboDetailModal product={item} onClose={onClose} />;
   }
   const info = getPriceInfo(item); // live: follows any price change or sale
-  const image = (item.imageUrl && item.imageUrl.trim()) || (Array.isArray(item.images) && item.images[0]) || '';
+
+  const waOpts: ProductWhatsAppOptions = {
+    settings,
+    product: item,
+    price: getEffectivePrice(item.price, item),
+    size,
+    customerName: currentCustomer?.name,
+    selectedImageUrl: image
+  };
 
   const order = () => {
     onOrder(); // closes this card and the menu first so the order window is on top
     setOrderTargetItem({ ...item, imageUrl: image, selectedImageUrl: image, selectedSize: size });
+  };
+
+  const handleSendPhoto = async () => {
+    if (sendingPhoto) return;
+    setSendingPhoto(true);
+    try {
+      const outcome = await sendOrSaveProductPhoto(waOpts);
+      if (outcome === 'shared') {
+        pushCraftToast({ title: 'Photo sent', message: 'Selected image attached via share sheet.', tone: 'success', durationMs: 2800 });
+      } else if (outcome === 'saved') {
+        pushCraftToast({ title: 'Photo saved', message: 'Attach the saved image in WhatsApp — no screenshot needed.', tone: 'success', durationMs: 3600 });
+      } else if (outcome === 'failed') {
+        pushCraftToast({ title: 'Could not save photo', message: 'Please try again.', tone: 'error', durationMs: 3000 });
+      }
+    } finally {
+      setSendingPhoto(false);
+    }
   };
 
   return createPortal(
@@ -70,51 +105,38 @@ export const FavouriteProductOverlay: React.FC<{ item: ProductItem; onClose: () 
               </button>
             ))}
           </div>
-          <div className="grid grid-cols-2 gap-2 pt-0.5">
-            <button type="button" onClick={order} className="py-2 bg-[#1d6eed] hover:bg-[#1558c7] active:scale-95 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer">
+          <div className="flex items-center gap-2 pt-0.5">
+            <button type="button" onClick={order} className="flex-1 py-2 bg-[#1d6eed] hover:bg-[#1558c7] active:scale-95 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer">
               <ShoppingCart size={14} /> Order
             </button>
             <a
-              href={productWhatsAppLink({
-                settings,
-                product: item,
-                price: getEffectivePrice(item.price, item),
-                size,
-                customerName: currentCustomer?.name,
-                selectedImageUrl: image
-              })}
+              href={productWhatsAppLink(waOpts)}
               target="_blank"
               rel="noopener noreferrer"
               onClick={async (e) => {
                 e.preventDefault();
-                const res = await openProductWhatsApp({
-                  settings,
-                  product: item,
-                  price: getEffectivePrice(item.price, item),
-                  size,
-                  customerName: currentCustomer?.name,
-                  selectedImageUrl: image
-                });
-                if (res === 'opened_with_copied_image') {
-                  setWaNote('Selected photo copied — paste it right in WhatsApp chat!');
-                  window.setTimeout(() => setWaNote(null), 3500);
-                } else {
-                  setWaNote('WhatsApp opened — product link included for preview.');
-                  window.setTimeout(() => setWaNote(null), 3800);
-                }
+                const res = await openProductWhatsApp(waOpts);
+                setWaPhotoToast({ result: res, waOpts, id: Date.now() });
               }}
-              className="py-2 bg-[#25D366] hover:bg-[#1ebe5a] active:scale-95 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+              className="flex-1 py-2 bg-[#25D366] hover:bg-[#1ebe5a] active:scale-95 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <MessageCircle size={14} /> WhatsApp
             </a>
+            <button
+              type="button"
+              onClick={() => void handleSendPhoto()}
+              disabled={sendingPhoto}
+              data-testid="fav-send-photo-btn"
+              title="Send or save the selected product photo (no screenshot needed)"
+              aria-label="Send selected product photo"
+              className="shrink-0 p-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+            >
+              <Share2 size={14} />
+            </button>
           </div>
         </div>
       </div>
-      {waNote && (
-        <div role="status" className="fixed left-1/2 -translate-x-1/2 bottom-6 z-[95] px-4 py-2 rounded-full bg-slate-900 text-white text-xs font-bold shadow-xl">
-          {waNote}
-        </div>
-      )}
+      <WhatsAppPhotoToast toast={waPhotoToast} onDismiss={dismissWaToast} bottomClassName="bottom-6" zIndexClassName="z-[95]" />
     </div>,
     document.body
   );

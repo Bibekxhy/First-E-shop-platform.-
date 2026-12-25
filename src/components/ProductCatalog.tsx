@@ -54,7 +54,8 @@ import { ApparelCategory, GenderMode, ProductGroup, ProductItem } from '../types
 import { itemCategoryId, itemMatchesCategory, itemMatchesSubcategory, defaultSizesFor, defaultSubId, getCategoryById } from '../data/categories';
 import { CategoryArt } from './CategoryArt';
 import { matchesSearch } from '../utils/search';
-import { productWhatsAppLink, openProductWhatsApp, type ProductWhatsAppOptions } from '../utils/whatsapp';
+import { productWhatsAppLink, openProductWhatsApp, prewarmProductImage, type ProductWhatsAppOptions } from '../utils/whatsapp';
+import { WhatsAppPhotoToast, sendOrSaveProductPhoto, type WhatsAppPhotoToastState } from './WhatsAppPhotoToast';
 import { shareProduct } from '../utils/shareProduct';
 import { resolveProductSizeChart } from '../utils/sizeChart';
 import { matchesProductCode } from '../utils/productCode';
@@ -158,6 +159,8 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
   // 3-dot menu on a product card (fixed-positioned and clamped so it never goes off screen)
   const [chartFor, setChartFor] = useState<ProductItem | null>(null);
   const [shareNote, setShareNote] = useState<string | null>(null);
+  const [waPhotoToast, setWaPhotoToast] = useState<WhatsAppPhotoToastState | null>(null);
+  const dismissWaPhotoToast = useCallback(() => setWaPhotoToast(null), []);
   // skeleton only while the first fetch is out; if the server never answers (offline) it stops after 8 seconds
   const [skelExpired, setSkelExpired] = useState(false);
   useEffect(() => { if (!catalogLoading) return; const t = window.setTimeout(() => setSkelExpired(true), 8000); return () => window.clearTimeout(t); }, [catalogLoading]);
@@ -1487,13 +1490,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
   const handleWhatsAppClick = async (e: React.MouseEvent, waOpts: ProductWhatsAppOptions) => {
     e.preventDefault();
     const res = await openProductWhatsApp(waOpts);
-    if (res === 'opened_with_copied_image') {
-      setShareNote('Selected photo copied — paste it right in WhatsApp chat!');
-      window.setTimeout(() => setShareNote(null), 3500);
-    } else {
-      setShareNote('WhatsApp opened — product link included. Use "Send Photo" inside the product to attach the image directly.');
-      window.setTimeout(() => setShareNote(null), 4500);
-    }
+    setWaPhotoToast({ result: res, waOpts, id: Date.now() });
   };
 
   const handleAddToCart = (item: ProductItem, specificImageUrl?: string) => {
@@ -2618,6 +2615,22 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
                     })}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onPointerEnter={() => {
+                      const img =
+                        cardActiveImagesRef.current[item.id] ||
+                        item.selectedImageUrl ||
+                        item.imageUrl ||
+                        (Array.isArray(item.images) ? item.images[0] : '');
+                      if (img) prewarmProductImage(img);
+                    }}
+                    onFocus={() => {
+                      const img =
+                        cardActiveImagesRef.current[item.id] ||
+                        item.selectedImageUrl ||
+                        item.imageUrl ||
+                        (Array.isArray(item.images) ? item.images[0] : '');
+                      if (img) prewarmProductImage(img);
+                    }}
                     onClick={(e) => {
                       const selectedImg =
                         cardActiveImagesRef.current[item.id] ||
@@ -2746,6 +2759,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
       {shareNote && (
         <div role="status" className="fixed left-1/2 -translate-x-1/2 bottom-24 z-[70] px-4 py-2 rounded-full bg-slate-900 text-white text-xs font-bold shadow-xl">{shareNote}</div>
       )}
+      <WhatsAppPhotoToast toast={waPhotoToast} onDismiss={dismissWaPhotoToast} bottomClassName="bottom-24" zIndexClassName="z-[72]" />
 
       {cardMenu && (() => {
         const target = allDisplayItems.find((x) => x.item.id === cardMenu.id)?.item;
@@ -2812,6 +2826,38 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
             >
               <Share2 size={16} className="text-slate-400 shrink-0" />
               <span>Share</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="card-menu-send-photo-btn"
+              onClick={async () => {
+                setCardMenu(null);
+                cardMenuTriggerRef.current = null;
+                const selectedImg =
+                  cardActiveImagesRef.current[target.id] ||
+                  target.selectedImageUrl ||
+                  target.imageUrl ||
+                  (Array.isArray(target.images) ? target.images[0] : '');
+                const outcome = await sendOrSaveProductPhoto({
+                  settings,
+                  product: target,
+                  price: getEffectivePrice(target.price, target),
+                  size: selectedItemSizes[target.id] || undefined,
+                  customerName: isSignedInCustomerShop ? currentCustomer?.name : undefined,
+                  isOutOfStock: Boolean(target.isOutOfStock),
+                  selectedImageUrl: selectedImg
+                });
+                if (outcome === 'shared') setShareNote('Photo sent via share sheet!');
+                else if (outcome === 'saved') setShareNote('Photo saved — attach it in WhatsApp (no screenshot needed).');
+                else if (outcome === 'failed') setShareNote('Could not load photo. Please try again.');
+                else return;
+                window.setTimeout(() => setShareNote(null), 3200);
+              }}
+              className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 cursor-pointer"
+            >
+              <MessageCircle size={16} className="text-[#25D366] shrink-0" />
+              <span>Send Photo</span>
             </button>
           </div>
         );

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ChevronLeft,
@@ -32,7 +32,8 @@ import {
   shareProduct,
   syncProductDocumentHead
 } from '../utils/shareProduct';
-import { openProductWhatsApp, productWhatsAppLink, type ProductWhatsAppOptions } from '../utils/whatsapp';
+import { openProductWhatsApp, prewarmProductImage, productWhatsAppLink, type ProductWhatsAppOptions } from '../utils/whatsapp';
+import { WhatsAppPhotoToast, sendOrSaveProductPhoto, type WhatsAppPhotoToastState } from './WhatsAppPhotoToast';
 import { pushCraftToast } from '../utils/craftMotion';
 import { resolveProductSizeChart } from '../utils/sizeChart';
 import { SizeChartModal } from './SizeChartModal';
@@ -363,7 +364,15 @@ export const SharedProductView: React.FC = () => {
     window.setTimeout(() => setShareNote(null), 2600);
   };
 
+  const [waPhotoToast, setWaPhotoToast] = useState<WhatsAppPhotoToastState | null>(null);
+  const [sendingPhoto, setSendingPhoto] = useState(false);
+  const dismissWaToast = useCallback(() => setWaPhotoToast(null), []);
+
   const currentImg = galleryImages[activeImageIdx] || galleryImages[0] || '';
+  useEffect(() => {
+    if (currentImg) prewarmProductImage(currentImg);
+  }, [currentImg]);
+
   const sizeChart = product
     ? resolveProductSizeChart(product, getCategoryById(itemCategoryId(product))?.name)
     : null;
@@ -378,6 +387,23 @@ export const SharedProductView: React.FC = () => {
         selectedImageUrl: currentImg
       }
     : null;
+
+  const handleSendPhoto = async () => {
+    if (!waOpts || sendingPhoto) return;
+    setSendingPhoto(true);
+    try {
+      const outcome = await sendOrSaveProductPhoto(waOpts);
+      if (outcome === 'shared') {
+        pushCraftToast({ title: 'Photo sent', message: 'Selected image attached via share sheet.', tone: 'success', durationMs: 2800 });
+      } else if (outcome === 'saved') {
+        pushCraftToast({ title: 'Photo saved', message: 'Attach the saved image in WhatsApp — no screenshot needed.', tone: 'success', durationMs: 3600 });
+      } else if (outcome === 'failed') {
+        pushCraftToast({ title: 'Could not save photo', message: 'Please try again.', tone: 'error', durationMs: 3000 });
+      }
+    } finally {
+      setSendingPhoto(false);
+    }
+  };
 
   return (
     <div
@@ -713,24 +739,34 @@ export const SharedProductView: React.FC = () => {
                 )}
 
                 {waOpts && (
-                  <a
-                    href={productWhatsAppLink(waOpts)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={async (e) => {
-                      e.preventDefault();
-                      const res = await openProductWhatsApp(waOpts);
-                      pushCraftToast(
-                        res === 'opened_with_copied_image'
-                          ? { title: 'Photo copied', message: 'Paste it right in WhatsApp chat (Ctrl+V / Paste).', tone: 'success', durationMs: 3600 }
-                          : { title: 'WhatsApp opened', message: 'Product link included for preview.', tone: 'info', durationMs: 3800 }
-                      );
-                    }}
-                    className="w-full py-3 px-5 rounded-2xl bg-[#25D366] hover:bg-[#1ebe5a] active:scale-[0.99] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer"
-                  >
-                    <MessageCircle size={17} />
-                    <span>{product.isOutOfStock ? 'Ask on WhatsApp' : 'Chat on WhatsApp'}</span>
-                  </a>
+                  <div className="flex items-center gap-2">
+                    <a
+                      href={productWhatsAppLink(waOpts)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={async (e) => {
+                        e.preventDefault();
+                        const res = await openProductWhatsApp(waOpts);
+                        setWaPhotoToast({ result: res, waOpts, id: Date.now() });
+                      }}
+                      className="flex-1 py-3 px-4 rounded-2xl bg-[#25D366] hover:bg-[#1ebe5a] active:scale-[0.99] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer"
+                    >
+                      <MessageCircle size={17} />
+                      <span>{product.isOutOfStock ? 'Ask on WhatsApp' : 'Chat on WhatsApp'}</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => void handleSendPhoto()}
+                      disabled={sendingPhoto}
+                      data-testid="shared-product-send-photo-btn"
+                      title="Send or save the selected product photo (no screenshot needed)"
+                      aria-label="Send selected product photo"
+                      className="shrink-0 py-3 px-3.5 rounded-2xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all cursor-pointer disabled:opacity-60"
+                    >
+                      <Share2 size={15} />
+                      <span>{sendingPhoto ? 'Sending…' : 'Send Photo'}</span>
+                    </button>
+                  </div>
                 )}
 
                 <button
@@ -853,6 +889,7 @@ export const SharedProductView: React.FC = () => {
           onClose={() => setShowChart(false)}
         />
       )}
+      <WhatsAppPhotoToast toast={waPhotoToast} onDismiss={dismissWaToast} bottomClassName="bottom-6" zIndexClassName="z-[95]" />
     </div>
   );
 };

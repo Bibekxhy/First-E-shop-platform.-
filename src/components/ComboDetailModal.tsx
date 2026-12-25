@@ -24,7 +24,8 @@ import {
 import { useStore } from '../context/StoreContext';
 import { useFavourites } from '../hooks/useFavourites';
 import { useLongPress } from '../hooks/useLongPress';
-import { productWhatsAppLink, openProductWhatsApp } from '../utils/whatsapp';
+import { productWhatsAppLink, openProductWhatsApp, prewarmProductImage, type ProductWhatsAppOptions } from '../utils/whatsapp';
+import { WhatsAppPhotoToast, sendOrSaveProductPhoto, type WhatsAppPhotoToastState } from './WhatsAppPhotoToast';
 import { shareProduct } from '../utils/shareProduct';
 import { CompressingReader } from '../utils/image';
 import { comboTotal, MAX_COMBO_PARTS } from '../utils/combo';
@@ -97,7 +98,9 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
   const [mainAngleIdx, setMainAngleIdx] = useState(0);
   const [busyOwnerAction, setBusyOwnerAction] = useState(false);
   const [pendingParts, setPendingParts] = useState<PendingPartDraft[]>([]);
-  const [waPhotoNote, setWaPhotoNote] = useState<string | null>(null);
+  const [waPhotoToast, setWaPhotoToast] = useState<WhatsAppPhotoToastState | null>(null);
+  const [sendingPhoto, setSendingPhoto] = useState(false);
+  const dismissWaToast = useCallback(() => setWaPhotoToast(null), []);
   const [showManagePieces, setShowManagePieces] = useState(false);
   const [pickMultipleMode, setPickMultipleMode] = useState(false);
   const [pickedPartIds, setPickedPartIds] = useState<string[]>([]);
@@ -258,6 +261,27 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
     ? `${liveProduct.name} (${partName})`
     : liveProduct.name;
   const waDisplayPrice = pickMultipleMode && pickedCount > 0 ? displayPriceInfo.price : activePriceInfo.price;
+
+  useEffect(() => {
+    if (activeImageUrl) prewarmProductImage(activeImageUrl);
+  }, [activeImageUrl]);
+
+  const handleSendComboPhoto = async (waOpts: ProductWhatsAppOptions) => {
+    if (sendingPhoto) return;
+    setSendingPhoto(true);
+    try {
+      const outcome = await sendOrSaveProductPhoto(waOpts);
+      if (outcome === 'shared') {
+        pushCraftToast({ title: 'Photo sent', message: 'Selected image attached via share sheet.', tone: 'success', durationMs: 2800 });
+      } else if (outcome === 'saved') {
+        pushCraftToast({ title: 'Photo saved', message: 'Attach the saved image in WhatsApp — no screenshot needed.', tone: 'success', durationMs: 3600 });
+      } else if (outcome === 'failed') {
+        pushCraftToast({ title: 'Could not save photo', message: 'Please try again.', tone: 'error', durationMs: 3000 });
+      }
+    } finally {
+      setSendingPhoto(false);
+    }
+  };
 
   const saved = isFavourite(liveProduct.id);
   const inStock = !liveProduct.isOutOfStock;
@@ -1603,21 +1627,9 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
         {isCustomer ? (
           <div className="shrink-0 px-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] pt-2.5 sm:px-4 sm:pb-4 sm:pt-3 border-t border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center gap-2">
             {liveProduct.isOutOfStock ? (
-              <a
-                href={productWhatsAppLink({
-                  settings,
-                  product: { ...liveProduct, name: partName ? `${liveProduct.name} (${partName})` : liveProduct.name },
-                  price: activePriceInfo.price,
-                  sizeRequired: false,
-                  customerName: currentCustomer?.name,
-                  isOutOfStock: true,
-                  selectedImageUrl: activeImageUrl
-                })}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={async (e) => {
-                  e.preventDefault();
-                  const res = await openProductWhatsApp({
+              <>
+                <a
+                  href={productWhatsAppLink({
                     settings,
                     product: { ...liveProduct, name: partName ? `${liveProduct.name} (${partName})` : liveProduct.name },
                     price: activePriceInfo.price,
@@ -1625,20 +1637,51 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
                     customerName: currentCustomer?.name,
                     isOutOfStock: true,
                     selectedImageUrl: activeImageUrl
-                  });
-                  if (res === 'opened_with_copied_image') {
-                    setWaPhotoNote('Selected photo copied — paste it right in WhatsApp chat!');
-                    window.setTimeout(() => setWaPhotoNote(null), 3500);
-                  } else {
-                    setWaPhotoNote('WhatsApp opened — product link included for preview.');
-                    window.setTimeout(() => setWaPhotoNote(null), 3800);
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={async (e) => {
+                    e.preventDefault();
+                    const opts: ProductWhatsAppOptions = {
+                      settings,
+                      product: { ...liveProduct, name: partName ? `${liveProduct.name} (${partName})` : liveProduct.name },
+                      price: activePriceInfo.price,
+                      sizeRequired: false,
+                      customerName: currentCustomer?.name,
+                      isOutOfStock: true,
+                      selectedImageUrl: activeImageUrl
+                    };
+                    const res = await openProductWhatsApp(opts);
+                    setWaPhotoToast({ result: res, waOpts: opts, id: Date.now() });
+                  }}
+                  className="flex-1 min-h-11 px-4 bg-[#25D366] hover:bg-[#1ebe5a] active:scale-[0.98] text-white font-bold rounded-xl flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer text-sm"
+                >
+                  <MessageCircle size={17} className="shrink-0" />
+                  <span>Out of Stock · Ask on WhatsApp</span>
+                </a>
+                <button
+                  type="button"
+                  data-testid="combo-send-photo-btn"
+                  disabled={sendingPhoto}
+                  onClick={() =>
+                    void handleSendComboPhoto({
+                      settings,
+                      product: { ...liveProduct, name: partName ? `${liveProduct.name} (${partName})` : liveProduct.name },
+                      price: activePriceInfo.price,
+                      sizeRequired: false,
+                      customerName: currentCustomer?.name,
+                      isOutOfStock: true,
+                      selectedImageUrl: activeImageUrl
+                    })
                   }
-                }}
-                className="flex-1 min-h-11 px-4 bg-[#25D366] hover:bg-[#1ebe5a] active:scale-[0.98] text-white font-bold rounded-xl flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer text-sm"
-              >
-                <MessageCircle size={17} className="shrink-0" />
-                <span>Out of Stock · Ask on WhatsApp</span>
-              </a>
+                  aria-label="Send selected product photo"
+                  title="Send or save the selected product photo (no screenshot needed)"
+                  className="shrink-0 min-h-11 px-3 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-bold rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer text-xs disabled:opacity-60"
+                >
+                  <Camera size={16} className="shrink-0" />
+                  <span className="hidden sm:inline">{sendingPhoto ? 'Sending…' : 'Send Photo'}</span>
+                </button>
+              </>
             ) : (
               <>
                 <button
@@ -1696,7 +1739,7 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
                   rel="noopener noreferrer"
                   onClick={async (e) => {
                     e.preventDefault();
-                    const res = await openProductWhatsApp({
+                    const opts: ProductWhatsAppOptions = {
                       settings,
                       product: { ...liveProduct, name: waDisplayName },
                       price: waDisplayPrice,
@@ -1704,14 +1747,9 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
                       customerName: currentCustomer?.name,
                       isOutOfStock: false,
                       selectedImageUrl: activeImageUrl
-                    });
-                    if (res === 'opened_with_copied_image') {
-                      setWaPhotoNote('Selected photo copied — paste it right in WhatsApp chat!');
-                      window.setTimeout(() => setWaPhotoNote(null), 3500);
-                    } else {
-                      setWaPhotoNote('WhatsApp opened — product link included for preview.');
-                      window.setTimeout(() => setWaPhotoNote(null), 3800);
-                    }
+                    };
+                    const res = await openProductWhatsApp(opts);
+                    setWaPhotoToast({ result: res, waOpts: opts, id: Date.now() });
                   }}
                   aria-label="Chat on WhatsApp"
                   title="Chat on WhatsApp"
@@ -1722,16 +1760,35 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
                 </a>
                 <button
                   type="button"
+                  data-testid="combo-send-photo-btn"
+                  disabled={sendingPhoto}
+                  onClick={() =>
+                    void handleSendComboPhoto({
+                      settings,
+                      product: { ...liveProduct, name: waDisplayName },
+                      price: waDisplayPrice,
+                      sizeRequired: false,
+                      customerName: currentCustomer?.name,
+                      isOutOfStock: false,
+                      selectedImageUrl: activeImageUrl
+                    })
+                  }
+                  aria-label="Send selected product photo"
+                  title="Send or save the selected product photo (no screenshot needed)"
+                  className="shrink-0 min-h-11 px-3 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-bold rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer text-xs disabled:opacity-60"
+                >
+                  <Camera size={16} className="shrink-0" />
+                </button>
+                <button
+                  type="button"
                   data-testid="combo-share-button"
                   onClick={async () => {
                     const allProducts = groups.flatMap((g) => g.items || []);
                     const res = await shareProduct(liveProduct, comboInfo.price, settings?.shopName, allProducts);
                     if (res === 'copied') {
-                      setWaPhotoNote('Product link copied!');
-                      window.setTimeout(() => setWaPhotoNote(null), 2600);
+                      pushCraftToast({ title: 'Product link copied!', tone: 'success', durationMs: 2600 });
                     } else if (res === 'failed') {
-                      setWaPhotoNote('Could not share right now.');
-                      window.setTimeout(() => setWaPhotoNote(null), 2600);
+                      pushCraftToast({ title: 'Could not share right now.', tone: 'error', durationMs: 2600 });
                     }
                   }}
                   aria-label="Share product"
@@ -1758,11 +1815,7 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
           </div>
         )}
       </div>
-      {waPhotoNote && (
-        <div role="status" className="fixed left-1/2 -translate-x-1/2 bottom-6 z-[95] px-4 py-2 rounded-full bg-slate-900 text-white text-xs font-bold shadow-xl">
-          {waPhotoNote}
-        </div>
-      )}
+      <WhatsAppPhotoToast toast={waPhotoToast} onDismiss={dismissWaToast} bottomClassName="bottom-6" zIndexClassName="z-[95]" />
     </div>
   );
 };

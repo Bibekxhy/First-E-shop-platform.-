@@ -34,11 +34,9 @@ import { effectiveLowStockCount } from '../utils/pricing';
 import {
   productWhatsAppLink,
   prewarmProductImage,
-  canShareProductImageFile,
-  shareProductImageWithWhatsApp,
-  downloadSelectedProductImage,
   type ProductWhatsAppOptions
 } from '../utils/whatsapp';
+import { sendOrSaveProductPhoto } from './WhatsAppPhotoToast';
 import { shareProduct } from '../utils/shareProduct';
 import { Stars } from './ProductFeedback';
 import { ReviewsSkeleton } from './SkeletonLoaders';
@@ -665,20 +663,14 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
     if (sendingPhoto) return;
     setSendingPhoto(true);
     try {
-      if (canShareProductImageFile()) {
-        const res = await shareProductImageWithWhatsApp(waOpts);
-        if (res === 'shared') {
-          pushCraftToast({ title: 'Photo sent', message: 'Selected image attached via share sheet.', tone: 'success', durationMs: 2800 });
-          return;
-        }
-        if (res === 'cancelled') return;
+      const outcome = await sendOrSaveProductPhoto(waOpts);
+      if (outcome === 'shared') {
+        pushCraftToast({ title: 'Photo sent', message: 'Selected image attached via share sheet.', tone: 'success', durationMs: 2800 });
+      } else if (outcome === 'saved') {
+        pushCraftToast({ title: 'Photo saved', message: 'Attach the saved image in WhatsApp — no screenshot needed.', tone: 'success', durationMs: 3600 });
+      } else if (outcome === 'failed') {
+        pushCraftToast({ title: 'Could not save photo', message: 'Please try again or share the product link.', tone: 'error', durationMs: 3200 });
       }
-      const savedOk = await downloadSelectedProductImage(waOpts);
-      pushCraftToast(
-        savedOk
-          ? { title: 'Photo saved', message: 'Attach the saved image in WhatsApp — no screenshot needed.', tone: 'success', durationMs: 3600 }
-          : { title: 'Could not save photo', message: 'Please try again or share the product link.', tone: 'error', durationMs: 3200 }
-      );
     } finally {
       setSendingPhoto(false);
     }
