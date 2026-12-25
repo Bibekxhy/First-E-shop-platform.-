@@ -202,7 +202,7 @@ const ScrollKeeper: React.FC = () => {
       if (cancelled || window.scrollY > 10) { cancel(); return; }
       tries++;
       const tall = document.documentElement.scrollHeight - window.innerHeight;
-      if (tall >= target - 4 || tries > 12) {
+      if (tall >= target - 4 || tries > 30) {
         window.scrollTo(0, Math.min(target, Math.max(0, tall)));
         cancel();
       }

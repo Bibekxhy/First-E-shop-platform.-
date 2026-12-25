@@ -62,17 +62,24 @@ try {
   const seedTok = await login('owner', 'owner', 'ownerpass1');
   // Seed enough products so Owner Hub and Customer Shop are taller than the mobile viewport and scroll position is meaningful
   const TINY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-  const items = Array.from({ length: 24 }, (_, i) => ({
-    id: `rp-${i + 1}`,
+  const groups = Array.from({ length: 20 }, (_, i) => ({
+    id: `rg-${i + 1}`,
     name: `Refresh Item ${i + 1}`,
-    price: 999 + i * 50,
     category: 'men',
     gender: 'men',
-    availableSizes: ['M', 'L'],
-    imageUrl: TINY_PNG,
-    images: [TINY_PNG]
+    defaultPrice: 999 + i * 50,
+    items: [{
+      id: `rp-${i + 1}`,
+      name: `Refresh Item ${i + 1}`,
+      price: 999 + i * 50,
+      category: 'men',
+      gender: 'men',
+      availableSizes: ['M', 'L'],
+      imageUrl: TINY_PNG,
+      images: [TINY_PNG]
+    }]
   }));
-  await call('PUT', '/api/groups', { groups: [{ id: 'rg-1', name: 'Refresh Catalog', category: 'men', gender: 'men', items }] }, seedTok);
+  await call('PUT', '/api/groups', { groups }, seedTok);
   await call('POST', '/api/auth/logout', {}, seedTok);
 
   const custPhone = '9800000055';
