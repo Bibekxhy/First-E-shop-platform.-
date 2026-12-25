@@ -920,7 +920,7 @@ export const ChatbotWidget: React.FC = () => {
             transform: barDragX !== 0 ? `translate3d(${barDragX}px, 0, 0)` : undefined,
             transition: isBarDragging ? 'none' : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)'
           }}
-          className="npai-launch fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-50 flex items-center gap-1.5 pl-1.5 pr-3 h-[42px] rounded-full text-white cursor-pointer hover:brightness-110 active:scale-95 transition-all select-none touch-pan-y focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"
+          className="npai-launch fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-40 flex items-center gap-1.5 pl-1.5 pr-3 h-[42px] rounded-full text-white cursor-pointer hover:brightness-110 active:scale-95 transition-all select-none touch-pan-y focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"
           aria-label="Open AI shopping assistant (or swipe right to hide)"
           title="Ask AI · Swipe right to hide"
         >
@@ -954,7 +954,7 @@ export const ChatbotWidget: React.FC = () => {
             transform: barDragX < 0 ? `translate3d(${Math.max(-28, barDragX * 0.45)}px, 0, 0)` : undefined,
             transition: isBarDragging ? 'none' : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)'
           }}
-          className="fixed bottom-3 right-0 sm:bottom-4 sm:right-0 z-50 w-7 h-16 flex items-center justify-end select-none touch-none cursor-grab active:cursor-grabbing"
+          className="fixed bottom-3 right-0 sm:bottom-4 sm:right-0 z-40 w-7 h-16 flex items-center justify-end select-none touch-none cursor-grab active:cursor-grabbing"
         >
           {/* Glowing particles drifting beside the light blue line */}
           <span className="npai-edge-particle w-1.5 h-1.5 right-[5px] top-[10px]" style={{ animationDelay: '0s', animationDuration: '2.1s' }} aria-hidden="true" />
