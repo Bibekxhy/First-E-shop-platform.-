@@ -168,26 +168,68 @@ const ScrollKeeper: React.FC = () => {
   const { currentScreen, activePortal, authChecked } = useStore();
   const key = `scroll_${activePortal}`;
   const restored = React.useRef(false);
+  const saveEnabled = React.useRef(false);
+
+  // Prevent browser native scroll restoration from clamping scrollY to the short loading skeleton
+  // before lazy hubs & catalog cards mount, which would otherwise clobber ScrollKeeper's target.
+  React.useEffect(() => {
+    try {
+      if ('scrollRestoration' in window.history) {
+        window.history.scrollRestoration = 'manual';
+      }
+    } catch { /* ignore */ }
+  }, []);
+
   React.useEffect(() => {
     if (currentScreen !== 'store' || !authChecked) return;
     let t: number | null = null;
-    const save = () => { if (t) return; t = window.setTimeout(() => { t = null; if (restored.current || window.scrollY > 0) writeView(key, Math.round(window.scrollY)); }, 250); };
+    const flush = () => {
+      if (t) { window.clearTimeout(t); t = null; }
+      if (!saveEnabled.current) return;
+      writeView(key, Math.round(window.scrollY));
+    };
+    const save = () => {
+      if (!saveEnabled.current) return;
+      if (t) window.clearTimeout(t);
+      t = window.setTimeout(() => {
+        t = null;
+        if (saveEnabled.current) writeView(key, Math.round(window.scrollY));
+      }, 150);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
     window.addEventListener('scroll', save, { passive: true });
-    return () => { window.removeEventListener('scroll', save); if (t) window.clearTimeout(t); };
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('scroll', save);
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (t) window.clearTimeout(t);
+    };
   }, [currentScreen, authChecked, key]);
+
   React.useEffect(() => {
     if (restored.current || currentScreen !== 'store' || !authChecked) return;
     const target = readView<number>(key, 0, (v) => typeof v === 'number' && v >= 0);
-    if (!target || window.scrollY > 10) { restored.current = true; return; }
+    if (!target) {
+      restored.current = true;
+      saveEnabled.current = true;
+      return;
+    }
     let tries = 0;
     let cancelled = false;
-    const cancel = () => {
+    const finish = () => {
       cancelled = true;
       restored.current = true;
+      saveEnabled.current = true;
       window.clearInterval(id);
       cleanupListeners();
     };
-    const onUserInteract = () => cancel();
+    const onUserInteract = () => finish();
     const cleanupListeners = () => {
       window.removeEventListener('wheel', onUserInteract);
       window.removeEventListener('touchstart', onUserInteract);
@@ -198,15 +240,19 @@ const ScrollKeeper: React.FC = () => {
     window.addEventListener('touchstart', onUserInteract, { passive: true, once: true });
     window.addEventListener('pointerdown', onUserInteract, { passive: true, once: true });
     window.addEventListener('keydown', onUserInteract, { passive: true, once: true });
-    const id = window.setInterval(() => { // the page fills in a little after it opens: wait until it is tall enough
-      if (cancelled || window.scrollY > 10) { cancel(); return; }
+    const tryRestore = (): boolean => {
+      if (cancelled) return true;
       tries++;
       const tall = document.documentElement.scrollHeight - window.innerHeight;
       if (tall >= target - 4 || tries > 30) {
-        window.scrollTo(0, Math.min(target, Math.max(0, tall)));
-        cancel();
+        window.scrollTo({ top: Math.min(target, Math.max(0, tall)), left: 0, behavior: 'instant' as ScrollBehavior });
+        finish();
+        return true;
       }
-    }, 100);
+      return false;
+    };
+    const id = window.setInterval(tryRestore, 100);
+    tryRestore();
     return () => {
       window.clearInterval(id);
       cleanupListeners();

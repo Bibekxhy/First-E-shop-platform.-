@@ -79,7 +79,8 @@ try {
       images: [TINY_PNG]
     }]
   }));
-  await call('PUT', '/api/groups', { groups }, seedTok);
+  const seedRes = await call('PUT', '/api/groups', { groups }, seedTok);
+  if (seedRes.s !== 200) throw new Error(`seed groups failed (${seedRes.s}): ${JSON.stringify(seedRes.j)}`);
   await call('POST', '/api/auth/logout', {}, seedTok);
 
   const custPhone = '9800000055';
@@ -140,12 +141,16 @@ try {
     ok((await page.locator('input[placeholder*="Search products"]').first().inputValue()) === 'Refresh Item 1', 'owner: search text is kept after a refresh');
 
     await page.locator('input[placeholder*="Search products"]').first().fill('');
-    await page.waitForTimeout(400);
-    await page.evaluate(() => window.scrollTo(0, 450));
     await page.waitForTimeout(600);
+    const ownerPre = await page.evaluate(() => {
+      window.scrollTo({ top: 450, left: 0, behavior: 'instant' });
+      return { beforeY: Math.round(window.scrollY), scrollH: document.documentElement.scrollHeight, innerH: window.innerHeight };
+    });
+    await page.waitForTimeout(400);
+    const ownerSaved = await page.evaluate(() => sessionStorage.getItem('np_view_scroll_owner'));
     await page.reload(); await page.waitForTimeout(2500);
-    const ownerY = await page.evaluate(() => window.scrollY);
-    ok(Math.abs(ownerY - 450) < 80, `owner: scroll position is kept after a refresh (y=${Math.round(ownerY)})`);
+    const ownerPost = await page.evaluate(() => ({ y: Math.round(window.scrollY), scrollH: document.documentElement.scrollHeight }));
+    ok(Math.abs(ownerPost.y - ownerPre.beforeY) < 80 && ownerPre.beforeY >= 200, `owner: scroll position is kept after a refresh (before=${ownerPre.beforeY}, saved=${ownerSaved}, after=${ownerPost.y}, scrollH=${ownerPre.scrollH}/${ownerPost.scrollH})`);
 
     const ownerViewKeys = () => page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('np_view_own_') || k === 'np_view_scroll_owner'));
     ok((await ownerViewKeys()).length > 0, 'the owner view spot is saved while signed in');
@@ -179,11 +184,15 @@ try {
     const t = await text(page);
     ok(hasCust && /CATEGORIES/i.test(t) && !/Opening your page/.test(t), 'customer: after a refresh the shop is still there');
 
-    await page.evaluate(() => window.scrollTo(0, 450));
-    await page.waitForTimeout(600);
+    const custPre = await page.evaluate(() => {
+      window.scrollTo({ top: 450, left: 0, behavior: 'instant' });
+      return { beforeY: Math.round(window.scrollY), scrollH: document.documentElement.scrollHeight, innerH: window.innerHeight };
+    });
+    await page.waitForTimeout(400);
+    const custSaved = await page.evaluate(() => sessionStorage.getItem('np_view_scroll_customer'));
     await page.reload(); await page.waitForTimeout(2500);
-    const custY = await page.evaluate(() => window.scrollY);
-    ok(Math.abs(custY - 450) < 80, `customer: shop scroll position is kept after a refresh (y=${Math.round(custY)})`);
+    const custPost = await page.evaluate(() => ({ y: Math.round(window.scrollY), scrollH: document.documentElement.scrollHeight }));
+    ok(Math.abs(custPost.y - custPre.beforeY) < 80 && custPre.beforeY >= 200, `customer: shop scroll position is kept after a refresh (before=${custPre.beforeY}, saved=${custSaved}, after=${custPost.y}, scrollH=${custPre.scrollH}/${custPost.scrollH})`);
     await ctx.close();
   }
 
