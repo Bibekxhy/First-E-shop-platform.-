@@ -31,7 +31,14 @@ import { allAnglesOfProduct } from '../utils/sides';
 import { isCombo, comboTotal } from '../utils/combo';
 import { resolveProductSizeChart } from '../utils/sizeChart';
 import { effectiveLowStockCount } from '../utils/pricing';
-import { productWhatsAppLink, type ProductWhatsAppOptions } from '../utils/whatsapp';
+import {
+  productWhatsAppLink,
+  prewarmProductImage,
+  canShareProductImageFile,
+  shareProductImageWithWhatsApp,
+  downloadSelectedProductImage,
+  type ProductWhatsAppOptions
+} from '../utils/whatsapp';
 import { shareProduct } from '../utils/shareProduct';
 import { Stars } from './ProductFeedback';
 import { ReviewsSkeleton } from './SkeletonLoaders';
@@ -648,6 +655,34 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
     [settings, item, combo, waDisplayProductName, waDisplayPrice, activeSize, canUseCustomerBag, currentCustomer?.name, activeImageUrl]
   );
   const waHref = useMemo(() => productWhatsAppLink(waOpts), [waOpts]);
+  const [sendingPhoto, setSendingPhoto] = useState(false);
+
+  useEffect(() => {
+    if (activeImageUrl) prewarmProductImage(activeImageUrl);
+  }, [activeImageUrl]);
+
+  const handleSendPhotoViaWhatsApp = async () => {
+    if (sendingPhoto) return;
+    setSendingPhoto(true);
+    try {
+      if (canShareProductImageFile()) {
+        const res = await shareProductImageWithWhatsApp(waOpts);
+        if (res === 'shared') {
+          pushCraftToast({ title: 'Photo sent', message: 'Selected image attached via share sheet.', tone: 'success', durationMs: 2800 });
+          return;
+        }
+        if (res === 'cancelled') return;
+      }
+      const savedOk = await downloadSelectedProductImage(waOpts);
+      pushCraftToast(
+        savedOk
+          ? { title: 'Photo saved', message: 'Attach the saved image in WhatsApp — no screenshot needed.', tone: 'success', durationMs: 3600 }
+          : { title: 'Could not save photo', message: 'Please try again or share the product link.', tone: 'error', durationMs: 3200 }
+      );
+    } finally {
+      setSendingPhoto(false);
+    }
+  };
 
   const handleToggleFav = () => {
     const willSave = !saved;
@@ -1629,11 +1664,24 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => void onWhatsApp(e, waOpts)}
-              className="h-12 px-5 rounded-xl bg-[#25D366] hover:bg-[#1ebe5a] active:scale-[0.98] text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer shrink-0"
+              className="h-12 px-4 sm:px-5 rounded-xl bg-[#25D366] hover:bg-[#1ebe5a] active:scale-[0.98] text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer shrink-0"
             >
               <MessageCircle size={17} />
               <span>WhatsApp</span>
             </a>
+
+            <button
+              type="button"
+              onClick={() => void handleSendPhotoViaWhatsApp()}
+              disabled={sendingPhoto}
+              data-testid="pfv-send-photo-btn"
+              title="Send or save the selected product photo (no screenshot needed)"
+              aria-label="Send selected product photo"
+              className="h-12 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer shrink-0 disabled:opacity-60"
+            >
+              <Share2 size={15} />
+              <span className="hidden sm:inline">{sendingPhoto ? 'Sending...' : 'Send Photo'}</span>
+            </button>
           </div>
 
           {/* 5. Full Product Description */}

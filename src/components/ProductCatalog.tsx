@@ -1490,6 +1490,9 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
     if (res === 'opened_with_copied_image') {
       setShareNote('Selected photo copied — paste it right in WhatsApp chat!');
       window.setTimeout(() => setShareNote(null), 3500);
+    } else {
+      setShareNote('WhatsApp opened — product link included. Use "Send Photo" inside the product to attach the image directly.');
+      window.setTimeout(() => setShareNote(null), 4500);
     }
   };
 

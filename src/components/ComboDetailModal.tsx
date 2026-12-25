@@ -1629,6 +1629,9 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
                   if (res === 'opened_with_copied_image') {
                     setWaPhotoNote('Selected photo copied — paste it right in WhatsApp chat!');
                     window.setTimeout(() => setWaPhotoNote(null), 3500);
+                  } else {
+                    setWaPhotoNote('WhatsApp opened — product link included for preview.');
+                    window.setTimeout(() => setWaPhotoNote(null), 3800);
                   }
                 }}
                 className="flex-1 min-h-11 px-4 bg-[#25D366] hover:bg-[#1ebe5a] active:scale-[0.98] text-white font-bold rounded-xl flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer text-sm"
@@ -1705,6 +1708,9 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
                     if (res === 'opened_with_copied_image') {
                       setWaPhotoNote('Selected photo copied — paste it right in WhatsApp chat!');
                       window.setTimeout(() => setWaPhotoNote(null), 3500);
+                    } else {
+                      setWaPhotoNote('WhatsApp opened — product link included for preview.');
+                      window.setTimeout(() => setWaPhotoNote(null), 3800);
                     }
                   }}
                   aria-label="Chat on WhatsApp"

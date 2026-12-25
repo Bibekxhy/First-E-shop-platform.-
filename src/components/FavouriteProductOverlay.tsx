@@ -98,6 +98,9 @@ export const FavouriteProductOverlay: React.FC<{ item: ProductItem; onClose: () 
                 if (res === 'opened_with_copied_image') {
                   setWaNote('Selected photo copied — paste it right in WhatsApp chat!');
                   window.setTimeout(() => setWaNote(null), 3500);
+                } else {
+                  setWaNote('WhatsApp opened — product link included for preview.');
+                  window.setTimeout(() => setWaNote(null), 3800);
                 }
               }}
               className="py-2 bg-[#25D366] hover:bg-[#1ebe5a] active:scale-95 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"

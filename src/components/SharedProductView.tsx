@@ -33,6 +33,7 @@ import {
   syncProductDocumentHead
 } from '../utils/shareProduct';
 import { openProductWhatsApp, productWhatsAppLink, type ProductWhatsAppOptions } from '../utils/whatsapp';
+import { pushCraftToast } from '../utils/craftMotion';
 import { resolveProductSizeChart } from '../utils/sizeChart';
 import { SizeChartModal } from './SizeChartModal';
 import { SHOP } from '../shopConfig';
@@ -716,9 +717,14 @@ export const SharedProductView: React.FC = () => {
                     href={productWhatsAppLink(waOpts)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={(e) => {
+                    onClick={async (e) => {
                       e.preventDefault();
-                      void openProductWhatsApp(waOpts);
+                      const res = await openProductWhatsApp(waOpts);
+                      pushCraftToast(
+                        res === 'opened_with_copied_image'
+                          ? { title: 'Photo copied', message: 'Paste it right in WhatsApp chat (Ctrl+V / Paste).', tone: 'success', durationMs: 3600 }
+                          : { title: 'WhatsApp opened', message: 'Product link included for preview.', tone: 'info', durationMs: 3800 }
+                      );
                     }}
                     className="w-full py-3 px-5 rounded-2xl bg-[#25D366] hover:bg-[#1ebe5a] active:scale-[0.99] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer"
                   >

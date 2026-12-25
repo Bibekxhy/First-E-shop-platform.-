@@ -1,11 +1,14 @@
 import { SHOP } from '../shopConfig';
 import { isCombo } from './combo';
 import { sizeProfileFor } from '../data/sizes';
+import { productPathFor } from './productSlug';
 
 // Direct WhatsApp chat helper for products and combos.
-// Always routes directly to the shop's live WhatsApp number configured in Owner Hub
-// (`https://wa.me/<number>?text=...`), never via a generic OS share sheet, and never
-// emits private preview URLs (ais-dev-* / ais-pre-*) that trigger a "Cookie check" card.
+// Primary button always routes directly to the shop's live WhatsApp number configured in Owner Hub
+// (`https://wa.me/<number>?text=...`) with a rich canonical `/product/<slug>` preview link and clipboard
+// image copy, never emitting private preview URLs (ais-dev-* / ais-pre-*) that trigger a "Cookie check" card.
+// Also provides an optional Web Share API Level 2 helper (`shareProductImageWithWhatsApp`) so mobile users
+// can attach the actual selected image file directly to WhatsApp without taking a manual screenshot.
 const CONFIG_DIGITS = SHOP.whatsapp.replace(/\D/g, '');
 export const DEFAULT_SHOP_WHATSAPP =
   CONFIG_DIGITS.startsWith('977') && CONFIG_DIGITS.length > 10 ? CONFIG_DIGITS.slice(3) : CONFIG_DIGITS;
@@ -35,6 +38,7 @@ export interface ProductWhatsAppOptions {
   settings: { whatsapp?: string; phone?: string; shopName?: string } | undefined;
   product: {
     id: string;
+    slug?: string;
     name: string;
     code?: string;
     description?: string;
@@ -124,6 +128,27 @@ export const publicProductImageUrl = (imageUrl: string): string => {
   return '';
 };
 
+/**
+ * Returns the canonical public HTTPS `/product/<slug>` URL so WhatsApp renders the server-generated
+ * Open Graph photo card preview inside the chat. Returns '' on localhost / AI Studio private previews.
+ */
+export const publicProductShareUrl = (
+  product: Pick<ProductWhatsAppOptions['product'], 'id' | 'name' | 'slug'>,
+  originOverride?: string
+): string => {
+  const origin =
+    String(originOverride || '').trim() ||
+    (typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '');
+  if (!origin || !product?.id) return '';
+  try {
+    const path = productPathFor({ id: product.id, name: product.name, slug: product.slug });
+    const u = new URL(path, origin);
+    return u.protocol === 'https:' && !PRIVATE_PREVIEW_HOST_RE.test(u.hostname) ? u.toString() : '';
+  } catch {
+    return '';
+  }
+};
+
 const shortProductDescription = (raw?: string): string => {
   const cleaned = String(raw || '').replace(/\s+/g, ' ').trim();
   if (!cleaned) return '';
@@ -135,7 +160,8 @@ export const productWhatsAppText = (opts: ProductWhatsAppOptions): string => {
   const isOutOfStock = Boolean(opts.isOutOfStock || product.isOutOfStock);
   const sizeLabel = resolveWhatsAppSizeLabel(opts);
   const shortDesc = shortProductDescription(product.description);
-  const publicImg = publicProductImageUrl(pickSelectedProductImage(opts));
+  const shareUrl = publicProductShareUrl(product);
+  const publicImg = shareUrl ? '' : publicProductImageUrl(pickSelectedProductImage(opts));
 
   if (isOutOfStock) {
     const lines = [
@@ -146,7 +172,7 @@ export const productWhatsAppText = (opts: ProductWhatsAppOptions): string => {
       `• *Size:* ${sizeLabel}`,
       `• *Price:* Rs. ${price}/-`,
       shortDesc ? `• *Details:* ${shortDesc}` : '',
-      publicImg ? `• *Photo:* ${publicImg}` : '',
+      shareUrl ? `• *Link:* ${shareUrl}` : publicImg ? `• *Photo:* ${publicImg}` : '',
       '',
       'Please let me know when it will restock.'
     ].filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== '' && idx < arr.length - 1));
@@ -158,7 +184,7 @@ export const productWhatsAppText = (opts: ProductWhatsAppOptions): string => {
     `I am interested in: ${product.name}`,
     `Price: Rs ${price} | Size: ${sizeLabel}`,
     shortDesc ? `Details: ${shortDesc}` : '',
-    publicImg ? `Photo: ${publicImg}` : '',
+    shareUrl ? `Link: ${shareUrl}` : publicImg ? `Photo: ${publicImg}` : '',
     // WhatsApp has no one-tap copy for normal messages; a monospace line is the easiest to select/copy (long-press)
     product.code ? `Product code:\n\`\`\`${product.code}\`\`\`` : '',
     'Is it available?'
@@ -209,11 +235,11 @@ const blobToPngBlob = (blob: Blob): Promise<Blob | null> =>
     }
   });
 
-const fetchImageBlob = async (imageUrl: string): Promise<Blob | null> => {
+const fetchImageBlob = async (imageUrl: string, timeoutMs = 5000): Promise<Blob | null> => {
   if (!imageUrl || typeof fetch !== 'function') return null;
   try {
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = ctrl ? window.setTimeout(() => ctrl.abort(), 3000) : null;
+    const timer = ctrl && typeof window !== 'undefined' ? window.setTimeout(() => ctrl.abort(), timeoutMs) : null;
     try {
       const res = await fetch(imageUrl, {
         cache: 'force-cache',
@@ -224,12 +250,104 @@ const fetchImageBlob = async (imageUrl: string): Promise<Blob | null> => {
         if (blob.size > 0 && (!blob.type || blob.type.startsWith('image/'))) return blob;
       }
     } finally {
-      if (timer !== null) window.clearTimeout(timer);
+      if (timer !== null && typeof window !== 'undefined') window.clearTimeout(timer);
     }
   } catch {
     /* ignore */
   }
   return null;
+};
+
+const prewarmedImageUrls = new Set<string>();
+
+/**
+ * Lightweight cache warm-up so clicking WhatsApp or Send Photo resolves the image blob immediately
+ * (prevents user-gesture expiration on mobile and improves clipboard copy reliability).
+ */
+export const prewarmProductImage = (imageUrl: string): void => {
+  const url = String(imageUrl || '').trim();
+  if (!url || url.startsWith('data:') || prewarmedImageUrls.has(url) || typeof fetch !== 'function') return;
+  prewarmedImageUrls.add(url);
+  if (prewarmedImageUrls.size > 60) {
+    const first = prewarmedImageUrls.values().next().value;
+    if (first) prewarmedImageUrls.delete(first);
+  }
+  void fetchImageBlob(url, 6000);
+};
+
+const buildImageFileName = (product: ProductWhatsAppOptions['product'], mimeType: string): string => {
+  const raw = String(product.code || product.slug || product.id || 'product')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40) || 'product';
+  const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
+  return `${raw}.${ext}`;
+};
+
+/**
+ * Returns true when the current browser supports Web Share API Level 2 file sharing.
+ */
+export const canShareProductImageFile = (): boolean => {
+  if (typeof navigator === 'undefined') return false;
+  return typeof navigator.share === 'function' && typeof navigator.canShare === 'function' && typeof File !== 'undefined';
+};
+
+export type WhatsAppFileShareResult = 'shared' | 'cancelled' | 'unsupported' | 'failed';
+
+/**
+ * Shares the actual selected product image file + caption through the native OS share sheet
+ * (Web Share API Level 2). On Android Chrome and iOS Safari, choosing WhatsApp attaches the real
+ * photo automatically with zero manual screenshots.
+ */
+export const shareProductImageWithWhatsApp = async (
+  opts: ProductWhatsAppOptions
+): Promise<WhatsAppFileShareResult> => {
+  if (!canShareProductImageFile()) return 'unsupported';
+  const imageUrl = pickSelectedProductImage(opts);
+  if (!imageUrl) return 'unsupported';
+  try {
+    const blob = await fetchImageBlob(imageUrl, 6000);
+    if (!blob) return 'failed';
+    const mimeType = blob.type && blob.type.startsWith('image/') ? blob.type : 'image/jpeg';
+    const fileName = buildImageFileName(opts.product, mimeType);
+    const file = new File([blob], fileName, { type: mimeType });
+    if (!navigator.canShare({ files: [file] })) return 'unsupported';
+    const text = productWhatsAppText(opts);
+    const title = opts.product.name;
+    await navigator.share({ files: [file], title, text });
+    return 'shared';
+  } catch (e: unknown) {
+    const name = e instanceof Error ? e.name : typeof e === 'object' && e !== null ? String((e as { name?: unknown }).name || '') : '';
+    if (name === 'AbortError') return 'cancelled';
+    return 'failed';
+  }
+};
+
+/**
+ * Downloads the currently selected product image locally as a zero-screenshot fallback.
+ */
+export const downloadSelectedProductImage = async (opts: ProductWhatsAppOptions): Promise<boolean> => {
+  if (typeof document === 'undefined') return false;
+  const imageUrl = pickSelectedProductImage(opts);
+  if (!imageUrl) return false;
+  try {
+    const blob = await fetchImageBlob(imageUrl, 6000);
+    if (!blob) return false;
+    const mimeType = blob.type && blob.type.startsWith('image/') ? blob.type : 'image/jpeg';
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objUrl;
+    a.download = buildImageFileName(opts.product, mimeType);
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 // Registers the clipboard write synchronously inside the click gesture while the document
@@ -259,12 +377,12 @@ const copySelectedImageSyncStart = (imageUrl: string): Promise<boolean> => {
   }
 };
 
-export type WhatsAppOpenResult = 'opened_with_copied_image' | 'opened_text';
+export type WhatsAppOpenResult = 'opened_with_copied_image' | 'opened_text' | 'shared_image';
 
 /**
  * Opens WhatsApp directly to the Owner Hub's configured WhatsApp number (`wa.me/<ownerNumber>?text=...`)
- * with product code, selected size (or "No size required"), and short product details — never an OS share sheet
- * and never a private preview URL that causes a "Cookie check" card.
+ * with product code, selected size (or "No size required"), canonical `/product/<slug>` preview link,
+ * and short product details — never a private preview URL that causes a "Cookie check" card.
  * Also copies the selected product image to the clipboard so the customer can paste it right into chat.
  */
 export const openProductWhatsApp = async (opts: ProductWhatsAppOptions): Promise<WhatsAppOpenResult> => {
