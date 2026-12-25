@@ -398,20 +398,82 @@ async function browserChecks() {
   await page.addInitScript(() => { window.__v = []; document.addEventListener('securitypolicyviolation', (e) => window.__v.push(e.effectiveDirective + ' ' + (e.blockedURI || 'inline'))); });
   const txt = async () => (await page.innerText('body')).replace(/\s+/g, ' ');
   try {
+    // Seed a verified test customer via the real API + fake SMTP inbox (Create Account UI uses Google Sign-In)
+    const phone = newPhone(), email = `ui${Date.now()}@example.test`;
+    const t0 = Date.now();
+    await post('/api/customers/email-code', { purpose: 'signup', email });
+    const regCode = await codeFor(email, t0);
+    ck('browser seed: verification code e-mail arrived', /^\d{6}$/.test(regCode));
+    const reg = await post('/api/customers/register', { profile: prof(phone, 'Browser Person'), pin: 'Shop@5829!', email, emailCode: regCode });
+    ck('browser seed: verified test account created', reg.status === 200 && reg.j?.ok === true, JSON.stringify(reg).slice(0, 160));
+
     await page.goto(BASE + '/'); await page.waitForTimeout(1500);
     ck('the real site loads and shows the welcome screen', (await page.getByRole('button', { name: /sign in/i }).count()) > 0);
     await page.getByRole('button', { name: /sign in/i }).first().click(); await page.waitForTimeout(500);
-    ck('login screen has a Password box and "Forgot password?"', (await page.locator('input[type="password"]').count()) >= 1 && (await txt()).includes('Forgot password?'));
+    ck('login screen has a Password box and "Forgot password?"', (await page.locator('input[aria-label="Password *"]').count()) === 1 && (await txt()).includes('Forgot password?'));
 
+    // Verify Create Account form keeps submit disabled until email is verified
     await page.getByText(/Create Account/i).first().click(); await page.waitForTimeout(400);
     await page.fill('input[aria-label^="Create a password"]', 'Shop@5829!');
     await page.fill('input[aria-label^="Confirm password"]', 'Shop@5829!');
     const sub = page.locator('button[type=submit]:has-text("Create Account")').first();
     ck('sign-up button stays disabled until the e-mail is verified', await sub.isDisabled());
 
-    await page.getByText(/Sign In/i).last().click(); await page.waitForTimeout(300);
+    // Switch back to Sign In and log in with the verified test customer
+    await page.getByText('Already have an account? Sign In').first().click(); await page.waitForTimeout(300);
+    await page.fill('input[placeholder="Enter mobile number or email"]', phone);
+    await page.fill('input[aria-label="Password *"]', 'Shop@5829!');
+    await page.locator('button[type=submit]:has-text("Sign In")').first().click();
+    await page.locator('button[aria-label="Customer Profile"]').first().waitFor({ timeout: 15000 });
+    ck('browser: sign-in with password lands inside the shop', true);
+    ck('browser: no "secure your account" screen for a complete account', (await page.locator('[data-testid=setup-gate]').count()) === 0);
+
+    // Profile → Security tab → verify Verified email & Active password, then change password
+    await page.locator('button[aria-label="Customer Profile"]').first().click(); await page.waitForTimeout(500);
+    await page.locator('button[role="tab"]:has-text("Security")').first().click(); await page.waitForTimeout(400);
+    const sec = page.locator('[data-testid=customer-security]');
+    await sec.waitFor({ timeout: 5000 });
+    const secText = await sec.innerText();
+    ck('browser: profile shows the e-mail as verified and the password as active', secText.includes(email) && secText.includes('Verified') && secText.includes('Active'), secText.slice(0, 180));
+    await sec.locator('button:has-text("Change password")').click(); await page.waitForTimeout(300);
+    await sec.locator('input[aria-label="Current password / PIN"]').fill('Shop@5829!');
+    await sec.locator('input[aria-label="New password / PIN"]').fill('Trend#3917');
+    await sec.locator('input[aria-label="Confirm new password / PIN"]').fill('Trend#3917');
+    await sec.locator('button:has-text("Update password")').click();
+    await sec.getByText('Your login password / PIN has been updated.').waitFor({ timeout: 8000 });
+    ck('browser: password changed from the profile', true);
+
+    // Sign out → old password refused → new password works
+    await page.getByRole('button', { name: /sign out/i }).first().click(); await page.waitForTimeout(800);
+    await page.getByRole('button', { name: /sign in/i }).first().waitFor({ timeout: 10000 });
+    await page.getByRole('button', { name: /sign in/i }).first().click(); await page.waitForTimeout(500);
+    await page.fill('input[placeholder="Enter mobile number or email"]', phone);
+    await page.fill('input[aria-label="Password *"]', 'Shop@5829!');
+    await page.locator('button[type=submit]:has-text("Sign In")').first().click(); await page.waitForTimeout(1200);
+    ck('browser: the OLD password is refused after the change', (await txt()).includes('Incorrect password / PIN'));
+    await page.fill('input[aria-label="Password *"]', 'Trend#3917');
+    await page.locator('button[type=submit]:has-text("Sign In")').first().click();
+    await page.locator('button[aria-label="Customer Profile"]').first().waitFor({ timeout: 15000 });
+    ck('browser: sign-in with the new password works', true);
+
+    // Sign out → Forgot Password → email code → set new password → straight into the shop
+    await page.locator('button[aria-label="Customer Profile"]').first().click(); await page.waitForTimeout(400);
+    await page.getByRole('button', { name: /sign out/i }).first().click(); await page.waitForTimeout(800);
+    await page.getByRole('button', { name: /sign in/i }).first().waitFor({ timeout: 10000 });
+    await page.getByRole('button', { name: /sign in/i }).first().click(); await page.waitForTimeout(500);
     await page.getByText('Forgot password?').first().click(); await page.waitForTimeout(300);
-    ck('browser: forgot-password screen renders email code button', (await page.locator('button:has-text("Send code to my e-mail")').count()) >= 1);
+    await page.fill('input[aria-label="Registered mobile number"]', phone);
+    const t1 = Date.now();
+    await page.locator('button:has-text("Send code to my e-mail")').first().click();
+    const code2 = await codeFor(email, t1);
+    ck('browser: forgot-password e-mail arrived', /^\d{6}$/.test(code2));
+    await page.locator('input[aria-label="Reset code"]').waitFor({ timeout: 8000 });
+    await page.fill('input[aria-label="Reset code"]', code2);
+    await page.fill('input[aria-label="New password"]', 'Nepal$6402');
+    await page.fill('input[aria-label="Confirm new password"]', 'Nepal$6402');
+    await page.locator('button:has-text("Set new password and sign in")').first().click();
+    await page.locator('button[aria-label="Customer Profile"]').first().waitFor({ timeout: 15000 });
+    ck('browser: forgot password → code → new password → straight into the shop', true);
 
     const v = await page.evaluate(() => window.__v);
     ck('browser: ZERO Content-Security-Policy violations through the whole flow', v.length === 0, JSON.stringify(v));
