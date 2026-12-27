@@ -111,7 +111,7 @@ async function runAsyncChecks() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'np-fb-test-'));
   try {
     const customers = [
-      { customerNumber: 'NP-637118', name: 'Bibek Chaudhary', phone: '9804275586' },
+      { customerNumber: 'NP-637118', name: 'Bibek Chaudhary', phone: '9804275586', loginPinHash: 'hashed' },
       { customerNumber: 'NP-999000', name: 'Blocked User', phone: '9800000000', blacklisted: true }
     ];
     const sp = createSessionPersistence({
