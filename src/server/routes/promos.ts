@@ -199,11 +199,25 @@ export function registerPromoRoutes(app: any, deps: PromoRoutesDeps): void {
     return res.json({ ok: true, pv: shared.pv });
   });
 
+  const customerMissingPin = (session: any): boolean => {
+    if (session?.role !== 'customer' || !session?.customerNumber) return false;
+    const num = String(session.customerNumber).trim();
+    const acct = typeof findCustomerByNumber === 'function'
+      ? findCustomerByNumber(num)
+      : (Array.isArray(shared.customers)
+        ? shared.customers.find((c: any) => c && String(c.customerNumber || '').trim() === num)
+        : null);
+    return Boolean(acct && !acct.loginPinHash);
+  };
+
   app.get('/api/promos/usage/:code', requireSignedIn, (req: express.Request, res: express.Response) => {
     const session = getSessionFromRequest(req);
     const customerNumber = String(session?.customerNumber || '').trim();
     if (session?.role === 'customer' && !customerNumber) {
       return res.status(401).json({ ok: false, error: 'Please sign in with your customer account first.' });
+    }
+    if (customerMissingPin(session)) {
+      return res.status(403).json({ ok: false, error: 'Please set your login password / PIN first.', reason: 'Please set your login password / PIN first.' });
     }
     const code = normalizePromoCode(req.params?.code);
     if (!code) {
@@ -225,6 +239,9 @@ export function registerPromoRoutes(app: any, deps: PromoRoutesDeps): void {
     if (session?.role === 'customer' && !customerNumber) {
       return res.status(401).json({ ok: false, reason: 'Please sign in with your customer account to apply a promo code.' });
     }
+    if (customerMissingPin(session)) {
+      return res.status(403).json({ ok: false, error: 'Please set your login password / PIN first.', reason: 'Please set your login password / PIN first.' });
+    }
     const code = normalizePromoCode(req.body?.code);
     if (!code) {
       return res.status(400).json({ ok: false, reason: 'Please enter a promo code.' });
@@ -242,7 +259,9 @@ export function registerPromoRoutes(app: any, deps: PromoRoutesDeps): void {
 
     const findProduct = (pid: string): { item: any; group: any } | null => {
       for (const g of shared.groups || []) {
+        if (!g || g.hidden) continue;
         for (const it of g?.items || []) {
+          if (!it || it.hidden) continue;
           if (String(it?.id) === pid) return { item: it, group: g };
         }
       }

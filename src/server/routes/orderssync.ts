@@ -985,7 +985,15 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
               const maxQty = Math.max(1, Math.floor(Number(old.quantity) || 1));
               const reqQty = Math.min(maxQty, Math.max(1, Math.floor(Number(raw?.quantity) || 1)));
               const re = priced.find((p: any) => key(p) === k);
-              keep.push(re ? { ...re, quantity: Math.min(maxQty, Math.max(1, Math.floor(Number(re.quantity) || reqQty))) } : { ...old, quantity: reqQty });
+              const lockedUnitPrice =
+                re && Number.isFinite(Number(re.price)) && Number.isFinite(Number(old.price))
+                  ? Math.min(Number(old.price), Number(re.price))
+                  : Number(old.price);
+              keep.push(
+                re
+                  ? { ...re, price: lockedUnitPrice, quantity: Math.min(maxQty, Math.max(1, Math.floor(Number(re.quantity) || reqQty))) }
+                  : { ...old, quantity: reqQty }
+              );
             }
             if (keep.length === 0) { cancelNow = true; editedItems = cur.items; } // every item removed = the order is cancelled
             else editedItems = keep;
@@ -1017,10 +1025,14 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
               nextPromoDiscount = 0;
               nextPromoFreeDelivery = true;
             } else {
+              const hadFreeDeliveryPromo = Boolean(cur.promoFreeDelivery);
               releasePromoUsage(cur);
               nextPromoCode = undefined;
               nextPromoDiscount = 0;
               nextPromoFreeDelivery = false;
+              if (hadFreeDeliveryPromo) {
+                nextDeliveryCharge = baseFee;
+              }
             }
           }
           const updatedOrder = {
@@ -1249,7 +1261,10 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
           }
           if (!prevOrder.packingAt && staffPatch.packingAt && oldStatus === 'accepted' && newStatus === 'accepted') packingEvents.push({ ...prevOrder, ...staffPatch });
           const merged: any = { ...shared.orders[idx], ...staffPatch, updatedAt: nowIso };
-          if (oldStatus === 'pending' && (newStatus === 'rejected' || newStatus === 'cancelled')) {
+          if (
+            (oldStatus === 'pending' || oldStatus === 'accepted' || oldStatus === 'out_for_delivery') &&
+            (newStatus === 'rejected' || newStatus === 'cancelled')
+          ) {
             releasePromoUsage(merged);
           }
           // Option B stock lifecycle on staff transitions:

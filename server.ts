@@ -1728,7 +1728,7 @@ Object.assign(authRouteDeps, {
 registerCustomerAccountRoutes(app, { noteCustomerSignIn, guardIds, loginGuard, accountPinGuard, lockedReply, isNepalMobile, customerCodes, codeProblem, shared, samePhone, flushShared, flushSharedAsync, pushCustomerNow, createSession, setSessionCookie, clearSessionCookie, publicCustomer, digitsOf, nudgeSentinelNow, customerAcctOfSession, ipMayAskForCode, mailCustomerCode, getSessionFromRequest, isPhoneBlacklisted, isEmailBlacklisted, isCustomerBlacklisted, getBlacklistInfo, BLACKLIST_BLOCK_MSG, findCustomerByNumber, findCustomerByPhone, findCustomerByEmail, invalidateCustomerIndex, broadcastRealtimeSync, sessions, persistSessions });
 
 registerPushRoutes(app, { requireRole, getSessionFromRequest, shared });
-registerProfilePhotoRoutes(app, { getSessionFromRequest, photoStore, profilePhotoVersionMap: supabaseProfilePhotoVersions, shared, broadcastRealtimeSync, cloudPhotos: () => (durableRef as any)?.profilePhotos || null });
+registerProfilePhotoRoutes(app, { getSessionFromRequest, rejectIfBlacklistedSession, photoStore, profilePhotoVersionMap: supabaseProfilePhotoVersions, shared, broadcastRealtimeSync, cloudPhotos: () => (durableRef as any)?.profilePhotos || null });
 // ─────────────────────────────────────────────────────────────────────────────
 // Protected Store Data & Catalog Endpoints (Phase 4)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1977,7 +1977,7 @@ const putSettingsHandler = async (req: any, res: any): Promise<any> => ordersApi
 ordersApi = registerOrdersAndSyncRoutes(app, { pushToCloudAndWait, purgeExpiredOrders, getSessionFromRequest, wasBlacklistedReason, clearSessionCookie, shared, persistShared, wasReplaced, customerStatsNow, publicSettings, requireRole, externalizePhotos, trash, broadcastRealtimeSync, SECRET_SETTING_KEYS, emailQueue, flushShared, flushSharedAsync, rejectIfBlacklistedSession, DEMO_ORDER_ID, findProduct, storeCustomerMessage, productExists, productNameOf, categoryOfProduct, findCustomerByNumber });
 
 
-registerStockAndReviewRoutes(app, { getSessionFromRequest, requireRole, shared, setProductStock, findProduct, flushShared, flushSharedAsync, broadcastRealtimeSync, storeCustomerMessage, persistShared, purgeExpiredOrders, productExists, pushCustomerNow, productNameOf, findCustomerByNumber });
+registerStockAndReviewRoutes(app, { getSessionFromRequest, rejectIfBlacklistedSession, requireRole, shared, setProductStock, findProduct, flushShared, flushSharedAsync, broadcastRealtimeSync, storeCustomerMessage, persistShared, purgeExpiredOrders, productExists, pushCustomerNow, productNameOf, findCustomerByNumber });
 
 registerCatalogResetRoutes(app, { requireRole, shared, trash, flushShared, flushSharedAsync, IMG_DIR, broadcastRealtimeSync, externalizePhotos });
 // ─────────────────────────────────────────────────────────────────────────────

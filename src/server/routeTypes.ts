@@ -125,4 +125,5 @@ export interface StockAndReviewRoutesDeps extends BaseRouteDeps {
   productExists: (productId: string) => boolean;
   pushCustomerNow: (customerNumber: string, payload?: any) => void;
   productNameOf: (productId: string, ...rest: any[]) => string;
+  rejectIfBlacklistedSession?: (req: any, res: any) => boolean;
 }

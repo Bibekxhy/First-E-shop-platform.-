@@ -27,6 +27,7 @@ const suites = [
   { name: 'Persistence Topology & Graceful Shutdown', cmd: npxBin, args: ['tsx', 'scripts/test_persistence_topology.ts'] },
   { name: 'Security Headers & CSP', cmd: npxBin, args: ['tsx', 'scripts/test_security_headers.ts'] },
   { name: 'Security Audit & Bug Fixes', cmd: npxBin, args: ['tsx', 'scripts/test_security_audit_fixes.ts'] },
+  { name: 'Multi-Agent Simulation Bug Fixes', cmd: npxBin, args: ['tsx', 'scripts/test_multi_agent_bugfixes.ts'] },
 ];
 
 const startedAll = Date.now();

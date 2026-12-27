@@ -27,7 +27,7 @@ import type { StockAndReviewRoutesDeps } from '../routeTypes.ts';
 export type { StockAndReviewRoutesDeps };
 
 export function registerStockAndReviewRoutes(app: any, deps: StockAndReviewRoutesDeps): void {
-  const { getSessionFromRequest, requireRole, shared, setProductStock, findProduct, flushShared, flushSharedAsync, broadcastRealtimeSync, storeCustomerMessage, persistShared, purgeExpiredOrders, productExists, pushCustomerNow, productNameOf, findCustomerByNumber } = deps;
+  const { getSessionFromRequest, rejectIfBlacklistedSession, requireRole, shared, setProductStock, findProduct, flushShared, flushSharedAsync, broadcastRealtimeSync, storeCustomerMessage, persistShared, purgeExpiredOrders, productExists, pushCustomerNow, productNameOf, findCustomerByNumber } = deps;
   const saveDiskAsync = async (): Promise<boolean> =>
     typeof flushSharedAsync === 'function' ? await flushSharedAsync() : Boolean(flushShared());
   const lookupCustomerByNumber = (num: string) =>
@@ -77,6 +77,13 @@ export function registerStockAndReviewRoutes(app: any, deps: StockAndReviewRoute
       if (!c.partial && c.order?.status === 'rejected') {
         releasePromoUsage(shared, c.order);
         if (c.order.stockReserved) c.order.stockReleased = true; // never auto-restore stock on OOS-declined orders
+      } else if (c.partial && c.order?.stockReserved && typeof c.order.stockReserved === 'object' && !c.order.stockReleased) {
+        for (const p of c.products || []) {
+          if (p?.id) delete c.order.stockReserved[String(p.id)];
+        }
+        if (Object.keys(c.order.stockReserved).length === 0) {
+          delete c.order.stockReserved;
+        }
       }
     }
     shared.ov++;
@@ -273,13 +280,26 @@ export function registerStockAndReviewRoutes(app: any, deps: StockAndReviewRoute
     const prevOrders = JSON.parse(JSON.stringify(shared.orders));
     const prevOv = shared.ov;
     const prevGv = shared.gv;
-    const prevGroups = shared.groups;
+    const prevSv = shared.sv;
+    const prevGroups = JSON.parse(JSON.stringify(shared.groups));
+    const prevSettings = shared.settings ? JSON.parse(JSON.stringify(shared.settings)) : shared.settings;
 
     const touched = new Map<string, { name: string; code: string }>();
     for (const o of chosen) for (const p of o.stockHold.products || []) if (p?.id) touched.set(p.id, { name: String(findProduct(p.id)?.name || p.name || 'Product'), code: String(findProduct(p.id)?.code || p.code || '') });
     for (const o of chosen) { o.stockHold.restockedAt = nowIso; o.updatedAt = nowIso; }
     let productsBack = 0;
-    for (const id of touched.keys()) if (waitingFor(shared.orders, id).length === 0 && findProduct(id)?.isOutOfStock) { setProductStock(id, false); productsBack++; }
+    let restockGroupsChanged = false;
+    let restockSettingsChanged = false;
+    for (const id of touched.keys()) {
+      if (waitingFor(shared.orders, id).length === 0 && findProduct(id)?.isOutOfStock) {
+        const resRestock = applyManualRestock(shared, id, null, findProduct);
+        if (resRestock.groupsChanged) restockGroupsChanged = true;
+        if (resRestock.settingsChanged) restockSettingsChanged = true;
+        productsBack++;
+      }
+    }
+    if (restockGroupsChanged) shared.gv = (Number(shared.gv) || 0) + 1;
+    if (restockSettingsChanged) shared.sv = (Number(shared.sv) || 0) + 1;
     const byCustomer = new Map<string, any[]>();
     for (const o of chosen) { if (!o.customerNumber) continue; (byCustomer.get(o.customerNumber) || byCustomer.set(o.customerNumber, []).get(o.customerNumber)!).push(o); }
     for (const o of chosen) o.serviceNotes = [...(Array.isArray(o.serviceNotes) ? o.serviceNotes : []), `Restocked by ${by}: customer informed`];
@@ -288,7 +308,9 @@ export function registerStockAndReviewRoutes(app: any, deps: StockAndReviewRoute
       shared.orders = prevOrders;
       shared.ov = prevOv;
       shared.gv = prevGv;
+      shared.sv = prevSv;
       shared.groups = prevGroups;
+      shared.settings = prevSettings;
       return res.status(500).json({ ok: false, error: 'Could not save right now. Please try again.' });
     }
     if (isSupabaseConfigured()) {
@@ -298,16 +320,31 @@ export function registerStockAndReviewRoutes(app: any, deps: StockAndReviewRoute
           shared.orders = prevOrders;
           shared.ov = prevOv;
           shared.gv = prevGv;
+          shared.sv = prevSv;
           shared.groups = prevGroups;
+          shared.settings = prevSettings;
           await saveDiskAsync();
           return res.status(500).json({ ok: false, error: rpcRes.error || 'Could not restock orders right now.' });
+        }
+        if (restockGroupsChanged) {
+          for (const id of touched.keys()) {
+            const p = findProduct(id);
+            if (p) {
+              await setProductStockInSupabase(id, Boolean(p.isOutOfStock), p.oosCount, shared.gv, typeof p.stockQty === 'number' ? p.stockQty : null);
+            }
+          }
+        }
+        if (restockSettingsChanged) {
+          await saveSettingsAndVersionsToSupabase(shared);
         }
       } catch (err) {
         console.warn('[supabase] rpcRestockOrders failed:', sanitizeErr(err));
         shared.orders = prevOrders;
         shared.ov = prevOv;
         shared.gv = prevGv;
+        shared.sv = prevSv;
         shared.groups = prevGroups;
+        shared.settings = prevSettings;
         await saveDiskAsync();
         return res.status(500).json({ ok: false, error: 'Could not save right now. Please try again.' });
       }
@@ -320,13 +357,23 @@ export function registerStockAndReviewRoutes(app: any, deps: StockAndReviewRoute
       if (storeCustomerMessage({ customerNumber, key: `restock:${pid}:${list.map((o) => o.id).sort().join(',')}`, kind: 'restocked', title: t.title, text: t.text, orderIds: list.map((o) => o.id), productCodes: info.code ? [info.code] : [], productIds: pid ? [pid] : [] })) customersTold++;
     }
     broadcastRealtimeSync({ ov: shared.ov, type: 'orders', targetCustomerNumbers: Array.from(byCustomer.keys()) });
-    return res.json({ ok: true, ov: shared.ov, gv: shared.gv, orders: chosen.length, customersTold, productsBack });
+    if (restockGroupsChanged || restockSettingsChanged) {
+      broadcastRealtimeSync({
+        ...(restockGroupsChanged ? { gv: shared.gv } : {}),
+        ...(restockSettingsChanged ? { sv: shared.sv } : {}),
+        type: restockGroupsChanged && restockSettingsChanged ? 'sync' : restockGroupsChanged ? 'groups' : 'settings'
+      });
+    }
+    return res.json({ ok: true, ov: shared.ov, gv: shared.gv, sv: shared.sv, orders: chosen.length, customersTold, productsBack });
   });
 
   // Customer inbox: the signed-in customer marks their own messages as read
   app.post('/api/messages/read', async (req: any, res: any) => {
+    if (rejectIfBlacklistedSession?.(req, res)) return;
     const session = getSessionFromRequest(req);
     if (!session || session.role !== 'customer' || !session.customerNumber) return res.status(401).json({ ok: false, error: 'Please sign in.' });
+    const acct = lookupCustomerByNumber(session.customerNumber);
+    if (acct && !acct.loginPinHash) return res.status(403).json({ ok: false, error: 'Please set your login password / PIN first.' });
     const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter((x: any) => typeof x === 'string').slice(0, 100) : [];
     const now = new Date();
     const n = markRead(shared.messages || [], session.customerNumber, ids, now);
@@ -441,8 +488,11 @@ export function registerStockAndReviewRoutes(app: any, deps: StockAndReviewRoute
     } catch { /* try again next time */ }
   }, 10 * 60 * 1000).unref?.();
   app.post('/api/reports', async (req: any, res: any) => {
+    if (rejectIfBlacklistedSession?.(req, res)) return;
     const session: any = getSessionFromRequest(req);
     if (!session || session.role !== 'customer' || !session.customerNumber) return res.status(401).json({ ok: false, error: 'Please sign in to send a report.' });
+    const acct = lookupCustomerByNumber(session.customerNumber);
+    if (acct && !acct.loginPinHash) return res.status(403).json({ ok: false, error: 'Please set your login password / PIN first.' });
     const text = String(req.body?.text ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim();
     if (text.length < 3) return res.status(400).json({ ok: false, error: 'Please write a few words about the problem.' });
     if (text.length > REPORT_MAX) return res.status(400).json({ ok: false, error: `Please keep it under ${REPORT_MAX} letters.` });
@@ -543,8 +593,11 @@ export function registerStockAndReviewRoutes(app: any, deps: StockAndReviewRoute
     return true;
   };
   app.post('/api/feedback', async (req: any, res: any) => {
+    if (rejectIfBlacklistedSession?.(req, res)) return;
     const session = feedbackSession(req);
     if (!session || session.role !== 'customer' || !session.customerNumber) return res.status(401).json({ ok: false, error: 'Please sign in as a customer to leave a review.' });
+    const acct = lookupCustomerByNumber(session.customerNumber);
+    if (acct && !acct.loginPinHash) return res.status(403).json({ ok: false, error: 'Please set your login password / PIN first.' });
     const c = checkFeedback(req.body);
     if (!c.ok) return res.status(400).json({ ok: false, error: c.error });
     if (!productExists(c.productId)) return res.status(404).json({ ok: false, error: 'This product is no longer in the shop.' });
@@ -561,7 +614,6 @@ export function registerStockAndReviewRoutes(app: any, deps: StockAndReviewRoute
       return res.status(429).json({ ok: false, error: 'You sent many reviews just now. Please wait a moment and try again.' });
     }
     const prevFeedback = [...shared.feedback];
-    const acct = lookupCustomerByNumber(session.customerNumber);
     const { review } = saveReview(shared.feedback, { ...c, customerNumber: session.customerNumber, customerName: acct?.name || session.username || '', verified });
     if (!(await saveDiskAsync())) {
       shared.feedback = prevFeedback;
@@ -613,8 +665,13 @@ export function registerStockAndReviewRoutes(app: any, deps: StockAndReviewRoute
     return res.json({ ok: true, reviews: ownerList(shared.feedback || [], productNameOf) });
   });
   app.delete('/api/feedback/:id', async (req: any, res: any) => {
+    if (rejectIfBlacklistedSession?.(req, res)) return;
     const session = feedbackSession(req);
     if (!session) return res.status(401).json({ ok: false, error: 'Please sign in.' });
+    if (session.role === 'customer' && session.customerNumber) {
+      const acct = lookupCustomerByNumber(session.customerNumber);
+      if (acct && !acct.loginPinHash) return res.status(403).json({ ok: false, error: 'Please set your login password / PIN first.' });
+    }
     const list = shared.feedback || [];
     const id = String(req.params.id);
     const prevFeedback = [...list];

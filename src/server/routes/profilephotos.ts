@@ -65,6 +65,7 @@ export function registerProfilePhotoRoutes(app: any, deps: Record<string, any>):
   });
 
   app.get('/api/customers/me/photo-info', async (req: any, res: any) => {
+    if (deps.rejectIfBlacklistedSession?.(req, res)) return;
     const sess = getSessionFromRequest(req);
     if (!sess || sess.role !== 'customer' || !sess.customerNumber) return res.status(401).json({ ok: false });
     if (customerPinMissing(String(sess.customerNumber))) return res.status(403).json({ ok: false, error: 'Please set your login password / PIN first.' });
@@ -92,6 +93,7 @@ export function registerProfilePhotoRoutes(app: any, deps: Record<string, any>):
 
   // body: { data: "<base64 of the original file>" } : the bytes are stored as they arrive
   app.put('/api/customers/me/photo', async (req: any, res: any) => {
+    if (deps.rejectIfBlacklistedSession?.(req, res)) return;
     const sess = getSessionFromRequest(req);
     if (!sess || sess.role !== 'customer' || !sess.customerNumber) return res.status(401).json({ ok: false, error: 'Please sign in first.' });
     if (customerPinMissing(String(sess.customerNumber))) return res.status(403).json({ ok: false, error: 'Please set your login password / PIN first.' });
@@ -129,6 +131,7 @@ export function registerProfilePhotoRoutes(app: any, deps: Record<string, any>):
   });
 
   app.delete('/api/customers/me/photo', async (req: any, res: any) => {
+    if (deps.rejectIfBlacklistedSession?.(req, res)) return;
     const sess = getSessionFromRequest(req);
     if (!sess || sess.role !== 'customer' || !sess.customerNumber) return res.status(401).json({ ok: false, error: 'Please sign in first.' });
     if (customerPinMissing(String(sess.customerNumber))) return res.status(403).json({ ok: false, error: 'Please set your login password / PIN first.' });

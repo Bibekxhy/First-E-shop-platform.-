@@ -19,6 +19,7 @@
     "lint": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
     "test:ui": "tsx scripts/test_ui_shield.tsx",
     "test:core": "node scripts/test_regression_shield.mjs",
+    "test:sim1000": "node scripts/simulate_1000_agents.mjs",
     "test": "npm run test:core"
   },
   "dependencies": {
