@@ -77,6 +77,30 @@ const BLAST_PALETTES: Record<WorldSensoryStyle, BlastPalette> = {
     dragBase: 0.17,
     fullCircleBias: true,
   },
+  'shadow-monarch': {
+    outerRing: '#4c1d95',
+    midRing: '#7c3aed',
+    coreRing: '#e0f2fe',
+    echoRing: '#38bdf8',
+    sparkOuter: '#6d28d9',
+    sparkMid: '#38bdf8',
+    sparkHot: '#f0f9ff',
+    gravityRange: [-190, -20],
+    dragBase: 0.14,
+    fullCircleBias: true,
+  },
+  saitama: {
+    outerRing: '#b91c1c',
+    midRing: '#f59e0b',
+    coreRing: '#fffbeb',
+    echoRing: '#d6c3a5',
+    sparkOuter: '#dc2626',
+    sparkMid: '#fbbf24',
+    sparkHot: '#ffffff',
+    gravityRange: [220, 480],
+    dragBase: 0.12,
+    fullCircleBias: true,
+  },
 };
 
 const randRange = (min: number, max: number) => min + Math.random() * (max - min);

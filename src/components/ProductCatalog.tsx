@@ -1554,7 +1554,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
   const pageDecorActive = resolvePageDecor(settings).active;
 
   return (
-    <div className="relative isolate w-full max-w-2xl sm:max-w-3xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-7xl mx-auto px-3 sm:px-4 py-4 space-y-3.5">
+    <div className="relative isolate w-full max-w-2xl sm:max-w-3xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-7xl mx-auto px-3 sm:px-4 pt-4 pb-24 sm:pb-16 space-y-3.5">
       {!guestMode && !pageDecorActive && <SaleAmbience onSaleOnly={onSaleOnly} />}
       {!guestMode && (
         <>

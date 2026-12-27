@@ -5,7 +5,7 @@
 // (/api/sync, /api/auth/*, /api/orders), or /assets/* JS/CSS bundles here — doing so breaks iframe
 // auth redirects and can serve stale HTML/chunk hashes across deployments.
 
-const IMAGE_CACHE = 'np-images-v23';
+const IMAGE_CACHE = 'np-images-v24';
 const PUBLIC_API_CACHE = 'np-public-api-v1';
 const ACTIVE_CACHES = new Set([IMAGE_CACHE, PUBLIC_API_CACHE]);
 const MAX_IMAGE_ENTRIES = 480;
@@ -102,18 +102,18 @@ self.addEventListener('fetch', (event) => {
   // 2) Cache-First with bounded eviction for immutable product thumbnails (/api/img/* on origin or CDN)
   // and static storefront visual assets. All other requests pass through natively.
   const isApiProductImage = path.startsWith('/api/img/');
-  const isStaticVisualExt = /\.(png|jpe?g|webp|gif|svg|ico)$/i.test(path);
   const isCacheableVisual =
     isApiProductImage ||
     (isSameOrigin &&
       (path.startsWith('/assets/categories/') ||
         path.startsWith('/assets/category-png/') ||
         path.startsWith('/assets/category-audio/') ||
+        path.startsWith('/assets/audio/') ||
+        path.startsWith('/assets/sale-themes/') ||
         path.startsWith('/assets/banners/') ||
         path.startsWith('/assets/decor-particles/') ||
         path.startsWith('/assets/decor-headers/') ||
         path.startsWith('/assets/icons/') ||
-        (path.startsWith('/assets/aistudio/') && isStaticVisualExt) ||
         path.startsWith('/assets/brand-') ||
         path === '/assets/product-fallback.svg' ||
         path === '/assets/chatbot-mascot.png' ||

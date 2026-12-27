@@ -3,12 +3,16 @@ import { flushSync } from 'react-dom';
 import { WebGLBlastEngine, type WebGLBlastFrameParams } from '../utils/webglBlastEngine';
 import {
   BLAST_TOTAL_DURATION_SEC,
+  cancelWorldBlast,
   fireWorldBlastRecoil,
   getActiveWorldBlastRequest,
   notifyAtomicSwapCommitted,
   OPAQUE_SWAP_COMMIT_SEC,
   publishBlastSnapshot,
+  SAITAMA_BLAST_TOTAL_DURATION_SEC,
+  SAITAMA_SWAP_COMMIT_SEC,
   sampleBlastAudioElapsedMs,
+  setBlastInteractionLock,
   setBlastShellLock,
   SHOCKWAVE_RECOIL_SEC,
   subscribeGridAudioStart,
@@ -16,16 +20,21 @@ import {
   type ActiveWorldBlastRequest,
   type GridAudioStartEvent,
 } from '../utils/worldBlastOrchestrator';
-import { triggerWorldHaptic } from '../utils/worldMotionPrefs';
+import { triggerWorldHaptic, type WorldSensoryStyle } from '../utils/worldMotionPrefs';
 import {
+  sampleGridAudioEnergy,
   triggerBaryonBlastAudio,
+  triggerShadowMonarchAriseDropAudio,
   triggerTsukuyomiCrowBlastAudio,
   triggerTsukuyomiEyeLockAudio,
+  type GridAudioEnergySample,
 } from '../utils/customGridAudio';
 
 interface WorldBlastStageProps {
   /** Only keep WebGL2 stage mounted/warm when the authenticated customer shop is active */
   enabled: boolean;
+  /** Currently active storefront Grid 4 world so only its textures/shaders are preloaded and warmed */
+  activeWorld?: WorldSensoryStyle | null;
 }
 
 const COLD_AUDIO_MAX_WAIT_MS = 780;
@@ -47,19 +56,37 @@ const DYNAMIC_SCALE_FLOOR = 0.52;
  * - Samples hardware AudioContext.currentTime every frame during buildup for ±2ms audio-visual lock.
  * - Executes the atomic storefront dark-world + 4-column swap strictly behind the 100% opaque Sakuga peak flash.
  */
-export const WorldBlastStage: React.FC<WorldBlastStageProps> = ({ enabled }) => {
+export const WorldBlastStage: React.FC<WorldBlastStageProps> = ({ enabled, activeWorld = null }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const shieldRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<WebGLBlastEngine | null>(null);
+  const activeWorldRef = useRef<WorldSensoryStyle | null>(activeWorld);
+  activeWorldRef.current = activeWorld;
   const rafRef = useRef<number | null>(null);
   const timersRef = useRef<number[]>([]);
   const audioUnsubRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.prepareWorld(activeWorld);
+    if (
+      activeWorld &&
+      rafRef.current === null &&
+      getActiveWorldBlastRequest() === null &&
+      canvasRef.current?.style.visibility !== 'visible'
+    ) {
+      engine.warmUp(activeWorld);
+    }
+  }, [enabled, activeWorld]);
 
   useEffect(() => {
     if (!enabled || typeof window === 'undefined') return;
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const engine = new WebGLBlastEngine(canvas);
+    const engine = new WebGLBlastEngine(canvas, activeWorldRef.current);
     engineRef.current = engine;
 
     // Cache viewport dimensions on resize so the 60fps rAF hot loop never queries window layout properties
@@ -75,34 +102,58 @@ export const WorldBlastStage: React.FC<WorldBlastStageProps> = ({ enabled }) => 
     window.addEventListener('resize', handleResize, { passive: true });
     window.addEventListener('orientationchange', handleResize, { passive: true });
 
-    // Pre-warm GPU shader pipeline during idle so the very first Grid 4 tap has zero compile stutter
+    // Pre-warm GPU shader pipeline during idle ONLY while no blast is active and canvas is strictly hidden
     const idleWin = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
       cancelIdleCallback?: (id: number) => void;
     };
     let idleId: number | null = null;
     let warmTimer: number | null = null;
+    const cancelPendingWarmUp = () => {
+      if (idleId !== null && typeof idleWin.cancelIdleCallback === 'function') {
+        idleWin.cancelIdleCallback(idleId);
+        idleId = null;
+      }
+      if (warmTimer !== null) {
+        window.clearTimeout(warmTimer);
+        warmTimer = null;
+      }
+    };
+    const runIdleWarmUp = () => {
+      idleId = null;
+      warmTimer = null;
+      if (
+        rafRef.current !== null ||
+        getActiveWorldBlastRequest() !== null ||
+        canvas.style.visibility === 'visible'
+      ) {
+        return;
+      }
+      const targetWorld = activeWorldRef.current;
+      if (!targetWorld) return;
+      engine.warmUp(targetWorld);
+      handleResize();
+    };
     if (typeof idleWin.requestIdleCallback === 'function') {
-      idleId = idleWin.requestIdleCallback(() => {
-        engine.warmUp();
-        handleResize();
-      }, { timeout: 1400 });
+      idleId = idleWin.requestIdleCallback(runIdleWarmUp, { timeout: 1400 });
     } else {
-      warmTimer = window.setTimeout(() => {
-        engine.warmUp();
-        handleResize();
-      }, 360);
+      warmTimer = window.setTimeout(runIdleWarmUp, 360);
     }
 
-    // Single reusable mutable frame-params object (zero GC pressure across the entire blast)
+    // Single reusable mutable frame-params & audio-energy objects (zero GC pressure across the entire blast)
+    const audioSample: GridAudioEnergySample = { bass: 0, mid: 0, energy: 0, beat: 0 };
     const frameParams: WebGLBlastFrameParams = {
-      world: 'tsukuyomi',
+      world: activeWorldRef.current ?? 'shadow-monarch',
       phaseMode: 0,
       originX: 0.5,
       originY: 0.2,
       buildupProgress: 0,
       blastSec: 0,
       clockSec: 0,
+      audioBass: 0,
+      audioMid: 0,
+      audioEnergy: 0,
+      audioBeat: 0,
     };
 
     const clearAuxTimers = () => {
@@ -130,17 +181,29 @@ export const WorldBlastStage: React.FC<WorldBlastStageProps> = ({ enabled }) => 
       clearAuxTimers();
     };
 
+    const setShieldVisible = (visible: boolean) => {
+      const shield = shieldRef.current;
+      if (shield) {
+        shield.style.display = visible ? 'block' : 'none';
+      }
+    };
+
     const startBlastLoop = (req: ActiveWorldBlastRequest | null) => {
       stopLoop();
       if (!req) {
         engine.clear();
         canvas.style.opacity = '0';
         canvas.style.visibility = 'hidden';
+        setShieldVisible(false);
         return;
       }
+      setShieldVisible(true);
+      // Abort any pending idle shader warm-up immediately so it can never render onto the live visible canvas
+      cancelPendingWarmUp();
 
-      if (req.world === 'jiraiya') {
-        // Jiraiya runs pure 3D Heaven Door with zero WebGL2 canvas compositing or swapchain resize
+      const usesCustomOverlay = req.world === 'jiraiya' || req.world === 'saitama';
+      if (usesCustomOverlay) {
+        // Jiraiya (3D Heaven Door) & Saitama (Live Earthquake Crack + Rolling Dust Cloud) run custom overlay stages with zero generic WebGL flash
         canvas.style.opacity = '0';
         canvas.style.visibility = 'hidden';
       } else {
@@ -154,7 +217,8 @@ export const WorldBlastStage: React.FC<WorldBlastStageProps> = ({ enabled }) => 
       let detonateStartPerfMs = 0;
       let inhaleHapticFired = false;
       let swapCommitted = false;
-      let jiraiyaGateOpenPending = false;
+      let jiraiyaGateOpenFramesLeft = 0;
+      let jiraiyaWaitOpaqueStartMs = 0;
       let recoilFired = false;
       let audioConfirmed = sampleBlastAudioElapsedMs(req) !== null;
 
@@ -213,6 +277,18 @@ export const WorldBlastStage: React.FC<WorldBlastStageProps> = ({ enabled }) => 
         frameParams.originX = originUvX;
         frameParams.originY = originUvY;
         frameParams.clockSec = clockSec;
+        if (req.syncToAudio) {
+          sampleGridAudioEnergy(audioSample);
+          frameParams.audioBass = audioSample.bass;
+          frameParams.audioMid = audioSample.mid;
+          frameParams.audioEnergy = audioSample.energy;
+          frameParams.audioBeat = audioSample.beat;
+        } else {
+          frameParams.audioBass = 0;
+          frameParams.audioMid = 0;
+          frameParams.audioEnergy = 0;
+          frameParams.audioBeat = 0;
+        }
 
         if (mode === 'buildup') {
           let elapsedMs: number;
@@ -247,14 +323,29 @@ export const WorldBlastStage: React.FC<WorldBlastStageProps> = ({ enabled }) => 
           }
 
           if (elapsedMs >= req.impactMs) {
-            mode = 'detonate';
-            detonateStartPerfMs = nowMs;
-
-            // JIRAIYA ONLY: Commit the 4-column + Mount Myoboku background swap FIRST while the closed
-            // 3D Heaven's Gate is 100% opaque, then open the door on the very next clean painted frame!
+            // JIRAIYA ONLY: Strictly interlock the atomic light->dark background & header swap behind
+            // a 100% opaque closed Heaven Door (even on cold network image loads), with a 650ms safety cap!
             if (req.world === 'jiraiya') {
+              if (jiraiyaWaitOpaqueStartMs === 0) {
+                jiraiyaWaitOpaqueStartMs = nowMs;
+              }
+              const gateEl = document.querySelector<HTMLElement>('[data-testid="jiraiya-heaven-gate"]');
+              const gatePreparing = Boolean(
+                gateEl && gateEl.classList.contains('np-jiraiya-gate-stage--preparing')
+              );
+              const gateOpacity = gateEl ? parseFloat(window.getComputedStyle(gateEl).opacity || '0') : 0;
+              const isGateSolidOpaque = Boolean(gateEl && !gatePreparing && gateOpacity >= 0.995);
+              if (!isGateSolidOpaque && nowMs - jiraiyaWaitOpaqueStartMs < 650) {
+                rafRef.current = window.requestAnimationFrame(tick);
+                return;
+              }
+
+              mode = 'detonate';
+              detonateStartPerfMs = nowMs;
               swapCommitted = true;
-              jiraiyaGateOpenPending = true;
+              // Hold 2 clean compositor frames after flushSync so Mount Myoboku sky & dark header
+              // are 100% painted behind the closed opaque doors before the 3D swing starts!
+              jiraiyaGateOpenFramesLeft = 2;
               skipGovernorNextFrame = true;
               try {
                 flushSync(() => {
@@ -269,6 +360,9 @@ export const WorldBlastStage: React.FC<WorldBlastStageProps> = ({ enabled }) => 
               return;
             }
 
+            mode = 'detonate';
+            detonateStartPerfMs = nowMs;
+
             // Fire large blast-slam -> slow-draining haptic pattern right at Frame 0
             triggerWorldHaptic(req.world);
             // Fire world-signature detonation audio at exact Frame 0!
@@ -276,12 +370,16 @@ export const WorldBlastStage: React.FC<WorldBlastStageProps> = ({ enabled }) => 
               triggerTsukuyomiCrowBlastAudio();
             } else if (req.world === 'baryon' && req.syncToAudio) {
               triggerBaryonBlastAudio();
+            } else if (req.world === 'shadow-monarch' && req.syncToAudio) {
+              triggerShadowMonarchAriseDropAudio();
             }
             // Render Frame 0 of detonation immediately (100% opaque Sakuga impact frame!)
-            frameParams.phaseMode = 2;
-            frameParams.buildupProgress = 1;
-            frameParams.blastSec = 0.001;
-            engine.render(frameParams);
+            if (req.world !== 'saitama') {
+              frameParams.phaseMode = 2;
+              frameParams.buildupProgress = 1;
+              frameParams.blastSec = 0.001;
+              engine.render(frameParams);
+            }
             publishBlastSnapshot({
               id: req.id,
               world: req.world,
@@ -291,7 +389,7 @@ export const WorldBlastStage: React.FC<WorldBlastStageProps> = ({ enabled }) => 
               buildupProgress: 1,
               blastSec: 0.001,
             });
-          } else if (req.world !== 'jiraiya') {
+          } else if (req.world !== 'jiraiya' && req.world !== 'saitama') {
             frameParams.phaseMode = 1;
             frameParams.buildupProgress = buildupProgress;
             frameParams.blastSec = 0;
@@ -302,9 +400,13 @@ export const WorldBlastStage: React.FC<WorldBlastStageProps> = ({ enabled }) => 
           return;
         }
 
-        // JIRAIYA ONLY: Start the 3D Heaven's Gate swing on the first clean frame AFTER the hidden swap painted!
-        if (jiraiyaGateOpenPending) {
-          jiraiyaGateOpenPending = false;
+        // JIRAIYA ONLY: Start the 3D Heaven's Gate swing only after 2 clean painted frames post-swap!
+        if (jiraiyaGateOpenFramesLeft > 0) {
+          jiraiyaGateOpenFramesLeft -= 1;
+          if (jiraiyaGateOpenFramesLeft > 0) {
+            rafRef.current = window.requestAnimationFrame(tick);
+            return;
+          }
           detonateStartPerfMs = nowMs;
           publishBlastSnapshot({
             id: req.id,
@@ -322,7 +424,14 @@ export const WorldBlastStage: React.FC<WorldBlastStageProps> = ({ enabled }) => 
 
         // Synchronized large blast-time slam -> slow exponential damped drain on the WebGL2 blast layer
         // (shifts shader origin instead of translating the canvas so the full-bleed opaque flash never shows edge gaps)
-        const shakeAmp = req.world === 'baryon' ? 22 : req.world === 'hinata' ? 14 : 20;
+        const shakeAmp =
+          req.world === 'baryon'
+            ? 22
+            : req.world === 'shadow-monarch'
+            ? 21
+            : req.world === 'hinata'
+            ? 14
+            : 20;
         const shakeDecay = Math.exp(-blastSec * 2.15);
         const shakeFreq = 38 - Math.min(18, blastSec * 14);
         const shakePxX = -shakeAmp * shakeDecay * Math.sin(blastSec * shakeFreq + 0.52);
@@ -331,20 +440,21 @@ export const WorldBlastStage: React.FC<WorldBlastStageProps> = ({ enabled }) => 
         frameParams.originY = Math.max(0.01, Math.min(0.99, originUvY + shakePxY / cachedVh));
 
         // Render the WebGL2 frame FIRST so the GPU canvas is guaranteed 100% opaque before any DOM mutation!
-        if (req.world !== 'jiraiya') {
+        if (req.world !== 'jiraiya' && req.world !== 'saitama') {
           frameParams.phaseMode = 2;
           frameParams.buildupProgress = 1;
           frameParams.blastSec = blastSec;
           engine.render(frameParams);
         }
 
-        // Commit the entire dark-world + 4-column storefront switch strictly ONCE behind the 100% opaque flash!
-        if (!swapCommitted && blastSec >= OPAQUE_SWAP_COMMIT_SEC) {
+        const swapCommitSec = req.world === 'saitama' ? SAITAMA_SWAP_COMMIT_SEC : OPAQUE_SWAP_COMMIT_SEC;
+        // Commit the entire world + 4-column storefront switch strictly ONCE behind the 100% opaque flash/dust cloud!
+        if (!swapCommitted && blastSec >= swapCommitSec) {
           swapCommitted = true;
           // Exclude the single intentional flushSync DOM commit frame from GPU frame-budget throttling
           skipGovernorNextFrame = true;
           try {
-            // Apply dark theme class + notify world overlay + commit 4 columns atomically in one synchronous beat
+            // Apply world class + notify world overlay + commit 4 columns atomically in one synchronous beat
             notifyAtomicSwapCommitted(req.world, req.id, req.isReplay);
             if (req.onAtomicSwap) {
               flushSync(() => {
@@ -357,8 +467,9 @@ export const WorldBlastStage: React.FC<WorldBlastStageProps> = ({ enabled }) => 
           }
         }
 
-        // Fire synchronized whole-viewport seismic recoil right as the opaque flash parts (disabled for Jiraiya!)
-        if (!recoilFired && blastSec >= SHOCKWAVE_RECOIL_SEC) {
+        const recoilAtSec = req.world === 'saitama' ? SAITAMA_SWAP_COMMIT_SEC + 0.025 : SHOCKWAVE_RECOIL_SEC;
+        // Fire synchronized whole-viewport seismic recoil right as the opaque flash/dust wave parts (disabled for Jiraiya!)
+        if (!recoilFired && blastSec >= recoilAtSec) {
           recoilFired = true;
           if (req.world !== 'jiraiya') {
             fireWorldBlastRecoil(req.world, scheduleAux);
@@ -374,13 +485,17 @@ export const WorldBlastStage: React.FC<WorldBlastStageProps> = ({ enabled }) => 
           });
         }
 
-        if (blastSec >= BLAST_TOTAL_DURATION_SEC) {
-          if (req.world !== 'jiraiya') {
+        const totalBlastSec =
+          req.world === 'saitama' ? SAITAMA_BLAST_TOTAL_DURATION_SEC : BLAST_TOTAL_DURATION_SEC;
+        if (blastSec >= totalBlastSec) {
+          if (req.world !== 'jiraiya' && req.world !== 'saitama') {
             engine.clear();
           }
           canvas.style.opacity = '0';
           canvas.style.visibility = 'hidden';
+          setShieldVisible(false);
           setBlastShellLock(false);
+          setBlastInteractionLock(false);
           rafRef.current = null;
           // If the entire blast finished at a rock-solid 60fps on balanced/high tier after a transient dip,
           // gently recover render resolution for the next tap (lite tier keeps its learned fast scale).
@@ -398,7 +513,7 @@ export const WorldBlastStage: React.FC<WorldBlastStageProps> = ({ enabled }) => 
             originX: req.originX,
             originY: req.originY,
             buildupProgress: 1,
-            blastSec: BLAST_TOTAL_DURATION_SEC,
+            blastSec: totalBlastSec,
           });
           req.onComplete?.();
           return;
@@ -419,15 +534,15 @@ export const WorldBlastStage: React.FC<WorldBlastStageProps> = ({ enabled }) => 
     return () => {
       unsub();
       stopLoop();
-      if (idleId !== null && typeof idleWin.cancelIdleCallback === 'function') {
-        idleWin.cancelIdleCallback(idleId);
-      }
-      if (warmTimer !== null) {
-        window.clearTimeout(warmTimer);
-      }
+      cancelPendingWarmUp();
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('orientationchange', handleResize);
+      setShieldVisible(false);
       setBlastShellLock(false);
+      setBlastInteractionLock(false);
+      if (getActiveWorldBlastRequest()) {
+        cancelWorldBlast();
+      }
       engine.dispose();
       engineRef.current = null;
     };
@@ -436,12 +551,21 @@ export const WorldBlastStage: React.FC<WorldBlastStageProps> = ({ enabled }) => 
   if (!enabled) return null;
 
   return (
-    <canvas
-      ref={canvasRef}
-      aria-hidden="true"
-      data-testid="webgl2-world-blast-stage"
-      className="fixed inset-0 w-full h-full z-[62] pointer-events-none select-none"
-      style={{ opacity: 0, visibility: 'hidden', contain: 'strict', willChange: 'opacity' }}
-    />
+    <>
+      <canvas
+        ref={canvasRef}
+        aria-hidden="true"
+        data-testid="webgl2-world-blast-stage"
+        className="fixed inset-0 w-full h-full z-[62] pointer-events-none select-none"
+        style={{ opacity: 0, visibility: 'hidden', contain: 'strict', willChange: 'opacity' }}
+      />
+      <div
+        ref={shieldRef}
+        aria-hidden="true"
+        data-testid="world-blast-interaction-shield"
+        className="fixed inset-0 z-[9999] bg-transparent select-none touch-none"
+        style={{ display: 'none', pointerEvents: 'auto' }}
+      />
+    </>
   );
 };

@@ -1183,6 +1183,12 @@ export async function saveCredentialsToSupabase(cred: any): Promise<{ ok: boolea
 // ---------------------------------------------------------------------------
 const lastSyncedGroupFp = new Map<string, string>();
 const lastSyncedProductFp = new Map<string, string>();
+let catalogSyncQueue: Promise<unknown> = Promise.resolve();
+
+export function invalidateCatalogSyncFingerprints(): void {
+  lastSyncedGroupFp.clear();
+  lastSyncedProductFp.clear();
+}
 
 function computeGroupFp(g: any, gIdx: number): string {
   return sha1(
@@ -1234,21 +1240,25 @@ function computeProductFp(it: any, gid: string, itIdx: number, gCat: string): st
 export function primeCatalogSyncFingerprints(groups: any[]): void {
   lastSyncedGroupFp.clear();
   lastSyncedProductFp.clear();
+  const seenGroupIds = new Set<string>();
   const seenProdIds = new Set<string>();
   (Array.isArray(groups) ? groups : []).forEach((g: any, gIdx: number) => {
-    if (!g?.id) return;
-    const gid = String(g.id);
-    lastSyncedGroupFp.set(gid, computeGroupFp(g, gIdx));
+    const gid = String(g?.id || '').trim();
+    if (!gid) return;
+    if (!seenGroupIds.has(gid)) {
+      seenGroupIds.add(gid);
+      lastSyncedGroupFp.set(gid, computeGroupFp(g, gIdx));
+    }
     (Array.isArray(g.items) ? g.items : []).forEach((it: any, itIdx: number) => {
-      if (!it?.id || seenProdIds.has(String(it.id))) return;
-      const pid = String(it.id);
+      const pid = String(it?.id || '').trim();
+      if (!pid || seenProdIds.has(pid)) return;
       seenProdIds.add(pid);
       lastSyncedProductFp.set(pid, computeProductFp(it, gid, itIdx, String(g.category || 'uncategorized')));
     });
   });
 }
 
-export async function syncCatalogToSupabase(
+async function runCatalogSyncToSupabase(
   groups: any[],
   gv?: number,
   opts?: { forceFull?: boolean }
@@ -1265,7 +1275,8 @@ export async function syncCatalogToSupabase(
     ? Array.from(lastSyncedProductFp.keys())
     : (await fetchAllRows('products', 'id')).map((r: any) => String(r.id));
 
-  const groupRows: any[] = [];
+  const allGroupRowsById = new Map<string, any>();
+  const dirtyGroupIds = new Set<string>();
   const productRows: any[] = [];
   const imageRows: any[] = [];
   const sizeRows: any[] = [];
@@ -1274,18 +1285,19 @@ export async function syncCatalogToSupabase(
   const desiredGroupIds = new Set<string>();
   const desiredProductIds = new Set<string>();
   const changedProductIds = new Set<string>();
+  const referencedGroupIds = new Set<string>();
   const nextGroupFp = new Map<string, string>();
   const nextProductFp = new Map<string, string>();
   const seenProdIds = new Set<string>();
 
   (Array.isArray(groups) ? groups : []).forEach((g: any, gIdx: number) => {
-    if (!g?.id) return;
-    const gid = String(g.id);
+    const gid = String(g?.id || '').trim();
+    if (!gid) return;
     desiredGroupIds.add(gid);
-    const gFp = computeGroupFp(g, gIdx);
-    nextGroupFp.set(gid, gFp);
-    if (!useDelta || lastSyncedGroupFp.get(gid) !== gFp) {
-      groupRows.push({
+    if (!allGroupRowsById.has(gid)) {
+      const gFp = computeGroupFp(g, gIdx);
+      nextGroupFp.set(gid, gFp);
+      allGroupRowsById.set(gid, {
         id: gid,
         name: String(g.name || 'Unnamed Group'),
         category: String(g.category || 'uncategorized'),
@@ -1296,11 +1308,14 @@ export async function syncCatalogToSupabase(
         created_at: toIso(g.createdAt, nowIso),
         updated_at: toIso(g.updatedAt, nowIso)
       });
+      if (!useDelta || lastSyncedGroupFp.get(gid) !== gFp) {
+        dirtyGroupIds.add(gid);
+      }
     }
 
     (Array.isArray(g.items) ? g.items : []).forEach((it: any, itIdx: number) => {
-      if (!it?.id || seenProdIds.has(String(it.id))) return;
-      const pid = String(it.id);
+      const pid = String(it?.id || '').trim();
+      if (!pid || seenProdIds.has(pid)) return;
       seenProdIds.add(pid);
       desiredProductIds.add(pid);
       const pFp = computeProductFp(it, gid, itIdx, String(g.category || 'uncategorized'));
@@ -1310,6 +1325,7 @@ export async function syncCatalogToSupabase(
         return;
       }
       changedProductIds.add(pid);
+      referencedGroupIds.add(gid);
 
       productRows.push({
         id: pid,
@@ -1395,67 +1411,121 @@ export async function syncCatalogToSupabase(
     });
   });
 
-  // Delete removed products & groups first (cascades images/sizes/comboParts)
-  const removedProducts = existingProductIds.filter((id) => !desiredProductIds.has(id));
-  const removedGroups = existingGroupIds.filter((id) => !desiredGroupIds.has(id));
-  await deleteByIds('products', 'id', removedProducts);
-  await deleteByIds('product_groups', 'id', removedGroups);
-
-  await upsertBatches('product_groups', groupRows, 'id');
-  await upsertBatches('products', productRows, 'id');
-
-  if (changedProductIds.size > 0) {
-    const changedProdList = Array.from(changedProductIds);
-    const fetchChildRowsForChanged = async (table: string, selectCols: string): Promise<any[]> => {
-      if (!useDelta) return fetchAllRows(table, selectCols);
-      const out: any[] = [];
-      for (let i = 0; i < changedProdList.length; i += 200) {
-        const chunk = changedProdList.slice(i, i + 200);
-        const { data, error } = await sb.from(table).select(selectCols).in('product_id', chunk);
-        if (error) throw new Error(`${table} delta query failed: ${sanitizeErr(error)}`);
-        if (data?.length) out.push(...data);
-      }
-      return out;
-    };
-
-    const keepImgIds = new Set(imageRows.map((r) => r.id));
-    const existingImgRows = await fetchChildRowsForChanged('product_images', 'id,product_id');
-    const staleImgIds = existingImgRows
-      .filter((r: any) => changedProductIds.has(String(r.product_id)) && !keepImgIds.has(String(r.id)))
-      .map((r: any) => String(r.id));
-    await deleteByIds('product_images', 'id', staleImgIds);
-
-    const keepSizeIds = new Set(sizeRows.map((r) => r.id));
-    const existingSizeRows = await fetchChildRowsForChanged('product_sizes', 'id,product_id');
-    const staleSizeIds = existingSizeRows
-      .filter((r: any) => changedProductIds.has(String(r.product_id)) && !keepSizeIds.has(String(r.id)))
-      .map((r: any) => String(r.id));
-    await deleteByIds('product_sizes', 'id', staleSizeIds);
-
-    const existingPartRows = await fetchChildRowsForChanged('product_combo_parts', 'id,product_id');
-    const keepPartKeys = new Set(comboPartRows.map((r) => `${r.product_id}|${r.id}`));
-    for (const r of existingPartRows) {
-      if (changedProductIds.has(String(r.product_id)) && !keepPartKeys.has(`${r.product_id}|${r.id}`)) {
-        await sb.from('product_combo_parts').delete().eq('product_id', r.product_id).eq('id', r.id);
-      }
+  // Always include every parent group referenced by an upserted product so products_group_id_fkey can never fail
+  // even if delta fingerprints drifted or a group row was removed out-of-band.
+  const groupRowsToUpsert: any[] = [];
+  for (const [gid, row] of allGroupRowsById.entries()) {
+    if (!useDelta || dirtyGroupIds.has(gid) || referencedGroupIds.has(gid)) {
+      groupRowsToUpsert.push(row);
     }
   }
 
-  await upsertBatches('product_images', imageRows, 'id');
-  await upsertBatches('product_sizes', sizeRows, 'id');
-  await upsertBatches('product_combo_parts', comboPartRows, 'product_id,id');
+  const removedProducts = existingProductIds.filter((id) => !desiredProductIds.has(id));
+  const removedGroups = existingGroupIds.filter((id) => !desiredGroupIds.has(id));
 
-  if (gv !== undefined) {
-    const { error } = await sb.from('store_settings').update({ gv: cleanInt(gv, 0), updated_at: nowIso }).eq('id', 1);
-    if (error) throw new Error(`store_settings gv update failed: ${sanitizeErr(error)}`);
+  try {
+    // 1. Delete removed products first (releases unique code/slug/token slots without touching parent groups)
+    await deleteByIds('products', 'id', removedProducts);
+
+    // 2. Upsert all changed & product-referenced parent groups BEFORE upserting products
+    await upsertBatches('product_groups', groupRowsToUpsert, 'id');
+
+    // 3. Upsert products (every parent group_id is guaranteed to exist in product_groups)
+    await upsertBatches('products', productRows, 'id');
+
+    if (changedProductIds.size > 0) {
+      const changedProdList = Array.from(changedProductIds);
+      const fetchChildRowsForChanged = async (table: string, selectCols: string): Promise<any[]> => {
+        if (!useDelta) return fetchAllRows(table, selectCols);
+        const out: any[] = [];
+        for (let i = 0; i < changedProdList.length; i += 200) {
+          const chunk = changedProdList.slice(i, i + 200);
+          const { data, error } = await sb.from(table).select(selectCols).in('product_id', chunk);
+          if (error) throw new Error(`${table} delta query failed: ${sanitizeErr(error)}`);
+          if (data?.length) out.push(...data);
+        }
+        return out;
+      };
+
+      const keepImgIds = new Set(imageRows.map((r) => r.id));
+      const existingImgRows = await fetchChildRowsForChanged('product_images', 'id,product_id');
+      const staleImgIds = existingImgRows
+        .filter((r: any) => changedProductIds.has(String(r.product_id)) && !keepImgIds.has(String(r.id)))
+        .map((r: any) => String(r.id));
+      await deleteByIds('product_images', 'id', staleImgIds);
+
+      const keepSizeIds = new Set(sizeRows.map((r) => r.id));
+      const existingSizeRows = await fetchChildRowsForChanged('product_sizes', 'id,product_id');
+      const staleSizeIds = existingSizeRows
+        .filter((r: any) => changedProductIds.has(String(r.product_id)) && !keepSizeIds.has(String(r.id)))
+        .map((r: any) => String(r.id));
+      await deleteByIds('product_sizes', 'id', staleSizeIds);
+
+      const existingPartRows = await fetchChildRowsForChanged('product_combo_parts', 'id,product_id');
+      const keepPartKeys = new Set(comboPartRows.map((r) => `${r.product_id}|${r.id}`));
+      for (const r of existingPartRows) {
+        if (changedProductIds.has(String(r.product_id)) && !keepPartKeys.has(`${r.product_id}|${r.id}`)) {
+          await sb.from('product_combo_parts').delete().eq('product_id', r.product_id).eq('id', r.id);
+        }
+      }
+    }
+
+    await upsertBatches('product_images', imageRows, 'id');
+    await upsertBatches('product_sizes', sizeRows, 'id');
+    await upsertBatches('product_combo_parts', comboPartRows, 'product_id,id');
+
+    // 4. Delete removed groups LAST (after surviving/moved products are already re-parented, preventing unintended CASCADE deletes)
+    await deleteByIds('product_groups', 'id', removedGroups);
+
+    if (gv !== undefined) {
+      const { error } = await sb.from('store_settings').update({ gv: cleanInt(gv, 0), updated_at: nowIso }).eq('id', 1);
+      if (error) throw new Error(`store_settings gv update failed: ${sanitizeErr(error)}`);
+    }
+
+    lastSyncedGroupFp.clear();
+    for (const [k, v] of nextGroupFp.entries()) lastSyncedGroupFp.set(k, v);
+    lastSyncedProductFp.clear();
+    for (const [k, v] of nextProductFp.entries()) lastSyncedProductFp.set(k, v);
+
+    return { ok: true, delta: useDelta };
+  } catch (err) {
+    // Never leave in-memory delta fingerprints out of sync with PostgreSQL after a failed/partial sync
+    invalidateCatalogSyncFingerprints();
+    if (useDelta && /products_group_id_fkey|foreign key constraint/i.test(String((err as any)?.message || err))) {
+      return runCatalogSyncToSupabase(groups, gv, { forceFull: true });
+    }
+    throw err;
   }
+}
 
-  lastSyncedGroupFp.clear();
-  for (const [k, v] of nextGroupFp.entries()) lastSyncedGroupFp.set(k, v);
-  lastSyncedProductFp.clear();
-  for (const [k, v] of nextProductFp.entries()) lastSyncedProductFp.set(k, v);
+export function syncCatalogToSupabase(
+  groups: any[],
+  gv?: number,
+  opts?: { forceFull?: boolean }
+): Promise<{ ok: boolean; skipped?: boolean; delta?: boolean }> {
+  const run = catalogSyncQueue.then(
+    () => runCatalogSyncToSupabase(groups, gv, opts),
+    () => runCatalogSyncToSupabase(groups, gv, opts)
+  );
+  catalogSyncQueue = run.then(() => undefined, () => undefined);
+  return run;
+}
 
-  return { ok: true, delta: useDelta };
+export function deleteProductGroupsInSupabase(ids: string[]): Promise<void> {
+  const cleanIds = (Array.isArray(ids) ? ids : []).map((id) => String(id || '').trim()).filter(Boolean);
+  if (!cleanIds.length || !isSupabaseConfigured()) return Promise.resolve();
+  const run = catalogSyncQueue.then(
+    async () => {
+      invalidateCatalogSyncFingerprints();
+      await deleteByIds('product_groups', 'id', cleanIds);
+    },
+    async () => {
+      invalidateCatalogSyncFingerprints();
+      await deleteByIds('product_groups', 'id', cleanIds);
+    }
+  );
+  catalogSyncQueue = run.then(() => undefined, () => undefined);
+  return run;
 }
 
 export async function setProductStockInSupabase(

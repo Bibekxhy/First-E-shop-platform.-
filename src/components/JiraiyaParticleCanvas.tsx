@@ -154,6 +154,7 @@ export const JiraiyaParticleCanvas: React.FC<JiraiyaParticleCanvasProps> = ({
   const viewportRef = useRef({ vw: 390, vh: 844 });
   const lastPhaseRef = useRef<JiraiyaPhase>('idle');
   const lastStrikeKeyRef = useRef<number>(0);
+  const lastScrollAtRef = useRef<number>(0);
 
   // Load sprite sheets & pre-bake soft glow stamps once
   useEffect(() => {
@@ -491,18 +492,22 @@ export const JiraiyaParticleCanvas: React.FC<JiraiyaParticleCanvasProps> = ({
 
     const onScroll = () => {
       const now = performance.now();
+      lastScrollAtRef.current = now;
       if (now - lastScrollSpawn < 380) return;
       lastScrollSpawn = now;
       const { vw, vh } = viewportRef.current;
-      // On mid-range Android ('balanced'), spawn lightweight glow sparks only so scrolling never allocates sprite motes
-      spawnAt(rand(24, vw - 24), vh - rand(18, 65), gpuTier === 'high' ? 1 : 0, 2);
+      spawnAt(rand(24, vw - 24), vh - rand(18, 65), 1, 2);
     };
 
     window.addEventListener('pointerdown', onPointerDown, { passive: true });
-    window.addEventListener('scroll', onScroll, { passive: true });
+    if (gpuTier === 'high') {
+      window.addEventListener('scroll', onScroll, { passive: true });
+    }
     return () => {
       window.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('scroll', onScroll);
+      if (gpuTier === 'high') {
+        window.removeEventListener('scroll', onScroll);
+      }
     };
   }, [phase, disabled, paused]);
 
@@ -519,15 +524,17 @@ export const JiraiyaParticleCanvas: React.FC<JiraiyaParticleCanvasProps> = ({
     if (!ctx) return;
 
     let rafId = 0;
+    let resizeTimer: number | null = null;
     const gpu = getMobileGpuProfile();
+    const isLiteOrBalanced = gpu.tier !== 'high';
     let dpr = Math.min(window.devicePixelRatio || 1, gpu.maxDpr);
     let vw = window.innerWidth || 390;
     let vh = window.innerHeight || 844;
 
-    const resize = () => {
+    const applyCanvasSize = (nextVw: number, nextVh: number) => {
       dpr = Math.min(window.devicePixelRatio || 1, gpu.maxDpr);
-      vw = window.innerWidth || 390;
-      vh = window.innerHeight || 844;
+      vw = nextVw;
+      vh = nextVh;
       viewportRef.current = { vw, vh };
       canvas.width = Math.round(vw * dpr);
       canvas.height = Math.round(vh * dpr);
@@ -535,21 +542,54 @@ export const JiraiyaParticleCanvas: React.FC<JiraiyaParticleCanvasProps> = ({
       canvas.style.height = `${vh}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
-    resize();
-    window.addEventListener('resize', resize, { passive: true });
+
+    const handleResize = () => {
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = null;
+        const nextVw = window.innerWidth || 390;
+        const nextVh = window.innerHeight || 844;
+        // Ignore Android Chrome dynamic URL-bar height shifts during vertical scrolling
+        // so fast scrolling NEVER reallocates the full-screen GPU canvas backing buffer!
+        if (Math.abs(nextVw - vw) < 2 && Math.abs(nextVh - vh) < 160) {
+          return;
+        }
+        applyCanvasSize(nextVw, nextVh);
+      }, 140);
+    };
+
+    const onScrollPassive = () => {
+      lastScrollAtRef.current = performance.now();
+    };
+
+    applyCanvasSize(vw, vh);
+    window.addEventListener('resize', handleResize, { passive: true });
+    window.addEventListener('scroll', onScrollPassive, { passive: true });
 
     let prevTime = performance.now();
     // Smooth alpha ramp when waking back up after modal/tab pause so sprites glide in without popping
     resumeFadeRef.current = stateRef.current.phase === 'active' ? 0.08 : 1;
 
     const frame = (now: number) => {
+      const cur = stateRef.current;
+      // On mid-range & lite Android, pace ambient particle redraws to ~30fps during active fast scrolling
+      // so the GPU compositor reserves full 60-120fps headroom for touch scrolling!
+      if (
+        isLiteOrBalanced &&
+        cur.phase === 'active' &&
+        now - lastScrollAtRef.current < 240 &&
+        now - prevTime < 31
+      ) {
+        rafId = window.requestAnimationFrame(frame);
+        return;
+      }
+
       const dt = Math.min(0.05, Math.max(0.001, (now - prevTime) / 1000));
       prevTime = now;
       if (resumeFadeRef.current < 1) {
         resumeFadeRef.current = Math.min(1, resumeFadeRef.current + dt * 5.2);
       }
 
-      const cur = stateRef.current;
       const glowGold = glowGoldRef.current;
       const glowLime = glowLimeRef.current;
       const spreadElapsedMs = cur.phase === 'spreading' ? now - strikeStartRef.current : 9999;
@@ -803,22 +843,20 @@ export const JiraiyaParticleCanvas: React.FC<JiraiyaParticleCanvasProps> = ({
     rafId = window.requestAnimationFrame(frame);
     return () => {
       window.cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', resize);
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('scroll', onScrollPassive);
     };
   }, [canvasMounted, paused]);
 
   if (!canvasMounted) return null;
-
-  const isForegroundBurst = phase === 'spreading' || phase === 'closing';
 
   return (
     <canvas
       ref={canvasRef}
       aria-hidden="true"
       data-testid="jiraiya-particle-canvas"
-      className={`fixed inset-0 pointer-events-none select-none ${
-        isForegroundBurst ? 'z-[57]' : 'z-[26]'
-      }`}
+      className="fixed inset-0 z-[26] pointer-events-none select-none"
     />
   );
 };

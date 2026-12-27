@@ -61,7 +61,13 @@ export interface CustomGridPack {
   worldAnimation?: CustomGridWorldAnimation;
 }
 
-export type CustomGridWorldAnimationId = 'tsukuyomi' | 'baryon' | 'jiraiya-heaven' | 'hinata-love';
+export type CustomGridWorldAnimationId =
+  | 'tsukuyomi'
+  | 'baryon'
+  | 'jiraiya-heaven'
+  | 'hinata-love'
+  | 'shadow-monarch'
+  | 'saitama-quake';
 
 export interface CustomGridWorldAnimationBase {
   id: CustomGridWorldAnimationId;
@@ -112,6 +118,7 @@ export interface JiraiyaHeavenWorldAnimation extends CustomGridWorldAnimationBas
     toadAscension: string;
     heavenGateLeft: string;
     heavenGateRight: string;
+    heavenLightRays: string;
     cloudPlumeLeft: string;
     cloudPlumeRight: string;
     puffSprites: string;
@@ -127,6 +134,10 @@ export interface HinataLoveWorldAnimation extends CustomGridWorldAnimationBase {
     goldBg: string;
     crest: string;
     embrace: string;
+    embraceVideo?: string;
+    lightRays?: string;
+    sakuraBranchLeft?: string;
+    sakuraBranchRight?: string;
     hinataWalk: string;
     narutoWalk: string;
     kibaAkamaru: string;
@@ -134,11 +145,36 @@ export interface HinataLoveWorldAnimation extends CustomGridWorldAnimationBase {
   };
 }
 
+export interface ShadowMonarchWorldAnimation extends CustomGridWorldAnimationBase {
+  id: 'shadow-monarch';
+  assets: {
+    shadowSky: string;
+    shadowCrest: string;
+    shadowArmy: string;
+    jinwooEyes: string;
+    monarchHero: string;
+    igrisCommander: string;
+    beruCommander: string;
+  };
+}
+
+export interface SaitamaQuakeWorldAnimation extends CustomGridWorldAnimationBase {
+  id: 'saitama-quake';
+  assets: {
+    fist: string;
+    cracks: string;
+    dustCloud: string;
+    debrisSprites: string;
+  };
+}
+
 export type CustomGridWorldAnimation =
   | TsukuyomiWorldAnimation
   | BaryonWorldAnimation
   | JiraiyaHeavenWorldAnimation
-  | HinataLoveWorldAnimation;
+  | HinataLoveWorldAnimation
+  | ShadowMonarchWorldAnimation
+  | SaitamaQuakeWorldAnimation;
 
 export const DEFAULT_CUSTOM_GRID_PACK_ID = 'default';
 
@@ -157,7 +193,7 @@ interface CategoryPackConfig {
   worldAnimation?: CustomGridWorldAnimation;
 }
 
-const CATEGORY_PNG_CACHE_VERSION = '20261221b';
+const CATEGORY_PNG_CACHE_VERSION = '20261226a';
 const CATEGORY_AUDIO_CACHE_VERSION = '20261221c';
 const CATEGORY_WORLD_CACHE_VERSION = '20261221b';
 
@@ -331,6 +367,7 @@ export const CUSTOM_GRID_PACKS: readonly CustomGridPack[] = [
         toadAscension: '/assets/category-png/jiraiya/world/toad-ascension.webp?v=20261223b',
         heavenGateLeft: '/assets/category-png/jiraiya/world/heaven-gate-left.webp?v=20261223c',
         heavenGateRight: '/assets/category-png/jiraiya/world/heaven-gate-right.webp?v=20261223c',
+        heavenLightRays: `/assets/category-png/jiraiya/world/heaven-light-rays.jpg?v=${CATEGORY_WORLD_CACHE_VERSION}`,
         cloudPlumeLeft: `/assets/category-png/jiraiya/world/cloud-plume-left.webp?v=${CATEGORY_WORLD_CACHE_VERSION}`,
         cloudPlumeRight: `/assets/category-png/jiraiya/world/cloud-plume-right.webp?v=${CATEGORY_WORLD_CACHE_VERSION}`,
         puffSprites: `/assets/category-png/jiraiya/world/puff-sprites.webp?v=${CATEGORY_WORLD_CACHE_VERSION}`,
@@ -363,11 +400,15 @@ export const CUSTOM_GRID_PACKS: readonly CustomGridPack[] = [
       musicSyncDelayMs: 1700,
       silentDelayMs: 1150,
       assets: {
-        mergedSky: `/assets/category-png/hinata-hyuga/world/merged-sky.jpg?v=${CATEGORY_WORLD_CACHE_VERSION}`,
+        mergedSky: '/assets/category-png/hinata-hyuga/world/merged-sky.jpg?v=20261226b',
         pinkBg: `/assets/category-png/hinata-hyuga/world/pink-bg.jpg?v=${CATEGORY_WORLD_CACHE_VERSION}`,
         goldBg: `/assets/category-png/hinata-hyuga/world/gold-bg.jpg?v=${CATEGORY_WORLD_CACHE_VERSION}`,
         crest: `/assets/category-png/hinata-hyuga/world/crest.webp?v=${CATEGORY_WORLD_CACHE_VERSION}`,
         embrace: `/assets/category-png/hinata-hyuga/world/embrace.webp?v=${CATEGORY_WORLD_CACHE_VERSION}`,
+        embraceVideo: '/assets/category-png/hinata-hyuga/world/hinata-embrace-cut.mp4?v=20261226b',
+        lightRays: '/assets/category-png/hinata-hyuga/world/light-rays.jpg?v=20261226b',
+        sakuraBranchLeft: '/assets/category-png/hinata-hyuga/world/sakura-branch-left.webp?v=20261224a',
+        sakuraBranchRight: '/assets/category-png/hinata-hyuga/world/sakura-branch-right.webp?v=20261224a',
         hinataWalk: `/assets/category-png/hinata-hyuga/world/hinata-walk.webp?v=${CATEGORY_WORLD_CACHE_VERSION}`,
         narutoWalk: `/assets/category-png/hinata-hyuga/world/naruto-walk.webp?v=${CATEGORY_WORLD_CACHE_VERSION}`,
         kibaAkamaru: `/assets/category-png/hinata-hyuga/world/kiba-akamaru.webp?v=${CATEGORY_WORLD_CACHE_VERSION}`,
@@ -406,7 +447,31 @@ export const CUSTOM_GRID_PACKS: readonly CustomGridPack[] = [
     fxPolarity: 'ink-light',
     sfxPolarity: 'ink-dark',
     sfxTilt: 'center',
-    popupMotion: 'system-glitch'
+    popupMotion: 'system-glitch',
+    audio: {
+      1: '/assets/category-audio/sung-jinwoo/1.mp3?v=20261226b',
+      2: '/assets/category-audio/sung-jinwoo/2.mp3?v=20261226b',
+      3: '/assets/category-audio/sung-jinwoo/3.mp3?v=20261226b',
+      4: '/assets/category-audio/sung-jinwoo/4.mp3?v=20261226b'
+    },
+    worldAnimation: {
+      id: 'shadow-monarch',
+      label: 'Shadow Monarch · ARISE',
+      triggerSlot: 4,
+      surfaceClass: 'np-shadow-monarch-active',
+      forceDarkSurface: true,
+      musicSyncDelayMs: 5920,
+      silentDelayMs: 920,
+      assets: {
+        shadowSky: '/assets/category-png/sung-jinwoo/world/shadow-sky-throne.webp?v=20261225b',
+        shadowCrest: '/assets/category-png/sung-jinwoo/world/shadow-crest.webp?v=20261224a',
+        shadowArmy: '/assets/category-png/sung-jinwoo/world/shadow-army.webp?v=20261224a',
+        jinwooEyes: '/assets/category-png/sung-jinwoo/world/jinwoo-eyes.webp?v=20261225b',
+        monarchHero: '/assets/category-png/sung-jinwoo/world/monarch-bust.webp?v=20261225b',
+        igrisCommander: '/assets/category-png/sung-jinwoo/world/igris-cutin.webp?v=20261225b',
+        beruCommander: '/assets/category-png/sung-jinwoo/world/beru-cutin.webp?v=20261225b'
+      }
+    }
   }),
   categoryPack({
     id: 'saitama',
@@ -418,7 +483,28 @@ export const CUSTOM_GRID_PACKS: readonly CustomGridPack[] = [
     sfxPolarity: 'ink-vivid',
     sfxTilt: 'left',
     popupMotion: 'deadpan-punch',
-    fxCleanBase: true
+    fxCleanBase: true,
+    audio: {
+      1: '/assets/category-audio/saitama/1.mp3?v=20261226b',
+      2: '/assets/category-audio/saitama/2.mp3?v=20261226b',
+      3: '/assets/category-audio/saitama/3.mp3?v=20261226b',
+      4: '/assets/category-audio/saitama/4.mp3?v=20261226a'
+    },
+    worldAnimation: {
+      id: 'saitama-quake',
+      label: 'Serious Punch · Live Quake',
+      triggerSlot: 4,
+      surfaceClass: 'np-saitama-active',
+      forceDarkSurface: false,
+      musicSyncDelayMs: 710,
+      silentDelayMs: 680,
+      assets: {
+        fist: '/assets/category-png/saitama/world/fist.webp?v=20261226a',
+        cracks: '/assets/category-png/saitama/world/cracks.webp?v=20261226a',
+        dustCloud: '/assets/category-png/saitama/world/dust-cloud.webp?v=20261226a',
+        debrisSprites: '/assets/category-png/saitama/world/debris-sprites.webp?v=20261226a'
+      }
+    }
   })
 ];
 
@@ -464,7 +550,9 @@ export function getActiveCustomGridLabel(id: unknown): string {
 }
 
 export function hasCustomGridAudio(pack: CustomGridPack | null | undefined): boolean {
-  if (!pack?.audio) return false;
+  if (!pack) return false;
+  if (pack.worldAnimation?.id === 'shadow-monarch') return true;
+  if (!pack.audio) return false;
   return Boolean(pack.audio[1] || pack.audio[2] || pack.audio[3] || pack.audio[4]);
 }
 

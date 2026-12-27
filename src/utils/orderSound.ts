@@ -1,12 +1,12 @@
 /**
  * Order confirmation & notification sound effects.
- * - Order placed sound: plays the custom uploaded notification chime asset
- *   (`/assets/aistudio/mixkit-positive-notification-951_651080b1.wav`) with
+ * - Order placed sound: plays the permanent notification chime asset
+ *   (`/assets/audio/order-placed.mp3`) with
  *   instant reset & Web Audio crystal-bell fallback if playback is blocked.
  * - Notification chime helpers: warm mid-range sine helpers shared with orderNotifications.ts.
  */
 
-export const ORDER_PLACED_SOUND_URL = '/assets/aistudio/mixkit-positive-notification-951_651080b1.wav';
+export const ORDER_PLACED_SOUND_URL = '/assets/audio/order-placed.mp3';
 
 let sharedAudioCtx: AudioContext | null = null;
 let orderAudioEl: HTMLAudioElement | null = null;

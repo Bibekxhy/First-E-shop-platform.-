@@ -16,6 +16,14 @@ export interface WebGLBlastFrameParams {
   blastSec: number;
   /** Elapsed clock in seconds for smooth vortex animation */
   clockSec: number;
+  /** Optional live Web Audio FFT sub-bass energy [0..1] */
+  audioBass?: number;
+  /** Optional live Web Audio FFT mid/vocal energy [0..1] */
+  audioMid?: number;
+  /** Optional live Web Audio FFT overall energy [0..1] */
+  audioEnergy?: number;
+  /** Optional live Web Audio transient beat punch [0..1] */
+  audioBeat?: number;
 }
 
 interface WorldShaderPreset {
@@ -84,6 +92,32 @@ const WORLD_PRESETS: Record<WorldSensoryStyle, WorldShaderPreset> = {
     swirl: 2.1,
     peakFlashCss: '#fff1f7',
     waveCss: 'rgba(236, 72, 153, 0.86)',
+  },
+  'shadow-monarch': {
+    index: 4,
+    coreRgb: [0.78, 0.96, 1.0],
+    midRgb: [0.48, 0.18, 0.98],
+    outerRgb: [0.06, 0.03, 0.18],
+    flashRgb: [0.07, 0.04, 0.18],
+    rayFreq: 4.1,
+    turbulence: 1.72,
+    gravity: -0.22,
+    swirl: 2.45,
+    peakFlashCss: '#09061a',
+    waveCss: 'rgba(99, 102, 241, 0.92)',
+  },
+  saitama: {
+    index: 5,
+    coreRgb: [1.0, 0.97, 0.86],
+    midRgb: [0.96, 0.24, 0.12],
+    outerRgb: [0.76, 0.62, 0.44],
+    flashRgb: [0.98, 0.96, 0.92],
+    rayFreq: 4.8,
+    turbulence: 1.9,
+    gravity: 0.36,
+    swirl: 1.35,
+    peakFlashCss: '#f5ebd8',
+    waveCss: 'rgba(239, 68, 68, 0.92)',
   },
 };
 
@@ -163,6 +197,8 @@ uniform vec4 uFrameA;
 uniform vec4 uFrameB;
 // uFrameC: x=anamorphicYScale, y=anamorphicXScale, z=anamorphicFade, w=endKill
 uniform vec4 uFrameC;
+// uAudio: x=bass, y=mid, z=energy, w=beat (all 0..1 from live Web Audio AnalyserNode)
+uniform vec4 uAudio;
 
 // Fast rational bell curve (~4x faster than exp(-x*x) on Mali/Adreno FP16 ALUs)
 float fastBell(float x) {
@@ -880,20 +916,21 @@ void main() {
     return;
   }
 
-  // Branchless per-world color modulation (Hinata)
-  float isHinata = step(2.5, uOriginAspect.w);
+  // Branchless per-world color modulation (Hinata only: index 3)
+  float isHinata = step(2.5, uOriginAspect.w) * step(uOriginAspect.w, 3.5);
   float lr = smoothstep(0.28, 0.72, vUv.x);
   vec3 worldMid = mix(uMid.rgb, mix(uMid.rgb, uOuter.rgb, lr), isHinata);
   vec3 worldOuter = mix(uOuter.rgb, mix(uOuter.rgb, uMid.rgb, lr * 0.65), isHinata);
 
-  // Composite HDR radiance
+  // Composite HDR radiance (amplified subtly on live audio bass/beat hits)
+  float audioFlare = 1.0 + uAudio.x * 0.24 + uAudio.w * 0.38;
   vec3 hdr = uFlash.rgb * (outerCoverAlpha * 1.35)
-           + mix(worldOuter, worldMid, clamp(n * 1.35, 0.0, 1.0)) * (mainWaveAlpha * 1.85)
-           + uCore.rgb * (mainWave * mainWave * invRev * 1.4)
-           + mix(worldMid, uCore.rgb, 0.45) * (chromaticRing * 0.92)
-           + mix(worldOuter, worldMid, 0.65) * (echoWave * 1.2)
-           + mix(worldMid, uCore.rgb, 0.5) * (volumetricRays * 0.95)
-           + mix(uCore.rgb, worldMid, 0.25) * (anamorphic * 1.5);
+           + mix(worldOuter, worldMid, clamp(n * 1.35, 0.0, 1.0)) * (mainWaveAlpha * 1.85 * audioFlare)
+           + uCore.rgb * (mainWave * mainWave * invRev * 1.45 * audioFlare)
+           + mix(worldMid, uCore.rgb, 0.45) * (chromaticRing * 0.96 * audioFlare)
+           + mix(worldOuter, worldMid, 0.65) * (echoWave * 1.24 * (1.0 + uAudio.z * 0.25))
+           + mix(worldMid, uCore.rgb, 0.5) * (volumetricRays * 0.98 * audioFlare)
+           + mix(uCore.rgb, worldMid, 0.25) * (anamorphic * 1.55 * audioFlare);
 
   float chMax = max(chR, max(chG, chB));
   float alpha = outerCoverAlpha
@@ -1259,18 +1296,127 @@ void main() {
     shape = clamp(mix(orb, star * 0.75, step(0.45, vColorMix)), 0.0, 1.0) * smoothstep(1.0, 0.35, dot(p, p));
     col = mix(uOuter.rgb, uMid.rgb, smoothstep(0.2, 0.7, vColorMix));
     col = mix(col, uCore.rgb, smoothstep(0.55, 0.95, shape));
-  } else {
+  } else if (uWorldIdx < 3.5) {
     // Hinata: Notched sakura petal & sunset-gold sparkle
     vec2 q = vec2(p.x * 1.1, p.y - 0.12 * abs(p.x));
     float notch = smoothstep(0.12, 0.32, length(p - vec2(0.0, 0.72)));
     shape = (1.0 - smoothstep(0.42, 0.96, length(q))) * notch;
     col = mix(uMid.rgb, uOuter.rgb, vColorMix);
     col = mix(col, uCore.rgb, smoothstep(0.55, 0.95, shape) * 0.6);
+  } else {
+    // Shadow Monarch (Sung Jinwoo): Razor ARISE obsidian-violet & ice-cyan mana shard
+    vec2 ap = abs(p);
+    float diamond = 1.0 - smoothstep(0.28, 0.95, ap.x * 0.85 + ap.y * 1.45);
+    float coreBeam = 1.0 / (1.0 + (ap.y * 5.2 + ap.x * 1.35) * 2.8);
+    shape = clamp(max(diamond, coreBeam * 0.78), 0.0, 1.0) * smoothstep(1.05, 0.45, dot(p, p));
+    col = mix(uOuter.rgb, uMid.rgb, smoothstep(0.12, 0.62, shape + vColorMix * 0.25));
+    col = mix(col, uCore.rgb, smoothstep(0.54, 0.96, shape));
   }
 
   float a = shape * vAlpha;
   if (a <= 0.004) discard;
   fragColor = vec4(col * a, a);
+}
+`;
+
+// ── PASS 3 & 4: MULTI-PASS HDR KAWASE BLOOM + RADIAL SHOCKWAVE HEAT-WAVE COMPOSITE ──
+// Runs on balanced & high GPU tiers (auto-bypassed on lite / throttled devices for locked 60fps).
+const POST_VERT_GLSL300 = `#version 300 es
+precision highp float;
+out vec2 vUv;
+void main() {
+  vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+  vUv = pos * 0.5 + 0.5;
+  gl_Position = vec4(pos, 0.0, 1.0);
+}
+`;
+
+const BLOOM_EXTRACT_FRAG_GLSL300 = `#version 300 es
+precision mediump float;
+in highp vec2 vUv;
+out vec4 fragColor;
+uniform sampler2D uSceneTex;
+uniform vec4 uExtractMeta; // xy=texelSize, z=threshold, w=knee
+
+void main() {
+  vec2 d = uExtractMeta.xy;
+  vec4 s0 = texture(uSceneTex, vUv + vec2(-d.x, -d.y));
+  vec4 s1 = texture(uSceneTex, vUv + vec2( d.x, -d.y));
+  vec4 s2 = texture(uSceneTex, vUv + vec2(-d.x,  d.y));
+  vec4 s3 = texture(uSceneTex, vUv + vec2( d.x,  d.y));
+  vec4 c = (s0 + s1 + s2 + s3) * 0.25;
+  float luma = dot(c.rgb, vec3(0.299, 0.587, 0.114));
+  float thr = uExtractMeta.z;
+  float knee = max(0.05, uExtractMeta.w);
+  float soft = clamp((luma - thr + knee) / (2.0 * knee), 0.0, 1.0);
+  float contrib = max(luma - thr, 0.0) + soft * soft * knee * 0.65;
+  float scale = contrib / max(0.001, luma);
+  vec3 glow = c.rgb * scale * 1.45;
+  float a = clamp(max(glow.r, max(glow.g, glow.b)), 0.0, 1.0) * c.a;
+  fragColor = vec4(glow, a);
+}
+`;
+
+const KAWASE_BLUR_FRAG_GLSL300 = `#version 300 es
+precision mediump float;
+in highp vec2 vUv;
+out vec4 fragColor;
+uniform sampler2D uBloomTex;
+uniform vec2 uTexelStep;
+
+void main() {
+  vec2 o = uTexelStep;
+  vec4 sum = texture(uBloomTex, vUv + vec2(-o.x, -o.y))
+           + texture(uBloomTex, vUv + vec2( o.x, -o.y))
+           + texture(uBloomTex, vUv + vec2(-o.x,  o.y))
+           + texture(uBloomTex, vUv + vec2( o.x,  o.y));
+  fragColor = sum * 0.25;
+}
+`;
+
+const COMPOSITE_FRAG_GLSL300 = `#version 300 es
+precision mediump float;
+in highp vec2 vUv;
+out vec4 fragColor;
+uniform sampler2D uSceneTex;
+uniform sampler2D uBloomTex;
+uniform sampler2D uNoiseTex;
+uniform highp vec4 uOriginAspect; // xy=originCssUv(top-down), z=aspect, w=worldIdx
+uniform vec4 uPostMeta;           // x=bloomStrength, y=distortStrength, z=shockRadius, w=clockSec
+
+void main() {
+  highp vec2 screenUv = vec2(vUv.x, 1.0 - vUv.y);
+  highp vec2 delta = (screenUv - uOriginAspect.xy) * vec2(uOriginAspect.z, 1.0);
+  highp float dist = length(delta);
+  highp vec2 dir = dist > 0.0005 ? (delta / dist) : vec2(0.0, 1.0);
+  highp vec2 dirUv = vec2(dir.x / max(0.4, uOriginAspect.z), -dir.y);
+
+  float distortAmt = uPostMeta.y;
+  vec4 base;
+  if (distortAmt > 0.0005) {
+    float ringFocus = 1.0 / (1.0 + pow((dist - uPostMeta.z) * 5.6, 2.0));
+    float heatNoise = texture(uNoiseTex, vUv * 2.4 + vec2(uPostMeta.w * 0.45, -uPostMeta.w * 0.62)).r - 0.5;
+    float shift = distortAmt * (0.35 + 0.65 * ringFocus) * (1.0 + heatNoise * 0.55);
+    vec2 uvR = clamp(vUv + dirUv * shift * 1.15, vec2(0.001), vec2(0.999));
+    vec2 uvG = clamp(vUv + dirUv * shift * 0.35, vec2(0.001), vec2(0.999));
+    vec2 uvB = clamp(vUv - dirUv * shift * 0.95, vec2(0.001), vec2(0.999));
+    vec4 sR = texture(uSceneTex, uvR);
+    vec4 sG = texture(uSceneTex, uvG);
+    vec4 sB = texture(uSceneTex, uvB);
+    float a = clamp(max(sG.a, max(sR.a, sB.a) * 0.92), 0.0, 1.0);
+    base = vec4(sR.r, sG.g, sB.b, a);
+  } else {
+    base = texture(uSceneTex, vUv);
+  }
+
+  vec4 bloom = texture(uBloomTex, vUv);
+  float bStr = uPostMeta.x;
+  vec3 bloomRgb = bloom.rgb * bStr;
+  // Premultiplied soft HDR additive screen glow without muddy clipping or dark halo
+  vec3 outRgb = base.rgb + bloomRgb * (1.0 - base.rgb * 0.45);
+  float bloomAlpha = clamp(max(bloomRgb.r, max(bloomRgb.g, bloomRgb.b)) * 0.85, 0.0, 1.0);
+  float outAlpha = clamp(max(base.a, bloomAlpha), 0.0, 1.0);
+  fragColor = vec4(min(outRgb, vec3(outAlpha)), outAlpha);
 }
 `;
 
@@ -1430,6 +1576,7 @@ export class WebGLBlastEngine {
     frameA: WebGLUniformLocation | null;
     frameB: WebGLUniformLocation | null;
     frameC: WebGLUniformLocation | null;
+    audio: WebGLUniformLocation | null;
   } | null = null;
 
   private particleProgram: WebGLProgram | null = null;
@@ -1446,6 +1593,37 @@ export class WebGLBlastEngine {
     worldIdx: WebGLUniformLocation | null;
   } | null = null;
 
+  // Multi-pass HDR Kawase Bloom + Radial Shockwave Composite FBO resources (balanced & high GPU tiers)
+  private bloomExtractProgram: WebGLProgram | null = null;
+  private bloomExtractUniforms: {
+    sceneTex: WebGLUniformLocation | null;
+    extractMeta: WebGLUniformLocation | null;
+  } | null = null;
+  private kawaseProgram: WebGLProgram | null = null;
+  private kawaseUniforms: {
+    bloomTex: WebGLUniformLocation | null;
+    texelStep: WebGLUniformLocation | null;
+  } | null = null;
+  private compositeProgram: WebGLProgram | null = null;
+  private compositeUniforms: {
+    sceneTex: WebGLUniformLocation | null;
+    bloomTex: WebGLUniformLocation | null;
+    noiseTex: WebGLUniformLocation | null;
+    originAspect: WebGLUniformLocation | null;
+    postMeta: WebGLUniformLocation | null;
+  } | null = null;
+  private sceneFbo: WebGLFramebuffer | null = null;
+  private sceneTex: WebGLTexture | null = null;
+  private bloomFboA: WebGLFramebuffer | null = null;
+  private bloomTexA: WebGLTexture | null = null;
+  private bloomFboB: WebGLFramebuffer | null = null;
+  private bloomTexB: WebGLTexture | null = null;
+  private postW = 0;
+  private postH = 0;
+  private bloomW = 0;
+  private bloomH = 0;
+  private postReady = false;
+
   // Uniform state cache so static world/origin uniforms are never re-uploaded redundantly
   private cachedBlastWorld: WorldSensoryStyle | null = null;
   private cachedParticleWorld: WorldSensoryStyle | null = null;
@@ -1456,13 +1634,16 @@ export class WebGLBlastEngine {
   private width = 0;
   private height = 0;
   private dpr = 1;
-  private warmedUp = false;
+  private warmedUpWorlds = new Set<WorldSensoryStyle>();
+  private loadedSpriteWorlds = new Set<WorldSensoryStyle>();
+  private activeWorld: WorldSensoryStyle | null = null;
 
   private onContextLostBound: (ev: Event) => void;
   private onContextRestoredBound: () => void;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, initialWorld: WorldSensoryStyle | null = null) {
     this.canvas = canvas;
+    this.activeWorld = initialWorld;
     this.onContextLostBound = (ev: Event) => {
       ev.preventDefault();
       this.contextLost = true;
@@ -1471,8 +1652,15 @@ export class WebGLBlastEngine {
       this.contextLost = false;
       this.cachedBlastWorld = null;
       this.cachedParticleWorld = null;
+      this.warmedUpWorlds.clear();
+      this.loadedSpriteWorlds.clear();
       this.initWebGL2();
-      this.warmUp();
+      if (this.activeWorld) {
+        this.ensureWorldSpriteTextures(this.activeWorld);
+        if (this.isCanvasHidden()) {
+          this.warmUp(this.activeWorld);
+        }
+      }
     };
     canvas.addEventListener('webglcontextlost', this.onContextLostBound, false);
     canvas.addEventListener('webglcontextrestored', this.onContextRestoredBound, false);
@@ -1552,6 +1740,7 @@ export class WebGLBlastEngine {
         frameA: gl.getUniformLocation(blastProg, 'uFrameA'),
         frameB: gl.getUniformLocation(blastProg, 'uFrameB'),
         frameC: gl.getUniformLocation(blastProg, 'uFrameC'),
+        audio: gl.getUniformLocation(blastProg, 'uAudio'),
       };
 
       this.particleProgram = partProg;
@@ -1564,6 +1753,7 @@ export class WebGLBlastEngine {
         worldIdx: gl.getUniformLocation(partProg, 'uWorldIdx'),
       };
 
+      this.initPostProcessPrograms(gl);
       this.uploadNoiseLutTexture(gl);
       this.initWorldSpriteTextures(gl);
       this.setupInterleavedParticleBuffers(gl);
@@ -1584,6 +1774,152 @@ export class WebGLBlastEngine {
     } catch {
       return false;
     }
+  }
+
+  private initPostProcessPrograms(gl: WebGL2RenderingContext): void {
+    this.postReady = false;
+    this.postW = 0;
+    this.postH = 0;
+    if (this.gpuTier === 'lite') return;
+
+    const extractProg = linkProgram(gl, POST_VERT_GLSL300, BLOOM_EXTRACT_FRAG_GLSL300);
+    const kawaseProg = linkProgram(gl, POST_VERT_GLSL300, KAWASE_BLUR_FRAG_GLSL300);
+    const compProg = linkProgram(gl, POST_VERT_GLSL300, COMPOSITE_FRAG_GLSL300);
+    if (!extractProg || !kawaseProg || !compProg) {
+      if (extractProg) gl.deleteProgram(extractProg);
+      if (kawaseProg) gl.deleteProgram(kawaseProg);
+      if (compProg) gl.deleteProgram(compProg);
+      return;
+    }
+
+    this.bloomExtractProgram = extractProg;
+    this.bloomExtractUniforms = {
+      sceneTex: gl.getUniformLocation(extractProg, 'uSceneTex'),
+      extractMeta: gl.getUniformLocation(extractProg, 'uExtractMeta'),
+    };
+    gl.useProgram(extractProg);
+    gl.uniform1i(this.bloomExtractUniforms.sceneTex, 3);
+
+    this.kawaseProgram = kawaseProg;
+    this.kawaseUniforms = {
+      bloomTex: gl.getUniformLocation(kawaseProg, 'uBloomTex'),
+      texelStep: gl.getUniformLocation(kawaseProg, 'uTexelStep'),
+    };
+    gl.useProgram(kawaseProg);
+    gl.uniform1i(this.kawaseUniforms.bloomTex, 4);
+
+    this.compositeProgram = compProg;
+    this.compositeUniforms = {
+      sceneTex: gl.getUniformLocation(compProg, 'uSceneTex'),
+      bloomTex: gl.getUniformLocation(compProg, 'uBloomTex'),
+      noiseTex: gl.getUniformLocation(compProg, 'uNoiseTex'),
+      originAspect: gl.getUniformLocation(compProg, 'uOriginAspect'),
+      postMeta: gl.getUniformLocation(compProg, 'uPostMeta'),
+    };
+    gl.useProgram(compProg);
+    gl.uniform1i(this.compositeUniforms.noiseTex, 0);
+    gl.uniform1i(this.compositeUniforms.sceneTex, 3);
+    gl.uniform1i(this.compositeUniforms.bloomTex, 4);
+  }
+
+  private createFboTarget(
+    gl: WebGL2RenderingContext,
+    w: number,
+    h: number
+  ): { fbo: WebGLFramebuffer; tex: WebGLTexture } | null {
+    const tex = gl.createTexture();
+    const fbo = gl.createFramebuffer();
+    if (!tex || !fbo) {
+      if (tex) gl.deleteTexture(tex);
+      if (fbo) gl.deleteFramebuffer(fbo);
+      return null;
+    }
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (!complete) {
+      gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(tex);
+      return null;
+    }
+    return { fbo, tex };
+  }
+
+  private destroyPostFbos(gl: WebGL2RenderingContext): void {
+    if (this.sceneFbo) gl.deleteFramebuffer(this.sceneFbo);
+    if (this.sceneTex) gl.deleteTexture(this.sceneTex);
+    if (this.bloomFboA) gl.deleteFramebuffer(this.bloomFboA);
+    if (this.bloomTexA) gl.deleteTexture(this.bloomTexA);
+    if (this.bloomFboB) gl.deleteFramebuffer(this.bloomFboB);
+    if (this.bloomTexB) gl.deleteTexture(this.bloomTexB);
+    this.sceneFbo = null;
+    this.sceneTex = null;
+    this.bloomFboA = null;
+    this.bloomTexA = null;
+    this.bloomFboB = null;
+    this.bloomTexB = null;
+    this.postReady = false;
+    this.postW = 0;
+    this.postH = 0;
+  }
+
+  private ensurePostFbos(gl: WebGL2RenderingContext, w: number, h: number): boolean {
+    if (
+      this.gpuTier === 'lite' ||
+      !this.bloomExtractProgram ||
+      !this.kawaseProgram ||
+      !this.compositeProgram ||
+      w < 16 ||
+      h < 16
+    ) {
+      return false;
+    }
+    if (this.postReady && this.postW === w && this.postH === h) {
+      return true;
+    }
+    this.destroyPostFbos(gl);
+    const bw = Math.max(4, w >> 2);
+    const bh = Math.max(4, h >> 2);
+    const scene = this.createFboTarget(gl, w, h);
+    const bloomA = this.createFboTarget(gl, bw, bh);
+    const bloomB = this.createFboTarget(gl, bw, bh);
+    if (!scene || !bloomA || !bloomB) {
+      if (scene) {
+        gl.deleteFramebuffer(scene.fbo);
+        gl.deleteTexture(scene.tex);
+      }
+      if (bloomA) {
+        gl.deleteFramebuffer(bloomA.fbo);
+        gl.deleteTexture(bloomA.tex);
+      }
+      if (bloomB) {
+        gl.deleteFramebuffer(bloomB.fbo);
+        gl.deleteTexture(bloomB.tex);
+      }
+      this.postReady = false;
+      return false;
+    }
+    this.sceneFbo = scene.fbo;
+    this.sceneTex = scene.tex;
+    this.bloomFboA = bloomA.fbo;
+    this.bloomTexA = bloomA.tex;
+    this.bloomFboB = bloomB.fbo;
+    this.bloomTexB = bloomB.tex;
+    this.postW = w;
+    this.postH = h;
+    this.bloomW = bw;
+    this.bloomH = bh;
+    this.postReady = true;
+    return true;
   }
 
   private createPlaceholderSpriteTex(gl: WebGL2RenderingContext, unit: number): WebGLTexture | null {
@@ -1609,17 +1945,42 @@ export class WebGLBlastEngine {
     return tex;
   }
 
+  private isCanvasHidden(): boolean {
+    return (
+      this.canvas.style.visibility !== 'visible' &&
+      (this.canvas.style.opacity === '' || this.canvas.style.opacity === '0')
+    );
+  }
+
+  public prepareWorld(world: WorldSensoryStyle | null): void {
+    this.activeWorld = world;
+    if (world) {
+      this.ensureWorldSpriteTextures(world);
+    }
+  }
+
   private initWorldSpriteTextures(gl: WebGL2RenderingContext): void {
     this.mangekyoTexReady = 0;
     this.vortexTexReady = 0;
     this.baryonCoreTexReady = 0;
     this.baryonRingTexReady = 0;
     this.jiraiyaHaloTexReady = 0;
+    this.loadedSpriteWorlds.clear();
     this.mangekyoTex = this.createPlaceholderSpriteTex(gl, 1);
     this.vortexRingTex = this.createPlaceholderSpriteTex(gl, 2);
     this.baryonCoreTex = this.createPlaceholderSpriteTex(gl, 1);
     this.baryonRingTex = this.createPlaceholderSpriteTex(gl, 2);
     this.jiraiyaHaloTex = this.createPlaceholderSpriteTex(gl, 1);
+
+    if (this.activeWorld) {
+      this.ensureWorldSpriteTextures(this.activeWorld);
+    }
+  }
+
+  private ensureWorldSpriteTextures(world: WorldSensoryStyle): void {
+    if (this.disposed || this.contextLost || !this.gl || this.loadedSpriteWorlds.has(world)) return;
+    this.loadedSpriteWorlds.add(world);
+    const gl = this.gl;
 
     const anisoExt =
       gl.getExtension('EXT_texture_filter_anisotropic') ||
@@ -1666,24 +2027,28 @@ export class WebGLBlastEngine {
       img.src = url;
     };
 
-    loadIntoTex(TSUKUYOMI_MANGEKYO_TEX_URL, 1, () => this.mangekyoTex, (sz) => {
-      this.mangekyoTexReady = 1;
-      this.spriteTexSize = sz;
-    });
-    loadIntoTex(TSUKUYOMI_VORTEX_TEX_URL, 2, () => this.vortexRingTex, () => {
-      this.vortexTexReady = 1;
-    });
-    loadIntoTex(BARYON_CORE_TEX_URL, 1, () => this.baryonCoreTex, (sz) => {
-      this.baryonCoreTexReady = 1;
-      this.baryonTexSize = sz;
-    });
-    loadIntoTex(BARYON_RING_TEX_URL, 2, () => this.baryonRingTex, () => {
-      this.baryonRingTexReady = 1;
-    });
-    loadIntoTex(JIRAIYA_HALO_TEX_URL, 1, () => this.jiraiyaHaloTex, (sz) => {
-      this.jiraiyaHaloTexReady = 1;
-      this.jiraiyaTexSize = sz;
-    });
+    if (world === 'tsukuyomi') {
+      loadIntoTex(TSUKUYOMI_MANGEKYO_TEX_URL, 1, () => this.mangekyoTex, (sz) => {
+        this.mangekyoTexReady = 1;
+        this.spriteTexSize = sz;
+      });
+      loadIntoTex(TSUKUYOMI_VORTEX_TEX_URL, 2, () => this.vortexRingTex, () => {
+        this.vortexTexReady = 1;
+      });
+    } else if (world === 'baryon') {
+      loadIntoTex(BARYON_CORE_TEX_URL, 1, () => this.baryonCoreTex, (sz) => {
+        this.baryonCoreTexReady = 1;
+        this.baryonTexSize = sz;
+      });
+      loadIntoTex(BARYON_RING_TEX_URL, 2, () => this.baryonRingTex, () => {
+        this.baryonRingTexReady = 1;
+      });
+    } else if (world === 'jiraiya') {
+      loadIntoTex(JIRAIYA_HALO_TEX_URL, 1, () => this.jiraiyaHaloTex, (sz) => {
+        this.jiraiyaHaloTexReady = 1;
+        this.jiraiyaTexSize = sz;
+      });
+    }
   }
 
   private uploadNoiseLutTexture(gl: WebGL2RenderingContext): void {
@@ -1769,18 +2134,30 @@ export class WebGLBlastEngine {
   }
 
   /**
-   * Pre-warms every uniform branch of BOTH shader programs on a tiny 8x8 surface during idle
-   * so Frame 0 of buildup, Sakuga flash, reveal, and particles has ZERO driver JIT stall.
+   * Pre-warms shader programs ONLY for the active world while the canvas is strictly hidden
+   * so Frame 0 has zero driver JIT stall and another world (like Tsukuyomi/Itachi) can NEVER flash onto a live canvas.
    */
-  public warmUp(): void {
-    if (this.warmedUp || this.mode !== 'webgl2' || !this.gl || this.contextLost) return;
-    this.warmedUp = true;
+  public warmUp(targetWorld?: WorldSensoryStyle | null): void {
+    const world = targetWorld ?? this.activeWorld;
+    if (
+      !world ||
+      world === 'jiraiya' ||
+      this.warmedUpWorlds.has(world) ||
+      this.mode !== 'webgl2' ||
+      !this.gl ||
+      this.contextLost ||
+      !this.isCanvasHidden()
+    ) {
+      return;
+    }
+    this.warmedUpWorlds.add(world);
+    this.ensureWorldSpriteTextures(world);
     if (this.canvas.width === 0 || this.canvas.height === 0) {
       this.canvas.width = 8;
       this.canvas.height = 8;
     }
     const base = {
-      world: 'tsukuyomi' as WorldSensoryStyle,
+      world,
       originX: 0.5,
       originY: 0.2,
       clockSec: 0.12,
@@ -1789,14 +2166,6 @@ export class WebGLBlastEngine {
     this.render({ ...base, phaseMode: 2, buildupProgress: 1, blastSec: 0.02 });
     this.render({ ...base, phaseMode: 2, buildupProgress: 1, blastSec: 0.06 });
     this.render({ ...base, phaseMode: 2, buildupProgress: 1, blastSec: 0.24 });
-    const baryonBase = { ...base, world: 'baryon' as WorldSensoryStyle };
-    this.render({ ...baryonBase, phaseMode: 1, buildupProgress: 0.5, blastSec: 0 });
-    this.render({ ...baryonBase, phaseMode: 2, buildupProgress: 1, blastSec: 0.02 });
-    this.render({ ...baryonBase, phaseMode: 2, buildupProgress: 1, blastSec: 0.24 });
-    const jiraiyaBase = { ...base, world: 'jiraiya' as WorldSensoryStyle };
-    this.render({ ...jiraiyaBase, phaseMode: 1, buildupProgress: 0.5, blastSec: 0 });
-    this.render({ ...jiraiyaBase, phaseMode: 2, buildupProgress: 1, blastSec: 0.02 });
-    this.render({ ...jiraiyaBase, phaseMode: 2, buildupProgress: 1, blastSec: 0.24 });
     this.clear();
   }
 
@@ -1847,6 +2216,7 @@ export class WebGLBlastEngine {
       return;
     }
 
+    this.ensureWorldSpriteTextures(params.world);
     const preset = WORLD_PRESETS[params.world];
 
     if (
@@ -1861,13 +2231,29 @@ export class WebGLBlastEngine {
       const h = Math.max(1, this.canvas.height);
       const aspect = w / h;
 
+      const audioBass = Math.max(0, Math.min(1, params.audioBass ?? 0));
+      const audioMid = Math.max(0, Math.min(1, params.audioMid ?? 0));
+      const audioEnergy = Math.max(0, Math.min(1, params.audioEnergy ?? 0));
+      const audioBeat = Math.max(0, Math.min(1, params.audioBeat ?? 0));
+
+      const usePostFx =
+        this.dynamicScale >= 0.70 &&
+        this.ensurePostFbos(gl, w, h) &&
+        this.sceneFbo !== null &&
+        this.bloomFboA !== null &&
+        this.bloomFboB !== null;
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, usePostFx ? this.sceneFbo : null);
       gl.viewport(0, 0, w, h);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
 
       // ── PASS 1: FULLSCREEN LUT-DRIVEN VOLUMETRIC BLAST (1 DRAW CALL) ──
       gl.useProgram(this.blastProgram);
       gl.bindVertexArray(this.blastVao);
+      gl.uniform4f(this.blastUniforms.audio, audioBass, audioMid, audioEnergy, audioBeat);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.noiseTex);
       let activeTexSize = this.spriteTexSize;
@@ -1956,20 +2342,21 @@ export class WebGLBlastEngine {
         let ringRadius: number;
         let spinBase: number;
         const spriteCy = params.originY;
+        const audioPulse = 1 + audioBass * 0.08 + audioBeat * 0.14;
         if (isBaryonWorld) {
           // Fit neatly inside the ~38-42px Grid 4 button across any viewport height!
           const boxRadiusUv = Math.min(0.030, Math.max(0.018, 20 / Math.max(420, this.cssHeight)));
-          const reactorPulse = 1 + 0.045 * Math.sin(params.clockSec * 22.0) * (0.35 + 0.65 * p);
+          const reactorPulse = (1 + 0.045 * Math.sin(params.clockSec * 22.0) * (0.35 + 0.65 * p)) * audioPulse;
           eyeRadius = boxRadiusUv * (0.94 + 0.10 * p) * reactorPulse;
           // Outer Nine-Tails Flame Ring licks briskly just outside the box edges like jet afterburner flames
-          const flarePulse = 1 + 0.09 * Math.sin(params.clockSec * 24.0 - 0.8) * (0.4 + 0.6 * p);
+          const flarePulse = (1 + 0.09 * Math.sin(params.clockSec * 24.0 - 0.8) * (0.4 + 0.6 * p)) * (1 + audioBeat * 0.18);
           ringRadius = boxRadiusUv * (1.46 + 0.36 * p + 0.18 * inhaleSmooth) * flarePulse;
           // Fast razor-sharp turbine spin accelerating smoothly right up to the containment breach!
-          spinBase = 4.2 * p + 13.8 * p * p * p;
+          spinBase = 4.2 * p + 13.8 * p * p * p + audioEnergy * 0.65;
         } else {
-          eyeRadius = 0.022 + growCurve * 0.076;
-          ringRadius = 0.036 + growCurve * 0.136;
-          spinBase = 2.4 * p + 5.6 * p * p * p;
+          eyeRadius = (0.022 + growCurve * 0.076) * audioPulse;
+          ringRadius = (0.036 + growCurve * 0.136) * (1 + audioBass * 0.10 + audioBeat * 0.18);
+          spinBase = 2.4 * p + 5.6 * p * p * p + audioEnergy * 0.45;
         }
         buildupEyeRadius = eyeRadius;
         this.lastBuildupSpin = spinBase;
@@ -2134,6 +2521,107 @@ export class WebGLBlastEngine {
         }
       }
 
+      if (
+        usePostFx &&
+        this.bloomExtractProgram &&
+        this.bloomExtractUniforms &&
+        this.kawaseProgram &&
+        this.kawaseUniforms &&
+        this.compositeProgram &&
+        this.compositeUniforms &&
+        this.sceneTex &&
+        this.bloomTexA &&
+        this.bloomTexB &&
+        this.bloomFboA &&
+        this.bloomFboB
+      ) {
+        // Compute shockwave lens refraction & HDR bloom intensity (strictly 0 distortion during opaque swap peak!)
+        let bloomStrength = 0.46 + audioEnergy * 0.24 + audioBeat * 0.34;
+        let distortStrength = 0;
+        let shockRadius = 0.22;
+        if (params.phaseMode === 1) {
+          distortStrength = 0.004 * buildupInhale * (1 + audioBeat * 0.5);
+          shockRadius = Math.max(0.08, buildupEyeRadius * 2.1);
+        } else {
+          const t = Math.max(0, Math.min(1.35, params.blastSec));
+          if (t < 0.125) {
+            distortStrength = 0;
+            bloomStrength = 0.62 + audioBeat * 0.28;
+          } else {
+            const normT = Math.min(1, t / 1.22);
+            const revealT = Math.max(0, Math.min(1, (t - 0.125) / (1.22 - 0.125)));
+            const invRev = 1 - revealT;
+            const easeOut = 1 - Math.pow(invRev, 3.1);
+            const endRaw = Math.max(0, Math.min(1, (1.0 - normT) / 0.14));
+            const endKill = endRaw * endRaw * (3 - 2 * endRaw);
+            const maxScreenR = Math.max(aspect, 1) * 1.52;
+            shockRadius = easeOut * maxScreenR * 1.18;
+            distortStrength = 0.019 * invRev * endKill * (1 + audioBeat * 0.45);
+            bloomStrength = (0.56 + audioEnergy * 0.24 + audioBeat * 0.36) * endKill;
+          }
+        }
+
+        gl.disable(gl.BLEND);
+        gl.bindVertexArray(this.blastVao);
+
+        // ── PASS 3A: QUARTER-RES HDR BLOOM EXTRACT ──
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomFboA);
+        gl.viewport(0, 0, this.bloomW, this.bloomH);
+        gl.useProgram(this.bloomExtractProgram);
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
+        gl.uniform4f(
+          this.bloomExtractUniforms.extractMeta,
+          1 / w,
+          1 / h,
+          Math.max(0.24, 0.42 - audioEnergy * 0.10),
+          0.22
+        );
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+        // ── PASS 3B: DUAL KAWASE BLUR PING-PONG (A -> B -> A) ──
+        gl.useProgram(this.kawaseProgram);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomFboB);
+        gl.activeTexture(gl.TEXTURE4);
+        gl.bindTexture(gl.TEXTURE_2D, this.bloomTexA);
+        gl.uniform2f(this.kawaseUniforms.texelStep, 1.25 / this.bloomW, 1.25 / this.bloomH);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomFboA);
+        gl.bindTexture(gl.TEXTURE_2D, this.bloomTexB);
+        gl.uniform2f(this.kawaseUniforms.texelStep, 2.35 / this.bloomW, 2.35 / this.bloomH);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+        // ── PASS 4: FINAL SCREEN COMPOSITE (BLOOM + RADIAL HEAT-WAVE / CHROMATIC SHOCKWAVE) ──
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, w, h);
+        gl.useProgram(this.compositeProgram);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.noiseTex);
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
+        gl.activeTexture(gl.TEXTURE4);
+        gl.bindTexture(gl.TEXTURE_2D, this.bloomTexA);
+        gl.uniform4f(
+          this.compositeUniforms.originAspect,
+          params.originX,
+          params.originY,
+          aspect,
+          preset.index
+        );
+        gl.uniform4f(
+          this.compositeUniforms.postMeta,
+          bloomStrength,
+          distortStrength,
+          shockRadius,
+          params.clockSec
+        );
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      }
+
       gl.bindVertexArray(null);
       return;
     }
@@ -2195,6 +2683,10 @@ export class WebGLBlastEngine {
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestoredBound);
     if (this.gl) {
       const gl = this.gl;
+      this.destroyPostFbos(gl);
+      if (this.bloomExtractProgram) gl.deleteProgram(this.bloomExtractProgram);
+      if (this.kawaseProgram) gl.deleteProgram(this.kawaseProgram);
+      if (this.compositeProgram) gl.deleteProgram(this.compositeProgram);
       if (this.noiseTex) gl.deleteTexture(this.noiseTex);
       if (this.mangekyoTex) gl.deleteTexture(this.mangekyoTex);
       if (this.vortexRingTex) gl.deleteTexture(this.vortexRingTex);

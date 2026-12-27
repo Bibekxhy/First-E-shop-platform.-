@@ -8,6 +8,7 @@ import {
   HinataParticleCanvas,
   type HinataPhase,
 } from './HinataParticleCanvas';
+import { HinataChromaVideoStage } from './HinataChromaVideoStage';
 import { isPreviewProxyHost, isRateLimited } from '../utils/rateLimitBackoff';
 import {
   applyImmediateWorldSurface,
@@ -30,6 +31,7 @@ interface OriginMetrics {
   maxR: number;
   vw: number;
   vh: number;
+  headerBottom: number;
 }
 
 interface HinataWorldOverlayProps {
@@ -63,13 +65,14 @@ const CLOSE_DURATION_MS = 380;
 
 function measureGridButtonOrigin(slot: number): OriginMetrics {
   if (typeof window === 'undefined') {
-    return { x: 200, y: 88, maxR: 1200, vw: 390, vh: 844 };
+    return { x: 200, y: 88, maxR: 1200, vw: 390, vh: 844, headerBottom: 98 };
   }
   const vw = window.innerWidth || 390;
   const vh = window.innerHeight || 844;
   const btn =
     document.querySelector<HTMLElement>(`[data-grid-col-btn="${slot}"]`) ||
     document.querySelector<HTMLElement>(`[data-testid="cust-cols-btn-${slot}"]`);
+  const hdr = document.querySelector<HTMLElement>('#np-app-shell > header');
 
   let x = vw * 0.5;
   let y = 88;
@@ -81,10 +84,18 @@ function measureGridButtonOrigin(slot: number): OriginMetrics {
     }
   }
 
+  let headerBottom = vw >= 640 ? 56 : 98;
+  if (hdr) {
+    const hRect = hdr.getBoundingClientRect();
+    if (hRect.bottom > 24 && hRect.bottom < vh * 0.35) {
+      headerBottom = Math.round(hRect.bottom);
+    }
+  }
+
   const dx = Math.max(x, vw - x);
   const dy = Math.max(y, vh - y);
   const maxR = Math.ceil(Math.hypot(dx, dy)) + 84;
-  return { x, y, maxR, vw, vh };
+  return { x, y, maxR, vw, vh, headerBottom };
 }
 
 function getShakeTarget(): HTMLElement | null {
@@ -136,6 +147,7 @@ export const HinataWorldOverlay: React.FC<HinataWorldOverlayProps> = ({
     maxR: 1400,
     vw: 390,
     vh: 844,
+    headerBottom: 98,
   }));
   const [approachDurationMs, setApproachDurationMs] = useState(1700);
   const [approachKey, setApproachKey] = useState(0);
@@ -244,17 +256,22 @@ export const HinataWorldOverlay: React.FC<HinataWorldOverlayProps> = ({
     }
   }, [schedule]);
 
-  // Lazily preload & GPU-decode all 9 Hinata Romantic Fusion world assets ahead of clash
+  // Lazily preload & GPU-decode Hinata Romantic Fusion world assets ahead of clash
   const worldAnimId = worldAnim?.id ?? '';
   const mergedSkyUrl = worldAnim?.assets.mergedSky ?? '';
   const pinkBgUrl = worldAnim?.assets.pinkBg ?? '';
   const goldBgUrl = worldAnim?.assets.goldBg ?? '';
   const crestUrl = worldAnim?.assets.crest ?? '';
   const embraceUrl = worldAnim?.assets.embrace ?? '';
+  const embraceVideoUrl = worldAnim?.assets.embraceVideo ?? '';
+  const lightRaysUrl = worldAnim?.assets.lightRays ?? '';
+  const sakuraBranchLeftUrl = worldAnim?.assets.sakuraBranchLeft ?? '';
+  const sakuraBranchRightUrl = worldAnim?.assets.sakuraBranchRight ?? '';
   const hinataWalkUrl = worldAnim?.assets.hinataWalk ?? '';
   const narutoWalkUrl = worldAnim?.assets.narutoWalk ?? '';
   const kibaAkamaruUrl = worldAnim?.assets.kibaAkamaru ?? '';
   const particlesUrl = worldAnim?.assets.particles ?? '';
+  const useLiveVideo = Boolean(embraceVideoUrl);
 
   useEffect(() => {
     if (!isCustomerShop || !animationsEnabled || !worldAnimId || typeof window === 'undefined') {
@@ -264,13 +281,14 @@ export const HinataWorldOverlay: React.FC<HinataWorldOverlayProps> = ({
     const urls = [
       pinkBgUrl,
       goldBgUrl,
-      hinataWalkUrl,
-      narutoWalkUrl,
-      crestUrl,
-      embraceUrl,
       mergedSkyUrl,
+      lightRaysUrl,
+      sakuraBranchLeftUrl,
+      sakuraBranchRightUrl,
+      crestUrl,
       kibaAkamaruUrl,
       particlesUrl,
+      ...(useLiveVideo ? [] : [hinataWalkUrl, narutoWalkUrl, embraceUrl]),
     ].filter(Boolean);
     const spacingMs = isPreviewProxyHost() ? 380 : 70;
     return predecodeWorldImages(urls, spacingMs, isRateLimited);
@@ -283,10 +301,14 @@ export const HinataWorldOverlay: React.FC<HinataWorldOverlayProps> = ({
     goldBgUrl,
     crestUrl,
     embraceUrl,
+    lightRaysUrl,
+    sakuraBranchLeftUrl,
+    sakuraBranchRightUrl,
     hinataWalkUrl,
     narutoWalkUrl,
     kibaAkamaruUrl,
     particlesUrl,
+    useLiveVideo,
   ]);
 
   // Keep origin fresh on resize
@@ -317,7 +339,7 @@ export const HinataWorldOverlay: React.FC<HinataWorldOverlayProps> = ({
     return () => window.removeEventListener('np-grid-slot-tap', onSlotTap);
   }, [shouldBeActive, triggerSlot]);
 
-  // Start Hinata's signature Pink x Gold split approach immediately when Grid 4 is tapped (even while 4-col commit waits for opaque peak!)
+  // Start Hinata's signature Pink x Gold split approach immediately when Grid 4 is tapped — and cancel immediately if user taps Grid 1, 2, or 3!
   useEffect(() => {
     if (!isCustomerShop || !animationsEnabled || !worldAnim || noMotion || typeof window === 'undefined') {
       return;
@@ -326,7 +348,20 @@ export const HinataWorldOverlay: React.FC<HinataWorldOverlayProps> = ({
       const detail = (
         ev as CustomEvent<{ slot?: number; sameSlot?: boolean; deferredCommit?: boolean }>
       ).detail;
-      if (Number(detail?.slot) !== triggerSlot) return;
+      const tappedSlot = Number(detail?.slot);
+      if ([1, 2, 3, 4].includes(tappedSlot) && tappedSlot !== triggerSlot) {
+        clearTimers();
+        cancelWorldBlast('hinata');
+        clearShopMotionClasses();
+        applyImmediateWorldSurface('hinata', false);
+        onSurfaceChangeRef.current(false);
+        if (phaseRef.current === 'approach' || phaseRef.current === 'embrace') {
+          setBgRevealed(false);
+          setPhase('idle');
+        }
+        return;
+      }
+      if (tappedSlot !== triggerSlot) return;
       if (!detail?.deferredCommit && !detail?.sameSlot) return;
       const freshOrigin = measureGridButtonOrigin(triggerSlot);
       originRef.current = freshOrigin;
@@ -340,7 +375,7 @@ export const HinataWorldOverlay: React.FC<HinataWorldOverlayProps> = ({
     };
     window.addEventListener('np-grid-slot-tap', onDeferredTap);
     return () => window.removeEventListener('np-grid-slot-tap', onDeferredTap);
-  }, [isCustomerShop, animationsEnabled, worldAnim, noMotion, triggerSlot, musicEnabled]);
+  }, [isCustomerShop, animationsEnabled, worldAnim, noMotion, triggerSlot, musicEnabled, clearTimers]);
 
   // Listen for the exact atomic swap moment (44ms inside the 100% opaque WebGL2 Sakuga impact flash!)
   useEffect(() => {
@@ -530,8 +565,9 @@ export const HinataWorldOverlay: React.FC<HinataWorldOverlayProps> = ({
     };
   }, [clearTimers]);
 
-  if (phase === 'idle' || !worldAnim) return null;
+  if (!worldAnim) return null;
 
+  const isIdlePhase = phase === 'idle';
   const centerShiftX = Math.round(origin.vw * 0.5 - origin.x);
   const centerShiftY = Math.round(origin.vh * 0.44 - origin.y);
   const waveScale = Math.max(3.2, Number(((origin.maxR * 2) / 320).toFixed(3)));
@@ -545,12 +581,14 @@ export const HinataWorldOverlay: React.FC<HinataWorldOverlayProps> = ({
     '--hinata-shift-x': `${centerShiftX}px`,
     '--hinata-shift-y': `${centerShiftY}px`,
     '--hinata-approach-ms': `${approachDurationMs}ms`,
+    '--hinata-header-bottom': `${origin.headerBottom}px`,
   } as React.CSSProperties;
 
   const showWorldLayers =
+    !isIdlePhase &&
     bgRevealed &&
     (phase === 'embrace' || phase === 'celebrate' || phase === 'active' || phase === 'closing');
-  const showForegroundEmbrace = phase === 'embrace' || phase === 'celebrate';
+  const showForegroundEmbrace = !isIdlePhase && (phase === 'embrace' || phase === 'celebrate');
 
   const clipPhaseClass = phase === 'closing' ? 'np-hinata-clip-close' : '';
 
@@ -601,6 +639,8 @@ export const HinataWorldOverlay: React.FC<HinataWorldOverlayProps> = ({
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover object-left"
             />
+            <div className="np-hinata-speed-sheen np-hinata-speed-sheen--pink" />
+            <div className="np-hinata-runway-half np-hinata-runway-half--pink" />
             <div className="np-hinata-curtain-edge-pink" />
           </div>
 
@@ -614,8 +654,13 @@ export const HinataWorldOverlay: React.FC<HinataWorldOverlayProps> = ({
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover object-right"
             />
+            <div className="np-hinata-speed-sheen np-hinata-speed-sheen--gold" />
+            <div className="np-hinata-runway-half np-hinata-runway-half--gold" />
             <div className="np-hinata-curtain-edge-gold" />
           </div>
+
+          {/* Luminous Twilight Horizon Glow anchoring Naruto & Hinata's sprint ground plane */}
+          <div className="np-hinata-runway-horizon" />
 
           {/* Glowing Rose-Gold Center Collision Seam building right before 1.70s */}
           <div className="np-hinata-center-seam" />
@@ -650,14 +695,14 @@ export const HinataWorldOverlay: React.FC<HinataWorldOverlayProps> = ({
           >
           <div className="absolute inset-0 bg-[#1a0f18]" />
 
-          {/* Merged Sakura-Pink x Sunset-Gold Makoto Shinkai Twilight Sky */}
+          {/* Merged Moonlit Sakura-Pink x Sunset-Gold Makoto Shinkai Twilight Sky */}
           <img
             src={worldAnim.assets.mergedSky}
             alt=""
-            decoding="async"
+            decoding="sync"
             draggable={false}
             referrerPolicy="no-referrer"
-            className="np-hinata-sky-drift absolute inset-0 w-full h-full object-cover object-center opacity-95"
+            className="np-hinata-sky-drift absolute inset-0 w-full h-full object-cover object-top opacity-95"
           />
 
           {/* Soft blended rose-pink (left) & warm gold (right) ambient aura wash */}
@@ -668,10 +713,10 @@ export const HinataWorldOverlay: React.FC<HinataWorldOverlayProps> = ({
             <img
               src={worldAnim.assets.crest}
               alt=""
-              decoding="async"
+              decoding="sync"
               draggable={false}
               referrerPolicy="no-referrer"
-              className="w-[min(64vw,360px)] h-[min(64vw,360px)] object-contain opacity-32"
+              className="w-[min(64vw,360px)] h-[min(64vw,360px)] object-contain opacity-28"
             />
           </div>
 
@@ -680,7 +725,7 @@ export const HinataWorldOverlay: React.FC<HinataWorldOverlayProps> = ({
             className="absolute inset-0"
             style={{
               background:
-                'radial-gradient(circle at 50% 28%, rgba(251, 207, 232, 0.08) 0%, rgba(42, 18, 36, 0.44) 54%, rgba(20, 10, 18, 0.78) 100%)',
+                'radial-gradient(circle at 50% 24%, rgba(251, 207, 232, 0.06) 0%, rgba(36, 15, 32, 0.36) 54%, rgba(18, 8, 17, 0.72) 100%)',
             }}
           />
           </div>
@@ -701,28 +746,81 @@ export const HinataWorldOverlay: React.FC<HinataWorldOverlayProps> = ({
         </div>
       )}
 
+      {/* PERSISTENT EDGE FRAMING: Moonlit Sakura Blossom Branches softly framing left & right edges while shopping (z-[24], below header!) */}
+      {showWorldLayers && sakuraBranchLeftUrl && sakuraBranchRightUrl && (
+        <div
+          key={`hinata-branches-${strikeKey}`}
+          aria-hidden="true"
+          data-testid="hinata-sakura-branches"
+          className={`fixed inset-x-0 bottom-0 z-[24] pointer-events-none overflow-hidden select-none np-world-contain ${layerRevealClass}`}
+          style={{ ...originStyle, top: `${origin.headerBottom}px` }}
+        >
+          <img
+            src={sakuraBranchLeftUrl}
+            alt=""
+            decoding="sync"
+            draggable={false}
+            referrerPolicy="no-referrer"
+            className="np-hinata-branch np-hinata-branch--left"
+          />
+          <img
+            src={sakuraBranchRightUrl}
+            alt=""
+            decoding="sync"
+            draggable={false}
+            referrerPolicy="no-referrer"
+            className="np-hinata-branch np-hinata-branch--right"
+          />
+        </div>
+      )}
+
+      {/* BELOW-HEADER VOLUMETRIC LIGHT RAYS: Rose-Pink x Sunset-Gold Sunburst & Bokeh (z-[28], strictly below StoreHeader z-40!) */}
+      {showWorldLayers && lightRaysUrl && (
+        <div
+          key={`hinata-rays-${strikeKey}`}
+          aria-hidden="true"
+          data-testid="hinata-light-rays"
+          className={`fixed inset-x-0 bottom-0 z-[28] pointer-events-none overflow-hidden select-none np-world-contain ${layerRevealClass}`}
+          style={{ ...originStyle, top: `${origin.headerBottom}px` }}
+        >
+          <img
+            src={lightRaysUrl}
+            alt=""
+            decoding="sync"
+            draggable={false}
+            referrerPolicy="no-referrer"
+            className={`np-hinata-light-rays-img ${
+              showForegroundEmbrace ? 'np-hinata-light-rays-img--bloom' : 'np-hinata-light-rays-img--ambient'
+            }`}
+          />
+        </div>
+      )}
+
       {/* REAL-TIME 60FPS CANVAS ENGINE:
-          - ACT I: Hinata Shy Walk (Left->Center) & Naruto Romantic Rose Walk (Right->Center)
+          - ACT I: Rose-pink & gold atmospheric trails + pre-clash center heart spark (live video owns characters)
           - ACT II: Expanding Heart-Shaped Clash Wave + Sakura/Gold Sunburst
           - ACT III: Kiba & Akamaru Animated 3-Frame Reaction tossing real sakura petals!
           - ACT IV: Drifting Sakura Petals, Glossy Rose-Gold Hearts & Golden Sparkles */}
-      <HinataParticleCanvas
-        phase={phase}
-        originX={origin.x}
-        originY={origin.y}
-        maxRadius={origin.maxR}
-        strikeKey={strikeKey}
-        approachKey={approachKey}
-        approachDurationMs={approachDurationMs}
-        hinataWalkUrl={worldAnim.assets.hinataWalk}
-        narutoWalkUrl={worldAnim.assets.narutoWalk}
-        kibaAkamaruUrl={worldAnim.assets.kibaAkamaru}
-        particlesUrl={worldAnim.assets.particles}
-        disabled={noMotion}
-        paused={canvasPaused}
-      />
+      {!isIdlePhase && (
+        <HinataParticleCanvas
+          phase={phase}
+          originX={origin.x}
+          originY={origin.y}
+          maxRadius={origin.maxR}
+          strikeKey={strikeKey}
+          approachKey={approachKey}
+          approachDurationMs={approachDurationMs}
+          hinataWalkUrl={worldAnim.assets.hinataWalk}
+          narutoWalkUrl={worldAnim.assets.narutoWalk}
+          kibaAkamaruUrl={worldAnim.assets.kibaAkamaru}
+          particlesUrl={worldAnim.assets.particles}
+          useLiveVideo={useLiveVideo}
+          disabled={noMotion}
+          paused={canvasPaused}
+        />
+      )}
 
-      {/* ACT II & III HERO CENTERPIECE: Spinning Crest Halo + Naruto & Hinata Embrace blooming out of WebGL2 rose-gold blast */}
+      {/* ACT II & III HERO HALO: Heartbeat aura & spinning crest glowing behind the live-motion MP4 embrace */}
       {showForegroundEmbrace && (
         <div
           key={`hinata-embrace-${strikeKey}`}
@@ -731,30 +829,51 @@ export const HinataWorldOverlay: React.FC<HinataWorldOverlayProps> = ({
           className="fixed inset-0 z-[56] pointer-events-none overflow-hidden select-none np-world-contain"
           style={originStyle}
         >
+          {/* Warm Pulsing Rose-Gold Heartbeat Halo blooming softly behind their MP4 embrace */}
+          <div className="np-hinata-embrace-heartbeat" />
+
           {/* Giant Spinning Romantic Crest glowing behind their Center Embrace */}
           <div className="np-hinata-embrace-crest">
             <img
               src={worldAnim.assets.crest}
               alt=""
-              decoding="async"
+              decoding="sync"
               draggable={false}
               referrerPolicy="no-referrer"
-              className="w-[min(78vw,420px)] h-[min(78vw,420px)] object-contain"
+              className="w-[min(82vw,440px)] h-[min(82vw,440px)] object-contain"
             />
           </div>
 
-          {/* Naruto & Hinata Center Embrace — blooms on 1.70s drop, sways gently, dissolves cleanly at 6.45s */}
-          <div className="np-hinata-embrace-wrap absolute inset-0 flex items-center justify-center">
-            <img
-              src={worldAnim.assets.embrace}
-              alt=""
-              decoding="async"
-              draggable={false}
-              referrerPolicy="no-referrer"
-              className="w-[min(86vw,440px)] max-h-[68vh] object-contain"
-            />
-          </div>
+          {/* Static Embrace fallback strictly ONLY when no MP4 URL exists */}
+          {!useLiveVideo && (
+            <div className="np-hinata-embrace-wrap absolute inset-0 flex items-center justify-center">
+              <img
+                src={worldAnim.assets.embrace}
+                alt=""
+                decoding="sync"
+                draggable={false}
+                referrerPolicy="no-referrer"
+                className="w-[min(86vw,440px)] max-h-[68vh] object-contain"
+              />
+            </div>
+          )}
         </div>
+      )}
+
+      {/* ACT I–III LIVE-MOTION GPU CHROMA-KEY VIDEO STAGE:
+          Stays mounted in same tree slot across idle -> approach -> embrace -> celebrate so MP4 preloads cleanly with zero cold-start delay! */}
+      {useLiveVideo && (
+        <HinataChromaVideoStage
+          key="hinata-chroma-video-stage"
+          videoUrl={embraceVideoUrl}
+          phase={phase}
+          approachKey={approachKey}
+          strikeKey={strikeKey}
+          approachDurationMs={approachDurationMs}
+          warmPreload={Boolean(isCustomerShop && animationsEnabled && !noMotion)}
+          disabled={noMotion}
+          paused={canvasPaused}
+        />
       )}
 
       {/* ACT V CLOSING RIPPLE: Smooth petal retract back into Grid 4 button */}

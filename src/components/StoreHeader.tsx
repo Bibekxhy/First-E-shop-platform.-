@@ -20,12 +20,13 @@ import {
 } from 'lucide-react';
 import { RollingNumber } from './CraftMotionPrimitives';
 import { getBagTotalCount, useShoppingBag } from '../utils/shoppingBag';
-import { playGridStageAudio, unlockGridAudio } from '../utils/customGridAudio';
+import { playGridStageAudio, stopGridAudio, unlockGridAudio } from '../utils/customGridAudio';
 import { getCustomGridPackById } from '../data/customGridPacks';
 import { isAnimationRemoved } from '../utils/animations';
 import {
   cancelWorldBlast,
   getWorldStyleFromPack,
+  isWorldBlastRunning,
   triggerWorldBlast,
 } from '../utils/worldBlastOrchestrator';
 
@@ -419,6 +420,7 @@ export const StoreHeader: React.FC = () => {
                       key={n}
                       type="button"
                       onClick={(ev) => {
+                        if (isWorldBlastRunning()) return;
                         const sameSlot = productGridColumns === n;
                         const popupOpen =
                           activePortal === 'customer' &&
@@ -434,6 +436,7 @@ export const StoreHeader: React.FC = () => {
 
                         if (n !== 4) {
                           cancelWorldBlast();
+                          stopGridAudio();
                           setProductGridColumns(n);
                           try {
                             window.dispatchEvent(

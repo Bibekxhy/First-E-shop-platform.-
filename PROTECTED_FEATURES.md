@@ -30,10 +30,11 @@ The shop owner relies on these. They have been removed by accident before (by an
 
 ## 5. Permanent Custom Grid Packs, Audio & World Animation Assets
 - All 12 Custom Grid packs live permanently under `public/assets/category-png/<pack-id>/` (`thumb.png`, `1.png`–`4.png`, `fx.png`, `sfx.png`).
-- Itachi Uchiha, Naruto Uzumaki 2, Jiraiya, and Hinata Hyuga stage audio tracks live permanently under `public/assets/category-audio/<pack-id>/` (`1.mp3`–`4.mp3`).
-- Itachi Uchiha's Tsukuyomi whole-shop transformation assets live permanently under `public/assets/category-png/itachi-uchiha/world/` (`moon-sky.jpg`, `mangekyo.png`, `crows.png`, `crows-sprites.png`, `feathers.png`, `amaterasu.png`).
-- Jiraiya's Heavenly Poot Ascension whole-shop transformation assets live permanently under `public/assets/category-png/jiraiya/world/` (`heaven-sky.jpg`, `sage-halo.webp`, `toad-ascension.webp`, `cloud-plume-left.webp`, `cloud-plume-right.webp`, `puff-sprites.webp`, `sparkles.webp`).
-- Hinata Hyuga's Sakura & Gold Embrace whole-shop transformation assets live permanently under `public/assets/category-png/hinata-hyuga/world/` (`merged-sky.jpg`, `pink-bg.jpg`, `gold-bg.jpg`, `crest.webp`, `embrace.webp`, `hinata-walk.webp`, `naruto-walk.webp`, `kiba-akamaru.webp`, `particles.webp`).
-- Wired via `src/data/customGridPacks.ts`, `src/components/TsukuyomiWorldOverlay.tsx`, `src/components/TsukuyomiParticleCanvas.tsx`, `src/components/BaryonWorldOverlay.tsx`, `src/components/BaryonParticleCanvas.tsx`, `src/components/JiraiyaWorldOverlay.tsx`, `src/components/JiraiyaParticleCanvas.tsx`, `src/components/HinataWorldOverlay.tsx`, `src/components/HinataParticleCanvas.tsx`, `src/components/CustomerSettingsPanel.tsx`, and `src/App.tsx`. Never move these back to temporary upload folders or delete them.
-
-
+- Itachi Uchiha, Naruto Uzumaki 2, Jiraiya, Hinata Hyuga, Sung Jinwoo, and Saitama stage audio tracks live permanently under `public/assets/category-audio/<pack-id>/` (`1.mp3`–`4.mp3`, plus `saitama/cracks.mp3`), and the order chime lives at `public/assets/audio/order-placed.mp3`.
+- Itachi Uchiha's Tsukuyomi whole-shop transformation assets live permanently under `public/assets/category-png/itachi-uchiha/world/`.
+- Naruto Uzumaki 2's Baryon Mode whole-shop transformation assets live permanently under `public/assets/category-png/naruto-uzumaki-2/world/`.
+- Jiraiya's Heavenly Poot Ascension whole-shop transformation assets live permanently under `public/assets/category-png/jiraiya/world/` (including `heaven-light-rays.jpg`).
+- Hinata Hyuga's Sakura & Gold Embrace whole-shop transformation assets live permanently under `public/assets/category-png/hinata-hyuga/world/` (including `light-rays.jpg` and `hinata-embrace-cut.mp4`).
+- Sung Jinwoo's Shadow Monarch ARISE whole-shop transformation assets live permanently under `public/assets/category-png/sung-jinwoo/world/`.
+- Saitama's Serious Punch Live Quake whole-shop transformation assets live permanently under `public/assets/category-png/saitama/world/`.
+- Wired via `src/data/customGridPacks.ts`, `TsukuyomiWorldOverlay`, `BaryonWorldOverlay`, `JiraiyaWorldOverlay`, `HinataWorldOverlay`, `ShadowMonarchWorldOverlay`, `SaitamaWorldOverlay` (plus their matching particle canvases), `src/components/CustomerSettingsPanel.tsx`, and `src/App.tsx`. Never move these back to temporary upload folders or delete them.

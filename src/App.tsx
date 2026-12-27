@@ -115,6 +115,7 @@ import { StoreProvider, useStore } from './context/StoreContext';
 import { WelcomeScreen } from './components/WelcomeScreen';
 import { SquareCropHost } from './components/SquareCropHost';
 import { FlyToBagLayer } from './components/FlyToBagLayer';
+import { MobileStickyBagBar } from './components/MobileStickyBagBar';
 import { InboxToaster, OrderRefusedToast } from './components/CustomerInbox';
 import { readView, writeView } from './utils/viewState';
 import { extractProductSlugFromPathname } from './utils/productSlug';
@@ -125,9 +126,14 @@ import { TsukuyomiWorldOverlay } from './components/TsukuyomiWorldOverlay';
 import { BaryonWorldOverlay } from './components/BaryonWorldOverlay';
 import { JiraiyaWorldOverlay } from './components/JiraiyaWorldOverlay';
 import { HinataWorldOverlay } from './components/HinataWorldOverlay';
+import { ShadowMonarchWorldOverlay } from './components/ShadowMonarchWorldOverlay';
+import { SaitamaWorldOverlay } from './components/SaitamaWorldOverlay';
 import { WorldBlastStage } from './components/WorldBlastStage';
+import { WorldAmbientStage } from './components/WorldAmbientStage';
 import { stopGridAudio } from './utils/customGridAudio';
-import { cancelWorldBlast } from './utils/worldBlastOrchestrator';
+import { cancelWorldBlast, getWorldStyleFromPack } from './utils/worldBlastOrchestrator';
+import type { WorldSensoryStyle } from './utils/worldMotionPrefs';
+import { getCustomGridPackById } from './data/customGridPacks';
 import { isAnimationRemoved } from './utils/animations';
 import { CUSTOMER_GUIDE_VIDEO, OWNER_GUIDE_VIDEO, type GuideVideoVariant } from './data/guideVideo';
 
@@ -334,6 +340,8 @@ const StoreRoot: React.FC = () => {
   const [jiraiyaSurfaceActive, setJiraiyaSurfaceActive] = React.useState(false);
   const [jiraiyaDoorActive, setJiraiyaDoorActive] = React.useState(false);
   const [hinataSurfaceActive, setHinataSurfaceActive] = React.useState(false);
+  const [shadowMonarchSurfaceActive, setShadowMonarchSurfaceActive] = React.useState(false);
+  const [saitamaSurfaceActive, setSaitamaSurfaceActive] = React.useState(false);
   const [hasPayReturn] = React.useState<boolean>(() => {
     try { return new URLSearchParams(window.location.search).has('pay'); } catch { return false; }
   });
@@ -505,13 +513,16 @@ const StoreRoot: React.FC = () => {
     if ((!isCustomerShopMounted || !accountAnimationsEnabled) && hinataSurfaceActive) {
       setHinataSurfaceActive(false);
     }
+    if ((!isCustomerShopMounted || !accountAnimationsEnabled) && shadowMonarchSurfaceActive) {
+      setShadowMonarchSurfaceActive(false);
+    }
     if (!isCustomerShopMounted || !accountAnimationsEnabled) {
       cancelWorldBlast();
     }
     if (!isCustomerShopMounted || !accountMusicEnabled) {
       stopGridAudio();
     }
-  }, [isCustomerShopMounted, tsukuyomiSurfaceActive, baryonSurfaceActive, jiraiyaSurfaceActive, jiraiyaDoorActive, hinataSurfaceActive, accountAnimationsEnabled, accountMusicEnabled]);
+  }, [isCustomerShopMounted, tsukuyomiSurfaceActive, baryonSurfaceActive, jiraiyaSurfaceActive, jiraiyaDoorActive, hinataSurfaceActive, shadowMonarchSurfaceActive, accountAnimationsEnabled, accountMusicEnabled]);
 
   const handlePullRefresh = React.useCallback(async () => {
     try {
@@ -654,8 +665,24 @@ const StoreRoot: React.FC = () => {
           jiraiyaSurfaceActive && activePortal === 'customer' && isCustomerAuthenticated;
         const hinataApplied =
           hinataSurfaceActive && activePortal === 'customer' && isCustomerAuthenticated;
-        const worldRealmApplied =
-          tsukuyomiApplied || baryonApplied || jiraiyaApplied || hinataApplied;
+        const shadowMonarchApplied =
+          shadowMonarchSurfaceActive && activePortal === 'customer' && isCustomerAuthenticated;
+        const saitamaApplied =
+          saitamaSurfaceActive && activePortal === 'customer' && isCustomerAuthenticated;
+        const settledWorldStyle: WorldSensoryStyle | null = tsukuyomiApplied
+          ? 'tsukuyomi'
+          : baryonApplied
+          ? 'baryon'
+          : jiraiyaApplied
+          ? 'jiraiya'
+          : hinataApplied
+          ? 'hinata'
+          : shadowMonarchApplied
+          ? 'shadow-monarch'
+          : saitamaApplied
+          ? 'saitama'
+          : null;
+        const worldRealmApplied = settledWorldStyle !== null && settledWorldStyle !== 'saitama';
         const customerEffDark = Boolean(
           worldRealmApplied || customerDecor?.forceDark || settings.theme === 'dark'
         );
@@ -669,7 +696,9 @@ const StoreRoot: React.FC = () => {
               baryonApplied ? 'np-baryon-active' : ''
             } ${jiraiyaApplied ? 'np-jiraiya-active' : ''} ${
               jiraiyaDoorActive ? 'np-jiraiya-door-active' : ''
-            } ${hinataApplied ? 'np-hinata-active' : ''}`}
+            } ${hinataApplied ? 'np-hinata-active' : ''} ${
+              shadowMonarchApplied ? 'np-shadow-monarch-active' : ''
+            } ${saitamaApplied ? 'np-saitama-active' : ''}`}
           >
             <Suspense fallback={<HeaderSkeleton />}>
               <StoreHeader />
@@ -741,12 +770,43 @@ const StoreRoot: React.FC = () => {
                   isDrawerOpen={isSlideMenuOpen}
                   onRealmSurfaceChange={setHinataSurfaceActive}
                 />
+                <ShadowMonarchWorldOverlay
+                  isCustomerShop={isCustomerShopMounted}
+                  columns={productGridColumns}
+                  customGridPackId={settings?.customGridPackId}
+                  accountAnimationsEnabled={accountAnimationsEnabled}
+                  accountMusicEnabled={accountMusicEnabled}
+                  animationsDisabled={isAnimationRemoved(settings, 'pageTransitions')}
+                  isDrawerOpen={isSlideMenuOpen}
+                  onRealmSurfaceChange={setShadowMonarchSurfaceActive}
+                />
+                <SaitamaWorldOverlay
+                  isCustomerShop={isCustomerShopMounted}
+                  columns={productGridColumns}
+                  customGridPackId={settings?.customGridPackId}
+                  accountAnimationsEnabled={accountAnimationsEnabled}
+                  accountMusicEnabled={accountMusicEnabled}
+                  animationsDisabled={isAnimationRemoved(settings, 'pageTransitions')}
+                  isDrawerOpen={isSlideMenuOpen}
+                  onRealmSurfaceChange={setSaitamaSurfaceActive}
+                />
+                <WorldAmbientStage
+                  activeWorld={settledWorldStyle}
+                  enabled={
+                    isCustomerShopMounted &&
+                    accountAnimationsEnabled &&
+                    !isAnimationRemoved(settings, 'pageTransitions')
+                  }
+                />
                 <WorldBlastStage
                   enabled={
                     isCustomerShopMounted &&
                     accountAnimationsEnabled &&
                     !isAnimationRemoved(settings, 'pageTransitions')
                   }
+                  activeWorld={getWorldStyleFromPack(
+                    getCustomGridPackById(settings?.customGridPackId)
+                  )}
                 />
                 <div
                   data-tsukuyomi-shake-target="true"
@@ -892,6 +952,7 @@ const StoreRoot: React.FC = () => {
           />
         </Suspense>
       )}
+      <MobileStickyBagBar hidden={isModalActive} />
       <FlyToBagLayer />
     </div>
   );

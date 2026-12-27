@@ -200,7 +200,13 @@ export function loadSpriteImageWithRetry(
   };
 }
 
-export type WorldSensoryStyle = 'tsukuyomi' | 'baryon' | 'jiraiya' | 'hinata';
+export type WorldSensoryStyle =
+  | 'tsukuyomi'
+  | 'baryon'
+  | 'jiraiya'
+  | 'hinata'
+  | 'shadow-monarch'
+  | 'saitama';
 export type WorldHapticProfile = 'inhale' | WorldSensoryStyle;
 
 const HAPTIC_PATTERNS: Record<WorldHapticProfile, number | number[]> = {
@@ -213,6 +219,10 @@ const HAPTIC_PATTERNS: Record<WorldHapticProfile, number | number[]> = {
   jiraiya: [230, 28, 155, 36, 112, 46, 80, 56, 56, 68, 38, 82, 24, 96, 15, 110, 10],
   // Strong twin-lion blast bloom (200ms) -> gentle warm slow-draining pulse (~1.30s total)
   hinata: [200, 30, 138, 38, 98, 48, 68, 60, 46, 74, 30, 88, 18, 102, 10],
+  // Abyssal Shadow Monarch ARISE drop (250ms) -> deep resonant dark-mana drain (~1.48s total)
+  'shadow-monarch': [250, 26, 170, 34, 125, 44, 88, 56, 62, 68, 42, 82, 26, 98, 14],
+  // One Punch Man tectonic shockwave slam (310ms) -> rolling earthquake aftershock rumble (~1.52s total)
+  saitama: [310, 22, 195, 30, 145, 40, 105, 52, 74, 64, 48, 78, 30, 92, 16],
 };
 
 /**
@@ -244,6 +254,8 @@ const SEISMIC_HEADER_CLASSES = [
   'np-world-header-jolt--baryon',
   'np-world-header-jolt--jiraiya',
   'np-world-header-jolt--hinata',
+  'np-world-header-jolt--shadow-monarch',
+  'np-world-header-jolt--saitama',
 ] as const;
 
 const SEISMIC_BACKDROP_CLASSES = [
@@ -252,6 +264,8 @@ const SEISMIC_BACKDROP_CLASSES = [
   'np-world-backdrop-punch--baryon',
   'np-world-backdrop-punch--jiraiya',
   'np-world-backdrop-punch--hinata',
+  'np-world-backdrop-punch--shadow-monarch',
+  'np-world-backdrop-punch--saitama',
 ] as const;
 
 /**
@@ -422,6 +436,9 @@ export function waitForWorldImagesDecoded(urls: string[], timeoutMs = 450): Prom
 /**
  * Preloads and GPU-decodes (img.decode()) world artwork ahead of detonation so zero images
  * stall the main thread or GPU uploader mid-explosion.
+ * Auto-optimizes for mobile phones & Save-Data connections: defers speculative background
+ * predecoding so visible catalog thumbnails win initial bandwidth, while leaving urgent
+ * on-demand Grid 4 launches (spacingMs <= 0 / waitForWorldImagesDecoded) instant and crisp.
  */
 export function predecodeWorldImages(
   urls: string[],
@@ -431,27 +448,72 @@ export function predecodeWorldImages(
   if (typeof window === 'undefined') return () => {};
   let cancelled = false;
   const timers: number[] = [];
+  let idleHandle: number | null = null;
+
+  const isUrgent = spacingMs <= 0;
+  const conn = (navigator as Navigator & {
+    connection?: { saveData?: boolean; effectiveType?: string };
+  }).connection;
+
+  // Respect mobile Data Saver for speculative background prefetches (on-demand Grid 4 blasts still decode cleanly)
+  if (!isUrgent && conn?.saveData) {
+    return () => {};
+  }
+
+  const isMobileViewport = (window.innerWidth || 1024) < 640;
+  const isSlowLink = conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g';
+  const mobileProfile = getMobileGpuProfile();
+  const deferBackground = !isUrgent && (isMobileViewport || isSlowLink || mobileProfile.tier !== 'high');
+  const effectiveSpacing = deferBackground ? Math.max(spacingMs, 220) : spacingMs;
+  const initialDelayMs = deferBackground ? (isSlowLink ? 2400 : 1400) : 0;
 
   const loadOne = (src: string) => {
     if (cancelled || isBlocked() || decodedImageCache.has(src)) return;
-    void ensureImageDecoded(src, spacingMs <= 0);
+    void ensureImageDecoded(src, isUrgent);
   };
 
-  urls.filter(Boolean).forEach((src, index) => {
-    if (decodedImageCache.has(src)) return;
-    if (spacingMs <= 0) {
-      loadOne(src);
-      return;
-    }
-    const id = window.setTimeout(() => {
-      loadOne(src);
-    }, index * spacingMs);
-    timers.push(id);
-  });
+  const scheduleQueue = () => {
+    if (cancelled) return;
+    urls.filter(Boolean).forEach((src, index) => {
+      if (decodedImageCache.has(src)) return;
+      if (effectiveSpacing <= 0) {
+        loadOne(src);
+        return;
+      }
+      const id = window.setTimeout(() => {
+        loadOne(src);
+      }, index * effectiveSpacing);
+      timers.push(id);
+    });
+  };
+
+  if (initialDelayMs > 0) {
+    const startTimer = window.setTimeout(() => {
+      if (cancelled) return;
+      const ric = (window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      }).requestIdleCallback;
+      if (typeof ric === 'function') {
+        idleHandle = ric(() => {
+          idleHandle = null;
+          scheduleQueue();
+        }, { timeout: 2200 });
+      } else {
+        scheduleQueue();
+      }
+    }, initialDelayMs);
+    timers.push(startTimer);
+  } else {
+    scheduleQueue();
+  }
 
   return () => {
     cancelled = true;
     timers.forEach((id) => window.clearTimeout(id));
+    if (idleHandle !== null) {
+      const cic = (window as Window & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+      cic?.(idleHandle);
+    }
   };
 }
 
@@ -460,23 +522,31 @@ const REALM_SURFACE_CLASSES: Record<WorldSensoryStyle, string> = {
   baryon: 'np-baryon-active',
   jiraiya: 'np-jiraiya-active',
   hinata: 'np-hinata-active',
+  'shadow-monarch': 'np-shadow-monarch-active',
+  saitama: 'np-saitama-active',
 };
 
 /**
- * Applies or clears the realm surface class directly on #np-app-shell so the dark realm styling
- * takes effect at ~240ms behind the passing shockwave with ZERO mid-blast React tree re-render.
- * React state is then synced cleanly once the explosion finishes.
+ * Applies or clears the realm surface class directly on #np-app-shell so the realm styling
+ * takes effect behind the passing transition with ZERO mid-blast React tree re-render.
+ * Saitama intentionally preserves the customer's live Light/Dark storefront theme so future
+ * frontend changes always stay crisp and native.
  */
 export function applyImmediateWorldSurface(style: WorldSensoryStyle, active: boolean): void {
   if (typeof document === 'undefined') return;
   const shell = document.getElementById('np-app-shell');
   if (!shell) return;
   const realmClass = REALM_SURFACE_CLASSES[style];
+  const forcesDark = style !== 'saitama';
   if (active) {
-    if (!shell.classList.contains('dark')) {
-      shell.dataset.npWorldForcedDark = style;
+    if (forcesDark) {
+      if (!shell.classList.contains('dark')) {
+        shell.dataset.npWorldForcedDark = style;
+      }
+      shell.classList.add('dark', realmClass, 'np-world-surface-immediate');
+    } else {
+      shell.classList.add(realmClass, 'np-world-surface-immediate');
     }
-    shell.classList.add('dark', realmClass, 'np-world-surface-immediate');
   } else {
     shell.classList.remove(realmClass, 'np-world-surface-immediate');
     if (shell.dataset.npWorldForcedDark === style) {

@@ -100,7 +100,7 @@ for (const f of ['AddProductModal', 'AddGroupProductModal', 'EditProductModal', 
       needNonEmptyFile(`public/assets/category-png/${packId}/${f}`, `permanent ${packId} grid asset`);
     }
   }
-  for (const audioPackId of ['itachi-uchiha', 'naruto-uzumaki-2', 'jiraiya', 'hinata-hyuga']) {
+  for (const audioPackId of ['itachi-uchiha', 'naruto-uzumaki-2', 'jiraiya', 'hinata-hyuga', 'sung-jinwoo', 'saitama']) {
     for (const f of ['1.mp3', '2.mp3', '3.mp3', '4.mp3']) {
       needNonEmptyFile(
         `public/assets/category-audio/${audioPackId}/${f}`,
@@ -108,25 +108,46 @@ for (const f of ['AddProductModal', 'AddGroupProductModal', 'EditProductModal', 
       );
     }
   }
-  for (const f of ['moon-sky.jpg', 'mangekyo.png', 'crows.png', 'crows-sprites.png', 'feathers.png', 'amaterasu.png']) {
+  needNonEmptyFile('public/assets/category-audio/saitama/cracks.mp3', 'permanent Saitama earthquake crack audio');
+  needNonEmptyFile('public/assets/audio/order-placed.mp3', 'permanent order placed notification chime');
+
+  for (const f of ['moon-sky.jpg', 'mangekyo.webp', 'amaterasu-vortex-ring.webp', 'crows.webp', 'crow-flight-cycle.webp', 'feathers.webp', 'amaterasu.webp', 'mangekyo.png', 'crows.png', 'crows-sprites.png', 'feathers.png', 'amaterasu.png']) {
     needNonEmptyFile(`public/assets/category-png/itachi-uchiha/world/${f}`, 'permanent Itachi Tsukuyomi world asset');
   }
-  for (const f of ['heaven-sky.jpg', 'sage-halo.webp', 'toad-ascension.webp', 'cloud-plume-left.webp', 'cloud-plume-right.webp', 'puff-sprites.webp', 'sparkles.webp']) {
+  for (const f of ['baryon-sky.jpg', 'baryon-core.webp', 'baryon-flame-ring.webp', 'baryon-sprites.webp', 'embers.webp', 'kurama-tails-left.webp', 'kurama-tails-right.webp', 'kurama-avatar.webp']) {
+    needNonEmptyFile(`public/assets/category-png/naruto-uzumaki-2/world/${f}`, 'permanent Naruto Baryon Mode world asset');
+  }
+  for (const f of ['heaven-sky.jpg', 'heaven-light-rays.jpg', 'sage-halo.webp', 'toad-ascension.webp', 'heaven-gate-left.webp', 'heaven-gate-right.webp', 'cloud-plume-left.webp', 'cloud-plume-right.webp', 'puff-sprites.webp', 'sparkles.webp']) {
     needNonEmptyFile(`public/assets/category-png/jiraiya/world/${f}`, 'permanent Jiraiya Heavenly Poot Ascension world asset');
   }
-  for (const f of ['merged-sky.jpg', 'pink-bg.jpg', 'gold-bg.jpg', 'crest.webp', 'embrace.webp', 'hinata-walk.webp', 'naruto-walk.webp', 'kiba-akamaru.webp', 'particles.webp']) {
+  for (const f of ['merged-sky.jpg', 'light-rays.jpg', 'pink-bg.jpg', 'gold-bg.jpg', 'crest.webp', 'embrace.webp', 'hinata-embrace-cut.mp4', 'sakura-branch-left.webp', 'sakura-branch-right.webp', 'hinata-walk.webp', 'naruto-walk.webp', 'kiba-akamaru.webp', 'particles.webp']) {
     needNonEmptyFile(`public/assets/category-png/hinata-hyuga/world/${f}`, 'permanent Hinata Hyuga Sakura & Gold Embrace world asset');
+  }
+  for (const f of ['shadow-sky-throne.webp', 'shadow-crest.webp', 'shadow-army.webp', 'jinwoo-eyes.webp', 'monarch-bust.webp', 'igris-cutin.webp', 'beru-cutin.webp']) {
+    needNonEmptyFile(`public/assets/category-png/sung-jinwoo/world/${f}`, 'permanent Sung Jinwoo Shadow Monarch world asset');
+  }
+  for (const f of ['fist.webp', 'cracks.webp', 'dust-cloud.webp', 'debris-sprites.webp']) {
+    needNonEmptyFile(`public/assets/category-png/saitama/world/${f}`, 'permanent Saitama Serious Punch Live Quake world asset');
   }
 
   need('src/components/TsukuyomiWorldOverlay.tsx', 'Tsukuyomi world overlay', 'export const TsukuyomiWorldOverlay', 'TsukuyomiParticleCanvas');
   need('src/components/TsukuyomiParticleCanvas.tsx', 'Tsukuyomi particle canvas', 'export const TsukuyomiParticleCanvas');
   need('src/App.tsx', 'Tsukuyomi overlay mounted in Customer Shop', '<TsukuyomiWorldOverlay');
+  need('src/components/BaryonWorldOverlay.tsx', 'Baryon Mode world overlay', 'export const BaryonWorldOverlay', 'BaryonParticleCanvas');
+  need('src/components/BaryonParticleCanvas.tsx', 'Baryon Mode particle canvas', 'export const BaryonParticleCanvas');
+  need('src/App.tsx', 'Baryon overlay mounted in Customer Shop', '<BaryonWorldOverlay');
   need('src/components/JiraiyaWorldOverlay.tsx', 'Jiraiya Heavenly Poot Ascension world overlay', 'export const JiraiyaWorldOverlay', 'JiraiyaParticleCanvas');
   need('src/components/JiraiyaParticleCanvas.tsx', 'Jiraiya particle canvas', 'export const JiraiyaParticleCanvas');
   need('src/App.tsx', 'Jiraiya overlay mounted in Customer Shop', '<JiraiyaWorldOverlay');
   need('src/components/HinataWorldOverlay.tsx', 'Hinata Hyuga Sakura & Gold Embrace world overlay', 'export const HinataWorldOverlay', 'HinataParticleCanvas');
   need('src/components/HinataParticleCanvas.tsx', 'Hinata particle canvas', 'export const HinataParticleCanvas');
   need('src/App.tsx', 'Hinata overlay mounted in Customer Shop', '<HinataWorldOverlay');
+  need('src/components/ShadowMonarchWorldOverlay.tsx', 'Sung Jinwoo Shadow Monarch world overlay', 'export const ShadowMonarchWorldOverlay', 'ShadowMonarchParticleCanvas');
+  need('src/components/ShadowMonarchParticleCanvas.tsx', 'Shadow Monarch particle canvas', 'export const ShadowMonarchParticleCanvas');
+  need('src/App.tsx', 'Shadow Monarch overlay mounted in Customer Shop', '<ShadowMonarchWorldOverlay');
+  need('src/components/SaitamaWorldOverlay.tsx', 'Saitama Serious Punch Live Quake world overlay', 'export const SaitamaWorldOverlay', 'SaitamaParticleCanvas');
+  need('src/components/SaitamaParticleCanvas.tsx', 'Saitama particle canvas', 'export const SaitamaParticleCanvas');
+  need('src/App.tsx', 'Saitama overlay mounted in Customer Shop', '<SaitamaWorldOverlay');
   need('src/components/CustomerSettingsPanel.tsx', 'Customer Hub live Animations & Music toggles', 'customer-setting-animations-toggle', 'customer-setting-music-toggle');
 }
 

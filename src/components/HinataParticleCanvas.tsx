@@ -5,6 +5,7 @@ import {
   spawnBlastDebris,
   type BlastDebrisSpark,
 } from '../utils/cinematicBlastCanvas';
+import { sampleGridAudioEnergy } from '../utils/customGridAudio';
 
 export type HinataPhase =
   | 'idle'
@@ -27,6 +28,8 @@ interface HinataParticleCanvasProps {
   narutoWalkUrl: string;
   kibaAkamaruUrl: string;
   particlesUrl: string;
+  /** When true, the live chroma-key MP4 owns Naruto & Hinata's sprint & embrace so static walk PNGs are skipped */
+  useLiveVideo?: boolean;
   disabled?: boolean;
   paused?: boolean;
 }
@@ -108,6 +111,16 @@ interface HeartRingOrb {
   alpha: number;
 }
 
+interface ApproachSpeedStreak {
+  side: 'left' | 'right';
+  x: number;
+  yFrac: number;
+  length: number;
+  speed: number;
+  width: number;
+  alpha: number;
+}
+
 const rand = (min: number, max: number) => min + Math.random() * (max - min);
 const pickInt = (maxExclusive: number) => Math.floor(Math.random() * maxExclusive);
 
@@ -154,6 +167,7 @@ export const HinataParticleCanvas: React.FC<HinataParticleCanvasProps> = ({
   narutoWalkUrl,
   kibaAkamaruUrl,
   particlesUrl,
+  useLiveVideo = false,
   disabled = false,
   paused = false,
 }) => {
@@ -166,6 +180,7 @@ export const HinataParticleCanvas: React.FC<HinataParticleCanvasProps> = ({
     strikeKey,
     approachKey,
     approachDurationMs,
+    useLiveVideo,
   });
   stateRef.current = {
     phase,
@@ -175,6 +190,7 @@ export const HinataParticleCanvas: React.FC<HinataParticleCanvasProps> = ({
     strikeKey,
     approachKey,
     approachDurationMs,
+    useLiveVideo,
   };
 
   const hinataWalkImgRef = useRef<HTMLImageElement | null>(null);
@@ -192,12 +208,15 @@ export const HinataParticleCanvas: React.FC<HinataParticleCanvasProps> = ({
   const raysRef = useRef<ClashRay[]>([]);
   const heartOrbsRef = useRef<HeartRingOrb[]>([]);
   const blastDebrisRef = useRef<BlastDebrisSpark[]>([]);
+  const speedStreaksRef = useRef<ApproachSpeedStreak[]>([]);
+  const audioSampleRef = useRef({ bass: 0, mid: 0, energy: 0, beat: 0 });
 
   const approachStartRef = useRef<number>(0);
   const strikeStartRef = useRef<number>(0);
   const celebrateStartRef = useRef<number>(0);
   const lastSteamSpawnRef = useRef<number>(0);
   const lastNarutoTrailRef = useRef<number>(0);
+  const lastFootKickRef = useRef<number>(0);
   const lastKibaTossCycleRef = useRef<number>(-1);
   const lastPhaseRef = useRef<HinataPhase>('idle');
   const lastStrikeKeyRef = useRef<number>(0);
@@ -247,14 +266,16 @@ export const HinataParticleCanvas: React.FC<HinataParticleCanvasProps> = ({
         })
       );
     };
-    loadImg(hinataWalkUrl, hinataWalkImgRef);
-    loadImg(narutoWalkUrl, narutoWalkImgRef);
+    if (!useLiveVideo) {
+      loadImg(hinataWalkUrl, hinataWalkImgRef);
+      loadImg(narutoWalkUrl, narutoWalkImgRef);
+    }
     loadImg(kibaAkamaruUrl, kibaImgRef);
     loadImg(particlesUrl, particlesImgRef);
     return () => {
       cleanups.forEach((fn) => fn());
     };
-  }, [hinataWalkUrl, narutoWalkUrl, kibaAkamaruUrl, particlesUrl]);
+  }, [hinataWalkUrl, narutoWalkUrl, kibaAkamaruUrl, particlesUrl, useLiveVideo]);
 
   // Spawn phase-specific bursts & ambient cherry blossoms / hearts
   useEffect(() => {
@@ -266,35 +287,79 @@ export const HinataParticleCanvas: React.FC<HinataParticleCanvasProps> = ({
     const scaleCount = (n: number, min = 2) => Math.max(min, Math.round(n * gpu.particleScale));
     const { originX: ox, originY: oy } = stateRef.current;
 
-    // ACT I: Approach start — reset timers & seed gentle pink/gold sparkles on left & right
+    // ACT I: Approach start — reset timers, seed rich split sparkles, rushing petals & anime speed streaks
     if (phase === 'approach' && approachKey !== lastApproachKeyRef.current) {
       lastApproachKeyRef.current = approachKey;
       approachStartRef.current = performance.now();
       lastSteamSpawnRef.current = 0;
       lastNarutoTrailRef.current = 0;
+      lastFootKickRef.current = 0;
       raysRef.current = [];
       heartOrbsRef.current = [];
       blastDebrisRef.current = [];
 
       const seedSparks: LoveSpark[] = [];
-      const count = scaleCount(compact ? 18 : 26, 12);
+      const count = scaleCount(compact ? 26 : 38, 16);
       for (let i = 0; i < count; i++) {
         const leftSide = i % 2 === 0;
         seedSparks.push({
-          x: leftSide ? rand(0, vw * 0.44) : rand(vw * 0.56, vw),
-          y: rand(vh * 0.14, vh * 0.88),
-          vx: leftSide ? rand(12, 34) : -rand(12, 34),
-          vy: -rand(16, 46),
-          size: rand(2.2, 4.2),
-          alpha: rand(0.55, 0.92),
-          life: rand(0, 1.4),
-          maxLife: rand(1.6, 2.8),
+          x: leftSide ? rand(0, vw * 0.46) : rand(vw * 0.54, vw),
+          y: rand(vh * 0.14, vh * 0.86),
+          vx: leftSide ? rand(45, 115) : -rand(45, 115),
+          vy: -rand(18, 52),
+          size: rand(2.4, 4.6),
+          alpha: rand(0.58, 0.94),
+          life: rand(0, 1.1),
+          maxLife: rand(1.4, 2.5),
           tone: leftSide ? 'pink' : 'gold',
           flickerPhase: rand(0, Math.PI * 2),
         });
       }
       sparksRef.current = seedSparks;
-      particlesRef.current = [];
+
+      // Seed directional anime speed streaks streaming from both outer edges toward center
+      const streakCount = scaleCount(compact ? 20 : 30, 12);
+      const nextStreaks: ApproachSpeedStreak[] = [];
+      for (let i = 0; i < streakCount; i++) {
+        const side: 'left' | 'right' = i % 2 === 0 ? 'left' : 'right';
+        nextStreaks.push({
+          side,
+          x: side === 'left' ? rand(-vw * 0.25, vw * 0.42) : rand(vw * 0.58, vw * 1.25),
+          yFrac: rand(0.16, 0.84),
+          length: rand(compact ? 58 : 88, compact ? 145 : 220),
+          speed: rand(compact ? 520 : 720, compact ? 980 : 1380),
+          width: rand(1.3, 3.0),
+          alpha: rand(0.32, 0.72),
+        });
+      }
+      speedStreaksRef.current = nextStreaks;
+
+      // Seed initial sweeping sakura petals (left) & warm golden stars (right) so Frame 0 feels alive!
+      const introPetals: LoveParticle[] = [];
+      const introCount = scaleCount(compact ? 10 : 16, 8);
+      for (let i = 0; i < introCount; i++) {
+        const leftSide = i % 2 === 0;
+        introPetals.push({
+          kind: 'steam',
+          spriteIdx: leftSide ? 0 : 3,
+          x: leftSide ? rand(8, vw * 0.42) : rand(vw * 0.58, vw - 8),
+          y: rand(vh * 0.22, vh * 0.78),
+          vx: leftSide ? rand(38, 96) : -rand(38, 96),
+          vy: rand(-26, 22),
+          size: rand(22, compact ? 34 : 42),
+          rot: rand(-0.8, 0.8),
+          vRot: rand(-2.4, 2.4),
+          swayPhase: rand(0, Math.PI * 2),
+          swaySpeed: rand(2.2, 3.8),
+          swayAmp: rand(12, 22),
+          pulsePhase: rand(0, Math.PI * 2),
+          pulseSpeed: rand(3.0, 4.8),
+          alpha: rand(0.75, 0.94),
+          life: rand(0, 0.25),
+          maxLife: rand(1.2, 1.85),
+        });
+      }
+      particlesRef.current = introPetals;
     }
 
     // ACT II: 1.70s CLASH & EMBRACE — Heart-Shaped Shockwave + Sakura & Rose-Gold Burst!
@@ -595,18 +660,22 @@ export const HinataParticleCanvas: React.FC<HinataParticleCanvasProps> = ({
     let vw = window.innerWidth || 390;
     let vh = window.innerHeight || 844;
 
-    const resize = () => {
+    const resize = (force = false) => {
+      const nextW = window.innerWidth || 390;
+      const nextH = window.innerHeight || 844;
+      if (!force && nextW === vw && Math.abs(nextH - vh) < 180) return;
       dpr = Math.min(window.devicePixelRatio || 1, gpu.maxDpr);
-      vw = window.innerWidth || 390;
-      vh = window.innerHeight || 844;
+      vw = nextW;
+      vh = nextH;
       canvas.width = Math.round(vw * dpr);
       canvas.height = Math.round(vh * dpr);
-      canvas.style.width = `${vw}px`;
-      canvas.style.height = `${vh}px`;
+      canvas.style.width = '100%';
+      canvas.style.height = '100%';
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
-    resize();
-    window.addEventListener('resize', resize, { passive: true });
+    const onResize = () => resize(false);
+    resize(true);
+    window.addEventListener('resize', onResize, { passive: true });
 
     let prevTime = performance.now();
 
@@ -631,14 +700,13 @@ export const HinataParticleCanvas: React.FC<HinataParticleCanvasProps> = ({
       const cy = vh * 0.46;
 
       // =========================================================================
-      // ACT I: Personality Walk Cycles — Hinata (Left -> Center, shy tiptoe) &
-      //        Naruto (Right -> Center, smooth romantic rose stride)
+      // ACT I: Cinematic Sprint Staging — Grounded Shadows, Footstep Petals/Sparks,
+      //        Anime Speed Streaks & Converging Heart Energy
       // =========================================================================
       if (cur.phase === 'approach') {
         const dur = Math.max(400, cur.approachDurationMs);
         const elapsedMs = Math.max(0, now - approachStartRef.current);
         const rawT = Math.min(1, elapsedMs / dur);
-        // Gentle anticipation ease so they meet right at the 1.70s beat
         const walkProgress = 1 - Math.pow(1 - rawT, 1.35);
         const elapsedSec = elapsedMs / 1000;
 
@@ -647,134 +715,300 @@ export const HinataParticleCanvas: React.FC<HinataParticleCanvasProps> = ({
         const charW = charH * (WALK_CELL_W / WALK_CELL_H);
         const groundY = Math.min(vh * 0.80, cy + charH * 0.52);
 
-        // Meeting positions right next to center so they transition seamlessly into the hug
-        const meetGap = charW * 0.34;
-        const hinataStartX = -charW * 0.35;
-        const hinataEndX = cx - meetGap;
-        const narutoStartX = vw + charW * 0.35;
-        const narutoEndX = cx + meetGap;
+        // Live-video exact geometry synced to the centered 16:9 chroma stage + CSS push-in (1.04 -> 1.18)
+        const pushScale = 1.04 + rawT * 0.14;
+        const videoBaseW = Math.min(compact ? vw * 1.08 : vw * 0.94, 960);
+        const videoW = videoBaseW * pushScale;
+        const videoH = videoW * (9 / 16);
+        const videoFootY = vh * 0.5 + videoH * 0.34 - rawT * (compact ? 8 : 12);
+        const videoCenterY = vh * 0.5 - rawT * (compact ? 6 : 10);
 
-        // Hinata's shy nervous step cadence: quick tiny timid steps + slight shy hesitation micro-pulse
-        const shyMicroPulse = Math.sin(elapsedSec * 14.5) * 3.5;
-        const hinataX = hinataStartX + (hinataEndX - hinataStartX) * walkProgress + shyMicroPulse * (1 - rawT * 0.6);
+        // Track Hinata & Naruto sprint x-positions accurately for both live video & sprite fallback
+        const meetGap = charW * 0.34;
+        const hinataStartX = cur.useLiveVideo ? cx - videoW * 0.43 : -charW * 0.35;
+        const hinataEndX = cur.useLiveVideo ? cx - videoW * 0.095 : cx - meetGap;
+        const narutoStartX = cur.useLiveVideo ? cx + videoW * 0.43 : vw + charW * 0.35;
+        const narutoEndX = cur.useLiveVideo ? cx + videoW * 0.095 : cx + meetGap;
+
+        const shyMicroPulse = cur.useLiveVideo ? 0 : Math.sin(elapsedSec * 14.5) * 3.5;
+        const hinataX =
+          hinataStartX +
+          (hinataEndX - hinataStartX) * (cur.useLiveVideo ? rawT : walkProgress) +
+          shyMicroPulse * (1 - rawT * 0.6);
         const hinataBob = Math.abs(Math.sin(elapsedSec * 11.5)) * 7.5;
-        const hinataTilt = Math.sin(elapsedSec * 6.2) * 0.048 + 0.025; // slight shy forward lean
+        const hinataTilt = Math.sin(elapsedSec * 6.2) * 0.048 + 0.025;
         const hinataFrame = Math.floor(elapsedSec * 8.6) % WALK_FRAME_COUNT;
 
-        // Naruto's smooth romantic glide: unhurried confident stride + gentle rose sway
-        const narutoX = narutoStartX + (narutoEndX - narutoStartX) * walkProgress;
+        const narutoX =
+          narutoStartX +
+          (narutoEndX - narutoStartX) * (cur.useLiveVideo ? rawT : walkProgress);
         const narutoBob = Math.abs(Math.sin(elapsedSec * 7.2)) * 4.5;
         const narutoTilt = Math.sin(elapsedSec * 3.6) * 0.018 - 0.012;
         const narutoFrame = Math.floor(elapsedSec * 6.2) % WALK_FRAME_COUNT;
 
-        // Soft rose/gold ground aura glows underneath their feet (zero shadowBlur!)
-        if (glowPink && glowGold) {
+        const activeFootY = cur.useLiveVideo ? videoFootY : groundY;
+        const activeCharH = cur.useLiveVideo ? videoH * 0.68 : charH;
+        const activeCharW = cur.useLiveVideo ? videoH * 0.44 : charW;
+        // Softly lift ground contact shadow right as they leap into the air (rawT > 0.78)
+        const leapLift = rawT > 0.78 ? Math.min(1, (rawT - 0.78) / 0.22) : 0;
+
+        // 1. Directional anime speed streaks pulling inward from left (pink) & right (gold)
+        if (speedStreaksRef.current.length > 0) {
+          const momentum = 0.55 + rawT * 0.95;
           ctx.globalCompositeOperation = 'lighter';
-          ctx.globalAlpha = 0.58 * Math.min(1, rawT * 3);
-          ctx.drawImage(glowPink, hinataX - charW * 0.65, groundY - charW * 0.22, charW * 1.3, charW * 0.44);
-          ctx.drawImage(glowGold, narutoX - charW * 0.65, groundY - charW * 0.22, charW * 1.3, charW * 0.44);
+          ctx.lineCap = 'round';
+          for (const st of speedStreaksRef.current) {
+            const step = st.speed * momentum * dt;
+            if (st.side === 'left') {
+              st.x += step;
+              if (st.x - st.length > cx + 28) {
+                st.x = rand(-vw * 0.22, -12);
+                st.yFrac = rand(0.14, 0.86);
+              }
+            } else {
+              st.x -= step;
+              if (st.x + st.length < cx - 28) {
+                st.x = vw + rand(12, vw * 0.22);
+                st.yFrac = rand(0.14, 0.86);
+              }
+            }
+            const sy = vh * st.yFrac;
+            const drawLen = st.length * (0.75 + rawT * 0.55);
+            const x0 = st.x;
+            const x1 = st.side === 'left' ? st.x - drawLen : st.x + drawLen;
+            const edgeFade = Math.min(1, Math.abs(cx - x0) / Math.max(48, vw * 0.22));
+            const alpha = st.alpha * (0.45 + rawT * 0.65) * (0.35 + edgeFade * 0.65);
+            if (alpha <= 0.02) continue;
+
+            ctx.globalAlpha = alpha;
+            ctx.strokeStyle = st.side === 'left' ? '#fbcfe8' : '#fde68a';
+            ctx.lineWidth = st.width;
+            ctx.beginPath();
+            ctx.moveTo(x0, sy);
+            ctx.lineTo(x1, sy);
+            ctx.stroke();
+          }
           ctx.globalCompositeOperation = 'source-over';
         }
 
-        // Draw Hinata (Left -> Center, facing RIGHT)
-        const hinataImg = hinataWalkImgRef.current;
-        if (hinataImg && hinataImg.complete && hinataImg.naturalWidth > 0) {
-          const cr = Math.cos(hinataTilt);
-          const sr = Math.sin(hinataTilt);
-          const anchorY = groundY - hinataBob;
-          ctx.setTransform(dpr * cr, dpr * sr, -dpr * sr, dpr * cr, dpr * hinataX, dpr * anchorY);
-          ctx.globalAlpha = Math.min(1, rawT * 5);
-          ctx.drawImage(
-            hinataImg,
-            hinataFrame * WALK_CELL_W,
-            0,
-            WALK_CELL_W,
-            WALK_CELL_H,
-            -charW / 2,
-            -charH,
-            charW,
-            charH
-          );
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        // 2. Grounded contact shadow ellipses + luminous rose-pink / sunset-gold step auras under their feet
+        const shadowFade = Math.min(1, rawT * 4.5) * (1 - leapLift * 0.68);
+        if (shadowFade > 0.03) {
+          const shadowRx = activeCharW * (0.56 - leapLift * 0.14);
+          const shadowRy = Math.max(7, activeCharW * 0.12);
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = 0.34 * shadowFade;
+          ctx.fillStyle = '#1b0918';
+          ctx.beginPath();
+          ctx.ellipse(hinataX, activeFootY + 4, shadowRx, shadowRy, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.ellipse(narutoX, activeFootY + 4, shadowRx, shadowRy, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (glowPink && glowGold) {
+            const auraW = activeCharW * 1.65;
+            const auraH = activeCharW * 0.52;
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.globalAlpha = (0.52 + rawT * 0.28) * shadowFade;
+            ctx.drawImage(glowPink, hinataX - auraW * 0.5, activeFootY - auraH * 0.45, auraW, auraH);
+            ctx.drawImage(glowGold, narutoX - auraW * 0.5, activeFootY - auraH * 0.45, auraW, auraH);
+            ctx.globalCompositeOperation = 'source-over';
+          }
         }
 
-        // Draw Naruto (Right -> Center, facing LEFT)
-        const narutoImg = narutoWalkImgRef.current;
-        if (narutoImg && narutoImg.complete && narutoImg.naturalWidth > 0) {
-          const cr = Math.cos(narutoTilt);
-          const sr = Math.sin(narutoTilt);
-          const anchorY = groundY - narutoBob;
-          ctx.setTransform(dpr * cr, dpr * sr, -dpr * sr, dpr * cr, dpr * narutoX, dpr * anchorY);
-          ctx.globalAlpha = Math.min(1, rawT * 5);
-          ctx.drawImage(
-            narutoImg,
-            narutoFrame * WALK_CELL_W,
-            0,
-            WALK_CELL_W,
-            WALK_CELL_H,
-            -charW / 2,
-            -charH,
-            charW,
-            charH
-          );
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        // Static walk sprites (used only when live video is unavailable)
+        if (!cur.useLiveVideo) {
+          const hinataImg = hinataWalkImgRef.current;
+          if (hinataImg && hinataImg.complete && hinataImg.naturalWidth > 0) {
+            const cr = Math.cos(hinataTilt);
+            const sr = Math.sin(hinataTilt);
+            const anchorY = groundY - hinataBob;
+            ctx.setTransform(dpr * cr, dpr * sr, -dpr * sr, dpr * cr, dpr * hinataX, dpr * anchorY);
+            ctx.globalAlpha = Math.min(1, rawT * 5);
+            ctx.drawImage(
+              hinataImg,
+              hinataFrame * WALK_CELL_W,
+              0,
+              WALK_CELL_W,
+              WALK_CELL_H,
+              -charW / 2,
+              -charH,
+              charW,
+              charH
+            );
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          }
+
+          const narutoImg = narutoWalkImgRef.current;
+          if (narutoImg && narutoImg.complete && narutoImg.naturalWidth > 0) {
+            const cr = Math.cos(narutoTilt);
+            const sr = Math.sin(narutoTilt);
+            const anchorY = groundY - narutoBob;
+            ctx.setTransform(dpr * cr, dpr * sr, -dpr * sr, dpr * cr, dpr * narutoX, dpr * anchorY);
+            ctx.globalAlpha = Math.min(1, rawT * 5);
+            ctx.drawImage(
+              narutoImg,
+              narutoFrame * WALK_CELL_W,
+              0,
+              WALK_CELL_W,
+              WALK_CELL_H,
+              -charW / 2,
+              -charH,
+              charW,
+              charH
+            );
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          }
         }
 
-        // Spawn adorable blushing heart-steam puffs rising above Hinata's head as she walks shyly!
-        if (now - lastSteamSpawnRef.current > 210 && rawT > 0.08 && rawT < 0.96) {
+        // 3. Rhythmic footstep kick-up trails: sakura petals behind Hinata's heels + golden chakra sparks behind Naruto's!
+        if (now - lastFootKickRef.current > 78 && rawT > 0.03 && rawT < 0.94) {
+          lastFootKickRef.current = now;
+          if (particlesRef.current.length < 44) {
+            // Hinata heel sakura petal kick-up
+            particlesRef.current.push({
+              kind: 'steam',
+              spriteIdx: Math.random() > 0.25 ? 0 : 1,
+              x: hinataX - activeCharW * 0.22 + rand(-10, 8),
+              y: activeFootY - rand(4, 24),
+              vx: -rand(55, 135),
+              vy: -rand(34, 88),
+              size: rand(18, compact ? 30 : 38),
+              rot: rand(-0.9, 0.9),
+              vRot: rand(-3.6, 3.6),
+              swayPhase: rand(0, Math.PI * 2),
+              swaySpeed: 3.6,
+              swayAmp: 14,
+              pulsePhase: rand(0, Math.PI * 2),
+              pulseSpeed: 4.5,
+              alpha: 0.94,
+              life: 0,
+              maxLife: rand(0.65, 1.05),
+            });
+            // Naruto heel golden sparkle star kick-up
+            particlesRef.current.push({
+              kind: 'steam',
+              spriteIdx: Math.random() > 0.28 ? 3 : 1,
+              x: narutoX + activeCharW * 0.22 + rand(-8, 10),
+              y: activeFootY - rand(4, 24),
+              vx: rand(55, 135),
+              vy: -rand(34, 88),
+              size: rand(18, compact ? 28 : 36),
+              rot: rand(-0.9, 0.9),
+              vRot: rand(-3.4, 3.4),
+              swayPhase: rand(0, Math.PI * 2),
+              swaySpeed: 3.4,
+              swayAmp: 12,
+              pulsePhase: rand(0, Math.PI * 2),
+              pulseSpeed: 5.0,
+              alpha: 0.94,
+              life: 0,
+              maxLife: rand(0.62, 1.0),
+            });
+          }
+          // Glowing dust motes kicking backward from both runners
+          if (sparksRef.current.length < 56) {
+            sparksRef.current.push(
+              {
+                x: hinataX - activeCharW * 0.16,
+                y: activeFootY - rand(6, activeCharH * 0.55),
+                vx: -rand(70, 150),
+                vy: -rand(16, 60),
+                size: rand(2.2, 4.2),
+                alpha: 0.92,
+                life: 0,
+                maxLife: rand(0.55, 0.95),
+                tone: 'pink',
+                flickerPhase: rand(0, Math.PI * 2),
+              },
+              {
+                x: narutoX + activeCharW * 0.16,
+                y: activeFootY - rand(6, activeCharH * 0.55),
+                vx: rand(70, 150),
+                vy: -rand(16, 60),
+                size: rand(2.2, 4.2),
+                alpha: 0.92,
+                life: 0,
+                maxLife: rand(0.55, 0.95),
+                tone: 'gold',
+                flickerPhase: rand(0, Math.PI * 2),
+              }
+            );
+          }
+        }
+
+        // 4. Cute blushing heart-steam puffs rising gently behind Hinata's flowing hair
+        if (now - lastSteamSpawnRef.current > 195 && rawT > 0.08 && rawT < 0.95) {
           lastSteamSpawnRef.current = now;
           particlesRef.current.push({
             kind: 'steam',
-            spriteIdx: Math.random() > 0.35 ? 2 : 0, // blush heart-steam puff or sakura petal
-            x: hinataX + rand(-charW * 0.14, charW * 0.14),
-            y: groundY - charH * 0.92 + rand(-10, 6),
-            vx: rand(-18, 22),
-            vy: -rand(46, 84),
-            size: rand(26, compact ? 38 : 46),
+            spriteIdx: Math.random() > 0.42 ? 2 : 0,
+            x: hinataX - activeCharW * 0.08 + rand(-14, 14),
+            y: activeFootY - activeCharH * 0.92 + rand(-10, 6),
+            vx: -rand(16, 48),
+            vy: -rand(44, 78),
+            size: rand(24, compact ? 34 : 42),
             rot: rand(-0.25, 0.25),
-            vRot: rand(-0.8, 0.8),
+            vRot: rand(-0.9, 0.9),
             swayPhase: rand(0, Math.PI * 2),
             swaySpeed: 3.2,
             swayAmp: 12,
             pulsePhase: rand(0, Math.PI * 2),
             pulseSpeed: 4.5,
-            alpha: 0.95,
+            alpha: 0.92,
             life: 0,
-            maxLife: rand(0.75, 1.15),
+            maxLife: rand(0.7, 1.08),
           });
         }
 
-        // Spawn romantic golden sparkles & rose petals trailing Naruto!
-        if (now - lastNarutoTrailRef.current > 190 && rawT > 0.08 && rawT < 0.96) {
+        // 5. Golden sparks & rose hearts sweeping off Naruto's sprint
+        if (now - lastNarutoTrailRef.current > 180 && rawT > 0.08 && rawT < 0.95) {
           lastNarutoTrailRef.current = now;
           particlesRef.current.push({
             kind: 'steam',
-            spriteIdx: Math.random() > 0.4 ? 3 : 1, // golden sparkle star or rose-gold heart
-            x: narutoX + rand(-charW * 0.18, charW * 0.24),
-            y: groundY - charH * rand(0.45, 0.85),
-            vx: rand(12, 42),
-            vy: -rand(28, 62),
-            size: rand(22, compact ? 34 : 42),
+            spriteIdx: Math.random() > 0.4 ? 3 : 1,
+            x: narutoX + activeCharW * 0.14 + rand(-12, 16),
+            y: activeFootY - activeCharH * rand(0.45, 0.88),
+            vx: rand(20, 56),
+            vy: -rand(30, 64),
+            size: rand(20, compact ? 32 : 40),
             rot: rand(-0.3, 0.3),
-            vRot: rand(-1.2, 1.2),
+            vRot: rand(-1.3, 1.3),
             swayPhase: rand(0, Math.PI * 2),
             swaySpeed: 2.6,
             swayAmp: 10,
             pulsePhase: rand(0, Math.PI * 2),
             pulseSpeed: 5.0,
-            alpha: 0.94,
+            alpha: 0.92,
             life: 0,
-            maxLife: rand(0.7, 1.1),
+            maxLife: rand(0.68, 1.05),
           });
         }
 
-        // Glowing center heart-spark right before they collide (last 30% of approach)
-        if (rawT > 0.65 && glowBurst) {
-          const build = (rawT - 0.65) / 0.35;
-          const r = (24 + build * 92) * (0.9 + 0.16 * Math.sin(now * 0.035));
+        // 6. Converging rose-gold energy spark & horizon light bridge right before their hands meet (last 38%)
+        if (rawT > 0.62 && glowBurst) {
+          const build = (rawT - 0.62) / 0.38;
+          const meetY = cur.useLiveVideo ? videoCenterY : groundY - charH * 0.56;
+          const r = (28 + build * 116) * (0.9 + 0.16 * Math.sin(now * 0.036));
           ctx.globalCompositeOperation = 'lighter';
-          ctx.globalAlpha = build * 0.78;
-          ctx.drawImage(glowBurst, cx - r, groundY - charH * 0.56 - r, r * 2, r * 2);
+          ctx.globalAlpha = build * 0.85;
+          ctx.drawImage(glowBurst, cx - r, meetY - r, r * 2, r * 2);
+
+          // Thin luminous energy ribbon pulling between Hinata & Naruto as they leap
+          const grad = ctx.createLinearGradient(hinataX, meetY, narutoX, meetY);
+          grad.addColorStop(0, 'rgba(244, 114, 182, 0)');
+          grad.addColorStop(0.35, `rgba(249, 168, 212, ${0.42 * build})`);
+          grad.addColorStop(0.5, `rgba(255, 250, 245, ${0.82 * build})`);
+          grad.addColorStop(0.65, `rgba(253, 224, 71, ${0.45 * build})`);
+          grad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = grad;
+          ctx.lineWidth = 2.5 + build * 4.5;
+          ctx.beginPath();
+          ctx.moveTo(hinataX, meetY);
+          ctx.lineTo(narutoX, meetY);
+          ctx.stroke();
           ctx.globalCompositeOperation = 'source-over';
         }
       }
@@ -857,27 +1091,45 @@ export const HinataParticleCanvas: React.FC<HinataParticleCanvasProps> = ({
           ctx.globalCompositeOperation = 'source-over';
         }
 
-        // Continuous cute blush heart-steam puffs rising gently above Hinata during the embrace!
-        if (now - lastSteamSpawnRef.current > 460 && elapsedMs < 4300) {
+        // Live music-reactive warm rim glow softly framing the close-up embrace without washing out faces
+        if (glowRose && elapsedMs > 280 && elapsedMs < 4450) {
+          const audio = sampleGridAudioEnergy(audioSampleRef.current);
+          const embraceFade =
+            elapsedMs < 620
+              ? (elapsedMs - 280) / 340
+              : elapsedMs > 3950
+              ? Math.max(0, 1 - (elapsedMs - 3950) / 500)
+              : 1;
+          const beatBoost = audio.bass * 0.24 + audio.energy * 0.16 + audio.beat * 0.14;
+          const auraR = Math.min(vw, vh) * (compact ? 0.44 : 0.36) * (1 + beatBoost * 0.22);
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = (0.14 + beatBoost * 0.18) * embraceFade;
+          ctx.drawImage(glowRose, cx - auraR, cy - auraR * 0.96, auraR * 2, auraR * 1.92);
+          ctx.globalCompositeOperation = 'source-over';
+        }
+
+        // Continuous cute blush heart-steam puffs & drifting foreground sakura petals framing the close-up embrace!
+        if (now - lastSteamSpawnRef.current > 360 && elapsedMs < 4200) {
           lastSteamSpawnRef.current = now;
+          const side = Math.random() > 0.42 ? -1 : 1;
           particlesRef.current.push({
             kind: 'steam',
-            spriteIdx: Math.random() > 0.35 ? 2 : 1,
-            x: cx - (compact ? 42 : 68) + rand(-22, 22),
-            y: cy - (compact ? 72 : 108) + rand(-12, 12),
-            vx: rand(-18, 18),
-            vy: -rand(38, 72),
-            size: rand(26, compact ? 40 : 48),
-            rot: rand(-0.22, 0.22),
-            vRot: rand(-0.7, 0.7),
+            spriteIdx: side < 0 ? (Math.random() > 0.35 ? 2 : 0) : (Math.random() > 0.45 ? 1 : 0),
+            x: cx + side * (compact ? rand(76, 138) : rand(120, 210)),
+            y: cy + rand(-115, 55),
+            vx: side * rand(8, 28) + rand(-12, 12),
+            vy: -rand(34, 68),
+            size: rand(24, compact ? 36 : 44),
+            rot: rand(-0.35, 0.35),
+            vRot: rand(-0.9, 0.9),
             swayPhase: rand(0, Math.PI * 2),
-            swaySpeed: 2.8,
-            swayAmp: 12,
+            swaySpeed: 2.6,
+            swayAmp: 14,
             pulsePhase: rand(0, Math.PI * 2),
-            pulseSpeed: 4.0,
-            alpha: 0.92,
+            pulseSpeed: 3.8,
+            alpha: 0.9,
             life: 0,
-            maxLife: rand(0.95, 1.45),
+            maxLife: rand(1.05, 1.6),
           });
         }
       }
@@ -1124,7 +1376,7 @@ export const HinataParticleCanvas: React.FC<HinataParticleCanvasProps> = ({
     rafId = window.requestAnimationFrame(frame);
     return () => {
       window.cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', resize);
+      window.removeEventListener('resize', onResize);
     };
   }, [canvasMounted, paused]);
 

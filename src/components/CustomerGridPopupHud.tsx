@@ -92,9 +92,10 @@ export const CustomerGridPopupHud: React.FC<CustomerGridPopupHudProps> = ({
 }) => {
   const activePack = getCustomGridPackById(customGridPackId);
   const activePackId = activePack?.id ?? '';
-  // Suppress the 4th-column pop-up visual only for Jiraiya (slots 1..3 and Slot 4 music stay active!)
-  const suppressJiraiyaFourthPopup = activePackId === 'jiraiya' && columns === 4;
-  const effectiveVisible = visible && !suppressJiraiyaFourthPopup;
+  // Suppress the 4th-column pop-up visual only for full-centerpiece world packs (slots 1..3 and Slot 4 music stay active!)
+  const suppressDedicatedFourthPopup =
+    (activePackId === 'jiraiya' || activePackId === 'sung-jinwoo') && columns === 4;
+  const effectiveVisible = visible && !suppressDedicatedFourthPopup;
 
   const [phase, setPhase] = useState<PopupPhase>(
     effectiveVisible && !popupClosed ? 'showing' : 'hidden'
@@ -250,7 +251,7 @@ export const CustomerGridPopupHud: React.FC<CustomerGridPopupHudProps> = ({
 
     if (!effectiveVisible) {
       if (currPhase === 'hidden') return;
-      if (noMotion || suppressJiraiyaFourthPopup) {
+      if (noMotion || suppressDedicatedFourthPopup) {
         clearFallbackTimer();
         phaseRef.current = 'hidden';
         setPhase('hidden');
@@ -306,7 +307,7 @@ export const CustomerGridPopupHud: React.FC<CustomerGridPopupHudProps> = ({
   }, [
     popupClosed,
     effectiveVisible,
-    suppressJiraiyaFourthPopup,
+    suppressDedicatedFourthPopup,
     columns,
     changeKey,
     animationsDisabled,
@@ -323,7 +324,11 @@ export const CustomerGridPopupHud: React.FC<CustomerGridPopupHudProps> = ({
     [completeExitPhase]
   );
 
-  if (popupClosed || phase === 'hidden' || (activePackId === 'jiraiya' && displayedSlot === 4)) {
+  if (
+    popupClosed ||
+    phase === 'hidden' ||
+    ((activePackId === 'jiraiya' || activePackId === 'sung-jinwoo') && displayedSlot === 4)
+  ) {
     return null;
   }
 

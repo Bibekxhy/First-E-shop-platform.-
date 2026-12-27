@@ -655,18 +655,22 @@ export const BaryonParticleCanvas: React.FC<BaryonParticleCanvasProps> = ({
     let vw = window.innerWidth || 390;
     let vh = window.innerHeight || 844;
 
-    const resize = () => {
+    const resize = (force = false) => {
+      const nextW = window.innerWidth || 390;
+      const nextH = window.innerHeight || 844;
+      if (!force && nextW === vw && Math.abs(nextH - vh) < 180) return;
       dpr = Math.min(window.devicePixelRatio || 1, gpu.maxDpr);
-      vw = window.innerWidth || 390;
-      vh = window.innerHeight || 844;
+      vw = nextW;
+      vh = nextH;
       canvas.width = Math.round(vw * dpr);
       canvas.height = Math.round(vh * dpr);
-      canvas.style.width = `${vw}px`;
-      canvas.style.height = `${vh}px`;
+      canvas.style.width = '100%';
+      canvas.style.height = '100%';
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
-    resize();
-    window.addEventListener('resize', resize, { passive: true });
+    const onResize = () => resize(false);
+    resize(true);
+    window.addEventListener('resize', onResize, { passive: true });
 
     let prevTime = performance.now();
 
@@ -1109,7 +1113,7 @@ export const BaryonParticleCanvas: React.FC<BaryonParticleCanvasProps> = ({
     rafId = window.requestAnimationFrame(frame);
     return () => {
       window.cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', resize);
+      window.removeEventListener('resize', onResize);
     };
   }, [canvasMounted, paused]);
 

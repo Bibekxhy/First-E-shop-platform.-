@@ -14,6 +14,7 @@ import {
   sanitizeErr
 } from '../../db/supabaseAdmin';
 import {
+  deleteProductGroupsInSupabase,
   reconstructStateFromRows,
   restoreBackupPeopleToSupabase,
   saveCredentialsToSupabase,
@@ -328,11 +329,7 @@ export const createSupabaseDurableStore = async (): Promise<{ store?: DurableSto
       async deleteDocs(collection, ids) {
         if (!ids.length) return;
         if (collection === 'groups') {
-          for (let i = 0; i < ids.length; i += 200) {
-            const chunk = ids.slice(i, i + 200);
-            const { error } = await getSb().from('product_groups').delete().in('id', chunk);
-            if (error) throw new Error(`product_groups delete failed: ${sanitizeErr(error)}`);
-          }
+          await deleteProductGroupsInSupabase(ids);
         } else if (collection === 'meta') {
           const ns = ids.map((id) => OPS_META_PREFIX + id);
           for (let i = 0; i < ns.length; i += 200) {
