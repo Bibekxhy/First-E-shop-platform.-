@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import '../styles/worlds/worldBlast.css';
 import {
   sampleGridAudioEnergy,
   type GridAudioEnergySample,

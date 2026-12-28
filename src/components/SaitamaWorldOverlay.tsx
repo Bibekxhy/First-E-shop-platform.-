@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import '../styles/worlds/saitama.css';
 import { getCustomGridPackById } from '../data/customGridPacks';
 import {
   applyActiveGridAudioGainCurve,

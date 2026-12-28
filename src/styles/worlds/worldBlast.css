@@ -1,0 +1,441 @@
+/* ============================================================================
+   CINEMATIC WHOLE-SHOW SEISMIC RECOIL & REALISTIC BLAST FX (ALL 4 WORLDS)
+   ============================================================================ */
+
+@keyframes npWorldHeaderJoltHeavy {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  3% {
+    transform: translate3d(-12px, 8px, 0) rotate(-0.72deg);
+  }
+  7% {
+    transform: translate3d(11px, -7px, 0) rotate(0.65deg);
+  }
+  12% {
+    transform: translate3d(-9px, -6px, 0) rotate(-0.52deg);
+  }
+  18% {
+    transform: translate3d(8px, 5.5px, 0) rotate(0.44deg);
+  }
+  25% {
+    transform: translate3d(-6.5px, 4.5px, 0) rotate(-0.35deg);
+  }
+  33% {
+    transform: translate3d(5.2px, -3.8px, 0) rotate(0.28deg);
+  }
+  42% {
+    transform: translate3d(-4.2px, -2.8px, 0) rotate(-0.21deg);
+  }
+  52% {
+    transform: translate3d(3.2px, 2.2px, 0) rotate(0.15deg);
+  }
+  63% {
+    transform: translate3d(-2.3px, 1.5px, 0) rotate(-0.1deg);
+  }
+  74% {
+    transform: translate3d(1.5px, -1px, 0) rotate(0.06deg);
+  }
+  85% {
+    transform: translate3d(-0.8px, 0.5px, 0) rotate(-0.03deg);
+  }
+  94% {
+    transform: translate3d(0.35px, -0.2px, 0) rotate(0.01deg);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+}
+
+@keyframes npWorldHeaderJoltSoft {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  4% {
+    transform: translate3d(-7px, 5px, 0);
+  }
+  10% {
+    transform: translate3d(6.2px, -4.4px, 0);
+  }
+  18% {
+    transform: translate3d(-5px, 3.5px, 0);
+  }
+  28% {
+    transform: translate3d(4px, -2.8px, 0);
+  }
+  40% {
+    transform: translate3d(-3px, 2px, 0);
+  }
+  54% {
+    transform: translate3d(2px, -1.4px, 0);
+  }
+  70% {
+    transform: translate3d(-1.2px, 0.8px, 0);
+  }
+  86% {
+    transform: translate3d(0.5px, -0.35px, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes npWorldBackdropPunch {
+  0% {
+    transform: translate3d(0, 0, 0) scale3d(1.09, 1.09, 1);
+  }
+  3.5% {
+    transform: translate3d(16px, -11px, 0) scale3d(1.08, 1.08, 1);
+  }
+  8% {
+    transform: translate3d(-14px, 10px, 0) scale3d(1.068, 1.068, 1);
+  }
+  14% {
+    transform: translate3d(11.5px, -8px, 0) scale3d(1.055, 1.055, 1);
+  }
+  21% {
+    transform: translate3d(-9.5px, 6.5px, 0) scale3d(1.044, 1.044, 1);
+  }
+  29% {
+    transform: translate3d(7.5px, -5.2px, 0) scale3d(1.034, 1.034, 1);
+  }
+  38% {
+    transform: translate3d(-5.8px, 4px, 0) scale3d(1.026, 1.026, 1);
+  }
+  48% {
+    transform: translate3d(4.4px, -3px, 0) scale3d(1.019, 1.019, 1);
+  }
+  59% {
+    transform: translate3d(-3.2px, 2.2px, 0) scale3d(1.012, 1.012, 1);
+  }
+  71% {
+    transform: translate3d(2.1px, -1.4px, 0) scale3d(1.007, 1.007, 1);
+  }
+  83% {
+    transform: translate3d(-1.1px, 0.7px, 0) scale3d(1.003, 1.003, 1);
+  }
+  93% {
+    transform: translate3d(0.45px, -0.3px, 0) scale3d(1.001, 1.001, 1);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes npBlastAnamorphicStreak {
+  0% {
+    transform: translate(-50%, -50%) scale3d(0.08, 2.6, 1);
+    opacity: 0;
+  }
+  12% {
+    transform: translate(-50%, -50%) scale3d(0.92, 1.35, 1);
+    opacity: 1;
+  }
+  38% {
+    transform: translate(-50%, -50%) scale3d(1.24, 0.75, 1);
+    opacity: 0.84;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale3d(1.55, 0.16, 1);
+    opacity: 0;
+  }
+}
+
+@keyframes npBlastChromaticRing {
+  0% {
+    transform: translate(-50%, -50%) scale3d(0.22, 0.22, 1);
+    opacity: 0.96;
+  }
+  42% {
+    opacity: 0.82;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale3d(var(--blast-wave-scale, 8.2), var(--blast-wave-scale, 8.2), 1);
+    opacity: 0;
+  }
+}
+
+@keyframes npBlastSakugaStrobe {
+  0% {
+    opacity: 0;
+  }
+  9% {
+    opacity: 0.84;
+  }
+  20% {
+    opacity: 0.14;
+  }
+  36% {
+    opacity: 0.54;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.np-world-header-jolt--tsukuyomi {
+  animation: npWorldHeaderJoltHeavy 1650ms linear forwards;
+  will-change: transform;
+}
+
+.np-world-header-jolt--baryon {
+  animation: npWorldHeaderJoltHeavy 1680ms linear forwards;
+  will-change: transform;
+}
+
+.np-world-header-jolt--jiraiya {
+  animation: npWorldHeaderJoltHeavy 1600ms linear forwards;
+  will-change: transform;
+}
+
+.np-world-header-jolt--hinata {
+  animation: npWorldHeaderJoltSoft 1450ms linear forwards;
+  will-change: transform;
+}
+
+.np-world-backdrop-punch {
+  animation: npWorldBackdropPunch 1650ms linear forwards;
+  will-change: transform;
+}
+
+.np-world-backdrop-punch--baryon {
+  animation-duration: 1680ms;
+}
+
+.np-world-backdrop-punch--jiraiya {
+  animation-duration: 1600ms;
+}
+
+.np-world-backdrop-punch--hinata {
+  animation-duration: 1450ms;
+}
+
+/* Zero-rerender instant dark realm surface reveal behind the passing shockwave */
+#np-app-shell.np-world-surface-immediate > main {
+  background-color: transparent !important;
+  background-image: none !important;
+  color: #f1f5f9;
+}
+
+.np-blast-anamorphic {
+  position: fixed;
+  width: min(140vw, 1280px);
+  height: 16px;
+  border-radius: 9999px;
+  pointer-events: none;
+  animation: npBlastAnamorphicStreak 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.np-blast-anamorphic--tsukuyomi {
+  left: var(--tsukuyomi-ox, 50%);
+  top: var(--tsukuyomi-oy, 88px);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(220, 38, 38, 0.72) 18%,
+    rgba(255, 241, 242, 0.98) 50%,
+    rgba(220, 38, 38, 0.72) 82%,
+    transparent 100%
+  );
+}
+
+.np-blast-anamorphic--baryon {
+  left: var(--baryon-ox, 50%);
+  top: var(--baryon-oy, 88px);
+  height: 20px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(249, 115, 22, 0.78) 16%,
+    rgba(255, 253, 232, 1) 50%,
+    rgba(249, 115, 22, 0.78) 84%,
+    transparent 100%
+  );
+}
+
+.np-blast-anamorphic--jiraiya {
+  left: var(--jiraiya-ox, 50%);
+  top: var(--jiraiya-oy, 88px);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(163, 230, 53, 0.72) 18%,
+    rgba(255, 254, 235, 0.98) 50%,
+    rgba(250, 204, 21, 0.76) 82%,
+    transparent 100%
+  );
+}
+
+.np-blast-anamorphic--hinata {
+  left: 50%;
+  top: 46%;
+  height: 16px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(244, 114, 182, 0.76) 20%,
+    rgba(255, 252, 248, 0.98) 50%,
+    rgba(251, 191, 36, 0.78) 80%,
+    transparent 100%
+  );
+}
+
+.np-blast-chromatic-ring {
+  position: fixed;
+  width: 320px;
+  height: 320px;
+  border-radius: 9999px;
+  pointer-events: none;
+  opacity: 0;
+  animation: npBlastChromaticRing 820ms cubic-bezier(0.16, 0.96, 0.28, 1) 30ms both;
+  will-change: transform, opacity;
+}
+
+.np-blast-chromatic-ring--tsukuyomi {
+  left: var(--tsukuyomi-ox, 50%);
+  top: var(--tsukuyomi-oy, 88px);
+  --blast-wave-scale: var(--tsukuyomi-wave-scale, 8.2);
+  background: radial-gradient(
+    circle,
+    transparent 82%,
+    rgba(239, 68, 68, 0.65) 89%,
+    rgba(255, 241, 242, 0.95) 94%,
+    rgba(56, 189, 248, 0.5) 97%,
+    transparent 100%
+  );
+}
+
+.np-blast-chromatic-ring--baryon {
+  left: var(--baryon-ox, 50%);
+  top: var(--baryon-oy, 88px);
+  --blast-wave-scale: var(--baryon-wave-scale, 8.2);
+  background: radial-gradient(
+    circle,
+    transparent 81%,
+    rgba(249, 115, 22, 0.72) 88%,
+    rgba(255, 253, 232, 0.98) 93%,
+    rgba(253, 224, 71, 0.72) 97%,
+    transparent 100%
+  );
+}
+
+.np-blast-chromatic-ring--jiraiya {
+  left: var(--jiraiya-ox, 50%);
+  top: var(--jiraiya-oy, 88px);
+  --blast-wave-scale: var(--jiraiya-wave-scale, 8.2);
+  background: radial-gradient(
+    circle,
+    transparent 82%,
+    rgba(250, 204, 21, 0.72) 89%,
+    rgba(255, 254, 235, 0.96) 94%,
+    rgba(163, 230, 53, 0.72) 97%,
+    transparent 100%
+  );
+}
+
+.np-blast-chromatic-ring--hinata {
+  left: 50%;
+  top: 46%;
+  --blast-wave-scale: var(--hinata-wave-scale, 7.6);
+  background: radial-gradient(
+    circle,
+    transparent 83%,
+    rgba(244, 114, 182, 0.72) 89%,
+    rgba(255, 252, 248, 0.95) 94%,
+    rgba(251, 191, 36, 0.72) 97%,
+    transparent 100%
+  );
+}
+
+.np-blast-sakuga-strobe {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: npBlastSakugaStrobe 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity;
+}
+
+.np-blast-sakuga-strobe--tsukuyomi {
+  background: radial-gradient(
+    circle at var(--tsukuyomi-ox, 50%) var(--tsukuyomi-oy, 88px),
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(239, 68, 68, 0.48) 38%,
+    rgba(127, 29, 29, 0.28) 75%,
+    transparent 100%
+  );
+}
+
+.np-blast-sakuga-strobe--baryon {
+  background: radial-gradient(
+    circle at var(--baryon-ox, 50%) var(--baryon-oy, 88px),
+    rgba(255, 255, 245, 0.92) 0%,
+    rgba(253, 224, 71, 0.56) 34%,
+    rgba(234, 88, 12, 0.34) 72%,
+    transparent 100%
+  );
+}
+
+.np-blast-sakuga-strobe--jiraiya {
+  background: radial-gradient(
+    circle at var(--jiraiya-ox, 50%) var(--jiraiya-oy, 88px),
+    rgba(255, 255, 242, 0.9) 0%,
+    rgba(253, 224, 71, 0.52) 38%,
+    rgba(163, 230, 53, 0.3) 74%,
+    transparent 100%
+  );
+}
+
+.np-blast-sakuga-strobe--hinata {
+  background: radial-gradient(
+    circle at 50% 46%,
+    rgba(255, 252, 248, 0.88) 0%,
+    rgba(244, 114, 182, 0.44) 40%,
+    rgba(251, 191, 36, 0.3) 76%,
+    transparent 100%
+  );
+}
+
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-world-header-jolt,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-world-backdrop-punch,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-blast-anamorphic,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-blast-chromatic-ring,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-blast-sakuga-strobe {
+  animation: none !important;
+  will-change: auto !important;
+}
+
+/* Opt-in Grid 4 World Animations obey customer Settings -> Animations and store html.np-no-animations toggles directly. */
+
+/* ============================================================================
+   WEBGL2 GPU BLAST LOCK — ATOMIC UI SWAP WITH ZERO BLUR REPAINT STORM
+   Suspends costly backdrop-filter & color transitions strictly during the
+   ~1.24s WebGL2 detonation so the opaque Sakuga flash hides an instant,
+   zero-snap transition into the settled dark world storefront.
+   ============================================================================ */
+#np-app-shell.np-world-blast-active > header,
+#np-app-shell.np-world-blast-active [data-product-card-id],
+#np-app-shell.np-world-blast-active main {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  transition: none !important;
+}
+
+html.np-world-blast-locked,
+html.np-world-blast-locked body {
+  overscroll-behavior: none !important;
+  touch-action: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+html.np-world-blast-locked #np-app-shell {
+  pointer-events: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+html.np-world-blast-locked [data-testid="world-blast-interaction-shield"] {
+  pointer-events: auto !important;
+}
+

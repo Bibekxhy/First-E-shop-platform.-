@@ -1,0 +1,837 @@
+/* ============================================================================
+   SUNG JINWOO — SHADOW MONARCH "ARISE" GRID 4 WORLD
+   Obsidian Gothic Dungeon · Luminous Ice-Cyan & Royal-Violet Mana · Crisp Mobile Readability
+   ============================================================================ */
+
+@keyframes npMonarchSummonVignette {
+  0% {
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.72;
+  }
+  88% {
+    opacity: 0.94;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes npMonarchCrestLaunch {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(0, 0, 0) scale(0.32) rotate(0deg);
+  }
+  16% {
+    opacity: 0.96;
+    transform: translate(-50%, -50%)
+      translate3d(calc(var(--monarch-shift-x, 0px) * 0.42), calc(var(--monarch-shift-y, 200px) * 0.42), 0)
+      scale(1.05) rotate(85deg);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(-50%, -50%)
+      translate3d(var(--monarch-shift-x, 0px), var(--monarch-shift-y, 200px), 0)
+      scale(1.88) rotate(220deg);
+  }
+  80% {
+    opacity: 1;
+    transform: translate(-50%, -50%)
+      translate3d(var(--monarch-shift-x, 0px), var(--monarch-shift-y, 200px), 0)
+      scale(2.18) rotate(330deg);
+  }
+  94% {
+    opacity: 0.94;
+    transform: translate(-50%, -50%)
+      translate3d(var(--monarch-shift-x, 0px), var(--monarch-shift-y, 200px), 0)
+      scale(1.62) rotate(390deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%)
+      translate3d(var(--monarch-shift-x, 0px), var(--monarch-shift-y, 200px), 0)
+      scale(2.55) rotate(430deg);
+  }
+}
+
+@keyframes npMonarchAriseCall {
+  0%,
+  47% {
+    opacity: 0;
+    letter-spacing: 0.58em;
+    transform: translate(-50%, -50%) scale(0.84);
+  }
+  55% {
+    opacity: 1;
+    letter-spacing: 0.34em;
+    transform: translate(-50%, -50%) scale(1.04);
+  }
+  76% {
+    opacity: 0.96;
+    letter-spacing: 0.26em;
+    transform: translate(-50%, -50%) scale(1.1);
+  }
+  86%,
+  100% {
+    opacity: 0;
+    letter-spacing: 0.44em;
+    transform: translate(-50%, -50%) scale(1.22);
+  }
+}
+
+@keyframes npMonarchSkyBreathe {
+  0%,
+  100% {
+    transform: scale(1.015) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.04) translate3d(0, -4px, 0);
+  }
+}
+
+@keyframes npMonarchCrestAmbientSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes npMonarchHeroCrestBurst {
+  0% {
+    opacity: 0;
+    transform: scale(0.55) rotate(-40deg);
+  }
+  12% {
+    opacity: 0.94;
+    transform: scale(1.06) rotate(14deg);
+  }
+  82% {
+    opacity: 0.82;
+    transform: scale(1.18) rotate(102deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.32) rotate(138deg);
+  }
+}
+
+@keyframes npMonarchHeroHandoff {
+  0%,
+  44% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.95);
+  }
+  56% {
+    opacity: 1;
+    transform: translate3d(0, -4px, 0) scale(1.02);
+  }
+  82% {
+    opacity: 1;
+    transform: translate3d(0, -6px, 0) scale(1.04);
+  }
+  87% {
+    opacity: 1;
+    transform: translate3d(0, -10px, 0) scale(1.07);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -24px, 0) scale(1.1);
+  }
+}
+
+@keyframes npMonarchVideoAriseFade {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.02);
+  }
+  48% {
+    opacity: 1;
+    transform: translate3d(0, -4px, 0) scale(1.05);
+  }
+  60%,
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(1.08);
+  }
+}
+
+@keyframes npMonarchIgrisRise {
+  0% {
+    opacity: 0;
+    transform: translate3d(-44px, 52px, 0) scale(0.86);
+  }
+  12% {
+    opacity: 0.98;
+    transform: translate3d(0, -4px, 0) scale(1.02);
+  }
+  84% {
+    opacity: 0.96;
+    transform: translate3d(4px, -10px, 0) scale(1.04);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-24px, -22px, 0) scale(1.08);
+  }
+}
+
+@keyframes npMonarchBeruRise {
+  0% {
+    opacity: 0;
+    transform: translate3d(44px, 52px, 0) scale(0.86);
+  }
+  14% {
+    opacity: 0.98;
+    transform: translate3d(0, -4px, 0) scale(1.02);
+  }
+  84% {
+    opacity: 0.96;
+    transform: translate3d(-4px, -10px, 0) scale(1.04);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(24px, -22px, 0) scale(1.08);
+  }
+}
+
+@keyframes npMonarchArmyRise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 56px, 0) scale(1.04);
+  }
+  20% {
+    opacity: 0.95;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  82% {
+    opacity: 0.9;
+    transform: translate3d(0, -4px, 0) scale(1.01);
+  }
+  100% {
+    opacity: 0.6;
+    transform: translate3d(0, 6px, 0) scale(1);
+  }
+}
+
+@keyframes npMonarchSlamPulse {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  18% {
+    transform: translate3d(0, 4px, 0);
+  }
+  42% {
+    transform: translate3d(0, -2px, 0);
+  }
+  70% {
+    transform: translate3d(0, 1px, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes npMonarchCardShimmer {
+  0% {
+    box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.25);
+  }
+  38% {
+    box-shadow: 0 0 0 1.5px rgba(56, 189, 248, 0.72), 0 0 22px rgba(124, 58, 237, 0.36);
+  }
+  100% {
+    box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.25);
+  }
+}
+
+@keyframes npMonarchWaveRetract {
+  0% {
+    opacity: 0.65;
+    transform: translate(-50%, -50%) scale(2.4);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.08);
+  }
+}
+
+/* ── ACT I: PERIMETER DARKNESS, CARD SHADOW EXTRACTION, [ SYSTEM ] HOLOGRAM & 22KB HORIZONTAL EYE-SLIT ── */
+.np-monarch-summon-perimeter {
+  position: fixed;
+  inset: 0;
+  opacity: 0;
+  background:
+    linear-gradient(to top, rgba(2, 3, 10, 0.92) 0%, rgba(12, 8, 28, 0.44) 26%, transparent 56%),
+    radial-gradient(ellipse at 50% 48%, transparent 34%, rgba(2, 3, 10, 0.72) 100%);
+  will-change: opacity;
+}
+
+.np-monarch-card-extract {
+  box-shadow:
+    0 12px 26px rgba(3, 4, 16, 0.65),
+    0 4px 16px rgba(109, 40, 217, 0.34),
+    0 0 0 1px rgba(56, 189, 248, 0.32) !important;
+  transition: box-shadow 520ms ease-out !important;
+}
+
+.np-monarch-system-card {
+  position: fixed;
+  left: 50%;
+  top: clamp(74px, 13vh, 122px);
+  transform: translate3d(-50%, 0, 0);
+  min-width: min(80vw, 304px);
+  padding: 11px 22px 12px;
+  text-align: center;
+  opacity: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(6, 18, 40, 0.86) 0%,
+    rgba(4, 10, 26, 0.92) 100%
+  );
+  border: 1px solid rgba(56, 189, 248, 0.74);
+  box-shadow:
+    0 0 22px rgba(56, 189, 248, 0.32),
+    inset 0 0 16px rgba(56, 189, 248, 0.14);
+  will-change: clip-path, opacity;
+}
+
+.np-monarch-system-corner {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-color: #7dd3fc;
+  border-style: solid;
+}
+
+.np-monarch-system-corner--tl {
+  top: -2px;
+  left: -2px;
+  border-width: 2px 0 0 2px;
+}
+
+.np-monarch-system-corner--tr {
+  top: -2px;
+  right: -2px;
+  border-width: 2px 2px 0 0;
+}
+
+.np-monarch-system-corner--bl {
+  bottom: -2px;
+  left: -2px;
+  border-width: 0 0 2px 2px;
+}
+
+.np-monarch-system-corner--br {
+  bottom: -2px;
+  right: -2px;
+  border-width: 0 2px 2px 0;
+}
+
+.np-monarch-system-kicker {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  color: rgba(125, 211, 252, 0.92);
+  margin-bottom: 4px;
+}
+
+.np-monarch-system-title {
+  font-size: clamp(0.98rem, 4vw, 1.24rem);
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  color: #f0f9ff;
+  text-shadow: 0 0 14px rgba(56, 189, 248, 0.85);
+}
+
+/* Razor-sharp Horizontal Eye-Slit Panel (22 KB WebP, slices open cleanly on "ARISE...") */
+.np-monarch-eye-slit {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 46%;
+  transform: translate3d(0, -50%, 0);
+  height: clamp(128px, 21vh, 210px);
+  opacity: 0;
+  background: #000000;
+  box-shadow:
+    0 0 42px rgba(2, 3, 10, 0.92),
+    0 0 24px rgba(56, 189, 248, 0.34);
+  will-change: clip-path, opacity;
+}
+
+.np-monarch-eye-slit-inner {
+  position: absolute;
+  inset: 2px 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000000;
+}
+
+.np-monarch-eye-slit-img {
+  width: 100%;
+  max-width: 720px;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 46%;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 18%, #000 82%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 18%, #000 82%, transparent 100%);
+}
+
+.np-monarch-eye-slit-vignette {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(2, 3, 10, 0.96) 0%,
+    transparent 16%,
+    transparent 84%,
+    rgba(2, 3, 10, 0.96) 100%
+  );
+}
+
+.np-monarch-eye-slit-rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 3;
+  background: linear-gradient(90deg, transparent 0%, #7c3aed 18%, #e0f2fe 50%, #38bdf8 82%, transparent 100%);
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.95);
+}
+
+.np-monarch-eye-slit-rail--top {
+  top: 0;
+}
+
+.np-monarch-eye-slit-rail--bottom {
+  bottom: 0;
+}
+
+.np-monarch-arise-call {
+  position: fixed;
+  left: 50%;
+  top: calc(46% + clamp(78px, 12.5vh, 122px));
+  transform: translate3d(-50%, 0, 0);
+  opacity: 0;
+  font-size: clamp(2rem, 8.2vw, 3.3rem);
+  font-weight: 900;
+  color: #f0f9ff;
+  text-shadow:
+    0 0 14px rgba(56, 189, 248, 1),
+    0 0 30px rgba(124, 58, 237, 0.95),
+    0 4px 16px rgba(2, 3, 10, 0.98);
+  will-change: opacity, letter-spacing;
+}
+
+.np-monarch-tension-slit {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 46%;
+  height: 2px;
+  transform: translate3d(0, -50%, 0);
+  opacity: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(124, 58, 237, 0.95) 14%,
+    #f0f9ff 50%,
+    rgba(56, 189, 248, 0.95) 86%,
+    transparent 100%
+  );
+  box-shadow:
+    0 0 18px rgba(56, 189, 248, 1),
+    0 0 36px rgba(124, 58, 237, 0.9);
+  will-change: clip-path, opacity;
+}
+
+.np-monarch-ambient-crest {
+  animation: npMonarchCrestAmbientSpin 48s linear infinite;
+  will-change: transform;
+}
+
+.np-monarch-hero-crest {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+/* ── ACT II: MANGA B&W DIAGONAL IMPACT FRAME + SHADOW EXCHANGE CURTAIN SPLIT ── */
+.np-monarch-impact-frame {
+  position: fixed;
+  inset: 0;
+  opacity: 0;
+  z-index: 10;
+  background:
+    repeating-linear-gradient(
+      -26deg,
+      rgba(2, 3, 10, 0.94) 0px,
+      rgba(2, 3, 10, 0.94) 18px,
+      rgba(248, 250, 252, 0.98) 18px,
+      rgba(248, 250, 252, 0.98) 44px
+    );
+  will-change: opacity;
+}
+
+.np-monarch-impact-frame[data-polarity="black"] {
+  background:
+    radial-gradient(circle at 50% 48%, rgba(56, 189, 248, 0.5) 0%, rgba(2, 3, 10, 0.98) 54%);
+}
+
+.np-monarch-impact-slash {
+  position: absolute;
+  left: -12%;
+  right: -12%;
+  top: 48%;
+  height: 14px;
+  transform: rotate(-14deg);
+  background: #ffffff;
+  box-shadow:
+    0 0 26px #38bdf8,
+    0 0 56px #7c3aed;
+}
+
+.np-monarch-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  opacity: 0;
+  background: #03040e;
+  will-change: transform, opacity;
+}
+
+.np-monarch-curtain--top {
+  clip-path: polygon(0 0, 100% 0, 100% 42%, 0 58%);
+  background: linear-gradient(172deg, #03040e 0%, #090820 88%, rgba(56, 189, 248, 0.55) 100%);
+}
+
+.np-monarch-curtain--bottom {
+  clip-path: polygon(0 58%, 100% 42%, 100% 100%, 0 100%);
+  background: linear-gradient(352deg, #03040e 0%, #090820 88%, rgba(139, 92, 246, 0.55) 100%);
+}
+
+/* ── ACT II: ZERO-SCALE INK-WIPE DIAGONAL SLASH CUT-INS (IGRIS & BERU) ── */
+.np-monarch-slash-wrap {
+  position: fixed;
+  left: -2vw;
+  right: -2vw;
+  height: clamp(164px, 25vh, 248px);
+  opacity: 0;
+  z-index: 6;
+  will-change: clip-path, opacity;
+}
+
+.np-monarch-slash-wrap--igris {
+  top: clamp(92px, 15vh, 170px);
+}
+
+.np-monarch-slash-wrap--beru {
+  bottom: clamp(84px, 15vh, 168px);
+}
+
+.np-monarch-slash-cutin {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.np-monarch-slash-cutin--igris {
+  clip-path: polygon(0 13%, 100% 0%, 100% 87%, 0 100%);
+  background: linear-gradient(90deg, #7c3aed 0%, #f5d0fe 48%, #38bdf8 100%);
+}
+
+.np-monarch-slash-cutin--beru {
+  clip-path: polygon(0 0%, 100% 13%, 100% 100%, 0 87%);
+  background: linear-gradient(90deg, #38bdf8 0%, #e0f2fe 50%, #8b5cf6 100%);
+}
+
+.np-monarch-slash-inner {
+  position: absolute;
+  inset: 4px 0;
+  overflow: hidden;
+  background: #000000;
+}
+
+.np-monarch-slash-cutin--igris .np-monarch-slash-inner {
+  clip-path: polygon(0 13%, 100% 0%, 100% 87%, 0 100%);
+}
+
+.np-monarch-slash-cutin--beru .np-monarch-slash-inner {
+  clip-path: polygon(0 0%, 100% 13%, 100% 100%, 0 87%);
+}
+
+.np-monarch-slash-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.np-monarch-slash-img--igris {
+  object-position: 46% 32%;
+}
+
+.np-monarch-slash-img--beru {
+  object-position: 50% 28%;
+}
+
+.np-monarch-slash-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(2, 3, 10, 0.56) 0%,
+    transparent 18%,
+    transparent 82%,
+    rgba(2, 3, 10, 0.56) 100%
+  );
+}
+
+/* ── ACT II: DENSE BOTTOM INK SMOKE BANK + VERTICAL SHADOW MONARCH MATERIALIZATION (ZERO SCALE!) ── */
+.np-monarch-ink-smoke-bank {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 44vh;
+  z-index: 4;
+  opacity: 0;
+  background:
+    radial-gradient(ellipse 90% 70% at 50% 100%, rgba(2, 3, 10, 0.99) 0%, rgba(16, 10, 38, 0.88) 46%, transparent 78%),
+    linear-gradient(
+      to top,
+      rgba(2, 3, 10, 0.99) 0%,
+      rgba(12, 8, 28, 0.88) 38%,
+      rgba(30, 14, 68, 0.36) 72%,
+      transparent 100%
+    );
+  will-change: clip-path, opacity;
+}
+
+.np-monarch-climax-hero {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: -1vh;
+  z-index: 5;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  opacity: 0;
+  will-change: clip-path, opacity;
+}
+
+.np-monarch-climax-img {
+  height: min(74vh, 620px);
+  width: auto;
+  max-width: min(92vw, 500px);
+  object-fit: contain;
+  object-position: bottom center;
+}
+
+.np-monarch-thump-flash {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  opacity: 0;
+  background: radial-gradient(
+    circle at 50% 44%,
+    rgba(224, 242, 254, 0.82) 0%,
+    rgba(56, 189, 248, 0.48) 26%,
+    rgba(124, 58, 237, 0.34) 56%,
+    transparent 82%
+  );
+  will-change: opacity;
+}
+
+.np-monarch-army-img {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  min-width: 100%;
+  max-height: 36vh;
+  object-fit: cover;
+  object-position: bottom center;
+}
+
+.np-monarch-army-img--arise {
+  max-height: 44vh;
+  animation: npMonarchArmyRise 3100ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.np-monarch-army-img--ambient {
+  max-height: 28vh;
+  opacity: 0.82;
+}
+
+.np-monarch-bottom-mist {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 18vh;
+  background: linear-gradient(
+    to top,
+    rgba(6, 7, 18, 0.88) 0%,
+    rgba(30, 16, 66, 0.24) 52%,
+    transparent 100%
+  );
+}
+
+.np-monarch-layer-out {
+  opacity: 0 !important;
+  transition: opacity 320ms ease-out !important;
+}
+
+.np-monarch-slam-pulse {
+  animation: npMonarchSlamPulse 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.np-monarch-card-shimmer {
+  animation: npMonarchCardShimmer 660ms ease-out both;
+}
+
+.np-monarch-wave-retract {
+  position: fixed;
+  left: var(--monarch-ox, 50%);
+  top: var(--monarch-oy, 88px);
+  width: 240px;
+  height: 240px;
+  border-radius: 9999px;
+  border: 2px solid rgba(56, 189, 248, 0.72);
+  box-shadow: 0 0 36px rgba(124, 58, 237, 0.65);
+  animation: npMonarchWaveRetract 360ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.np-world-header-jolt--shadow-monarch {
+  animation: npWorldHeaderJolt 600ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.np-world-backdrop-punch--shadow-monarch {
+  animation: npWorldBackdropPunch 680ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ── CRISP DARK-SURFACE READABILITY FOR SHADOW MONARCH LOBBY ── */
+#np-app-shell.np-shadow-monarch-active {
+  background-color: #060714;
+  color: #f1f5f9;
+}
+
+#np-app-shell.np-shadow-monarch-active > main {
+  background-color: transparent !important;
+  background-image: none !important;
+  transition: none !important;
+}
+
+#np-app-shell.np-shadow-monarch-active > header {
+  background-color: rgb(11, 13, 28) !important;
+  background-image: linear-gradient(
+    180deg,
+    rgba(22, 20, 48, 0.98) 0%,
+    rgba(11, 13, 28, 0.99) 100%
+  ) !important;
+  border-bottom: 1px solid rgba(99, 102, 241, 0.32) !important;
+  box-shadow: 0 4px 18px rgba(3, 5, 16, 0.68) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  transition: none !important;
+}
+
+#np-app-shell.np-shadow-monarch-active > header input[type="search"],
+#np-app-shell.np-shadow-monarch-active > header input[type="text"] {
+  background-color: rgba(18, 22, 44, 0.92) !important;
+  border-color: rgba(99, 102, 241, 0.38) !important;
+  color: #f8fafc !important;
+}
+
+#np-app-shell.np-shadow-monarch-active > header input::placeholder {
+  color: rgba(199, 210, 254, 0.62) !important;
+}
+
+#np-app-shell.np-shadow-monarch-active [data-testid="cust-zoom-controls"] {
+  background-color: rgba(15, 18, 38, 0.92) !important;
+  border-color: rgba(99, 102, 241, 0.36) !important;
+}
+
+#np-app-shell.np-shadow-monarch-active [data-testid="cust-zoom-controls"] button:not([data-grid-col-btn="4"]) {
+  color: rgba(224, 231, 255, 0.84) !important;
+}
+
+#np-app-shell.np-shadow-monarch-active [data-testid="cust-zoom-controls"] button:not([data-grid-col-btn="4"]):hover {
+  background-color: rgba(79, 70, 229, 0.28) !important;
+  color: #ffffff !important;
+}
+
+#np-app-shell.np-shadow-monarch-active [data-grid-col-btn="4"] {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.28), rgba(124, 58, 237, 0.48)) !important;
+  border-color: rgba(56, 189, 248, 0.72) !important;
+  color: #e0f2fe !important;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.36), inset 0 0 8px rgba(124, 58, 237, 0.32) !important;
+}
+
+#np-app-shell.np-shadow-monarch-active [data-product-card-id] {
+  background-color: rgba(12, 14, 29, 0.92) !important;
+  border-color: rgba(129, 140, 248, 0.28) !important;
+  box-shadow: 0 6px 20px rgba(3, 5, 16, 0.62) !important;
+}
+
+#np-app-shell.np-shadow-monarch-active main h2,
+#np-app-shell.np-shadow-monarch-active main h3 {
+  text-shadow: 0 1px 10px rgba(4, 5, 16, 0.82);
+}
+
+#np-app-shell.np-shadow-monarch-active [data-product-card-id]:hover {
+  border-color: rgba(56, 189, 248, 0.54) !important;
+  box-shadow: 0 10px 26px rgba(3, 5, 16, 0.7), 0 0 14px rgba(99, 102, 241, 0.24) !important;
+}
+
+#np-app-shell.np-shadow-monarch-active .np-subcat-slider {
+  background-color: rgba(13, 15, 32, 0.84) !important;
+  border-color: rgba(129, 140, 248, 0.24) !important;
+}
+
+#np-app-shell.np-shadow-monarch-active button[data-active-sub="true"] {
+  background: linear-gradient(135deg, rgba(79, 70, 229, 0.9), rgba(14, 165, 233, 0.85)) !important;
+  color: #ffffff !important;
+  border-color: rgba(125, 211, 252, 0.65) !important;
+}
+
+#np-app-shell.np-shadow-monarch-active [data-prevent-subcat-swipe="true"] button:not([data-active-sub="true"]) {
+  background-color: rgba(16, 19, 40, 0.86) !important;
+  border-color: rgba(129, 140, 248, 0.25) !important;
+  color: #e2e8f0 !important;
+}
+
+#np-app-shell.np-shadow-monarch-active [data-prevent-subcat-swipe="true"] button:not([data-active-sub="true"]):hover {
+  border-color: rgba(56, 189, 248, 0.48) !important;
+  color: #ffffff !important;
+}
+
+#np-app-shell.np-shadow-monarch-active ::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(99, 102, 241, 0.72), rgba(56, 189, 248, 0.72));
+}
+
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-monarch-sky-breathe,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-monarch-ambient-crest,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-monarch-crest-launch,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-monarch-arise-call,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-monarch-hero-crest,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-monarch-hero-figure,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-monarch-commander,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-monarch-video-stage--arise,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-monarch-army-img,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-monarch-slam-pulse,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-monarch-card-shimmer {
+  animation: none !important;
+  will-change: auto !important;
+}
+

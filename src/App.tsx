@@ -113,7 +113,6 @@ class ChunkErrorBoundary extends React.Component<
 
 import { StoreProvider, useStore } from './context/StoreContext';
 import { WelcomeScreen } from './components/WelcomeScreen';
-import { SquareCropHost } from './components/SquareCropHost';
 import { FlyToBagLayer } from './components/FlyToBagLayer';
 import { MobileStickyBagBar } from './components/MobileStickyBagBar';
 import { InboxToaster, OrderRefusedToast } from './components/CustomerInbox';
@@ -122,20 +121,22 @@ import { extractProductSlugFromPathname } from './utils/productSlug';
 import { extractCategorySlugFromPathname } from './utils/categorySlug';
 import { resolvePageDecor } from './data/pageDecorThemes';
 import { PageDecorAtmosphere } from './components/PageDecorAtmosphere';
-import { TsukuyomiWorldOverlay } from './components/TsukuyomiWorldOverlay';
-import { BaryonWorldOverlay } from './components/BaryonWorldOverlay';
-import { JiraiyaWorldOverlay } from './components/JiraiyaWorldOverlay';
-import { HinataWorldOverlay } from './components/HinataWorldOverlay';
-import { ShadowMonarchWorldOverlay } from './components/ShadowMonarchWorldOverlay';
-import { SaitamaWorldOverlay } from './components/SaitamaWorldOverlay';
-import { WorldBlastStage } from './components/WorldBlastStage';
-import { WorldAmbientStage } from './components/WorldAmbientStage';
 import { stopGridAudio } from './utils/customGridAudio';
 import { cancelWorldBlast, getWorldStyleFromPack } from './utils/worldBlastOrchestrator';
 import type { WorldSensoryStyle } from './utils/worldMotionPrefs';
 import { getCustomGridPackById } from './data/customGridPacks';
 import { isAnimationRemoved } from './utils/animations';
 import { CUSTOMER_GUIDE_VIDEO, OWNER_GUIDE_VIDEO, type GuideVideoVariant } from './data/guideVideo';
+
+const SquareCropHost = lazyNamed(() => import('./components/SquareCropHost'), 'SquareCropHost');
+const TsukuyomiWorldOverlay = lazyNamed(() => import('./components/TsukuyomiWorldOverlay'), 'TsukuyomiWorldOverlay');
+const BaryonWorldOverlay = lazyNamed(() => import('./components/BaryonWorldOverlay'), 'BaryonWorldOverlay');
+const JiraiyaWorldOverlay = lazyNamed(() => import('./components/JiraiyaWorldOverlay'), 'JiraiyaWorldOverlay');
+const HinataWorldOverlay = lazyNamed(() => import('./components/HinataWorldOverlay'), 'HinataWorldOverlay');
+const ShadowMonarchWorldOverlay = lazyNamed(() => import('./components/ShadowMonarchWorldOverlay'), 'ShadowMonarchWorldOverlay');
+const SaitamaWorldOverlay = lazyNamed(() => import('./components/SaitamaWorldOverlay'), 'SaitamaWorldOverlay');
+const WorldBlastStage = lazyNamed(() => import('./components/WorldBlastStage'), 'WorldBlastStage');
+const WorldAmbientStage = lazyNamed(() => import('./components/WorldAmbientStage'), 'WorldAmbientStage');
 
 const CustomerAuthModal = lazyNamed(() => import('./components/CustomerAuthModal'), 'CustomerAuthModal');
 const CustomerSetupGate = lazyNamed(() => import('./components/CustomerSecurity'), 'CustomerSetupGate');
@@ -497,32 +498,57 @@ const StoreRoot: React.FC = () => {
     !accountCloseGridPopup &&
     Boolean(currentCustomer?.preferences?.gridMusic);
 
+  const activePackWorld = getWorldStyleFromPack(
+    getCustomGridPackById(settings?.customGridPackId)
+  );
+  const pageTransitionsRemoved = isAnimationRemoved(settings, 'pageTransitions');
+  const worldFxAllowed =
+    isCustomerShopMounted &&
+    accountAnimationsEnabled &&
+    !pageTransitionsRemoved &&
+    activePackWorld !== null;
+
   React.useEffect(() => {
-    if ((!isCustomerShopMounted || !accountAnimationsEnabled) && tsukuyomiSurfaceActive) {
+    if ((!worldFxAllowed || activePackWorld !== 'tsukuyomi') && tsukuyomiSurfaceActive) {
       setTsukuyomiSurfaceActive(false);
     }
-    if ((!isCustomerShopMounted || !accountAnimationsEnabled) && baryonSurfaceActive) {
+    if ((!worldFxAllowed || activePackWorld !== 'baryon') && baryonSurfaceActive) {
       setBaryonSurfaceActive(false);
     }
-    if ((!isCustomerShopMounted || !accountAnimationsEnabled) && jiraiyaSurfaceActive) {
+    if ((!worldFxAllowed || activePackWorld !== 'jiraiya') && jiraiyaSurfaceActive) {
       setJiraiyaSurfaceActive(false);
     }
-    if ((!isCustomerShopMounted || !accountAnimationsEnabled) && jiraiyaDoorActive) {
+    if ((!worldFxAllowed || activePackWorld !== 'jiraiya') && jiraiyaDoorActive) {
       setJiraiyaDoorActive(false);
     }
-    if ((!isCustomerShopMounted || !accountAnimationsEnabled) && hinataSurfaceActive) {
+    if ((!worldFxAllowed || activePackWorld !== 'hinata') && hinataSurfaceActive) {
       setHinataSurfaceActive(false);
     }
-    if ((!isCustomerShopMounted || !accountAnimationsEnabled) && shadowMonarchSurfaceActive) {
+    if ((!worldFxAllowed || activePackWorld !== 'shadow-monarch') && shadowMonarchSurfaceActive) {
       setShadowMonarchSurfaceActive(false);
     }
-    if (!isCustomerShopMounted || !accountAnimationsEnabled) {
+    if ((!worldFxAllowed || activePackWorld !== 'saitama') && saitamaSurfaceActive) {
+      setSaitamaSurfaceActive(false);
+    }
+    if (!worldFxAllowed) {
       cancelWorldBlast();
     }
     if (!isCustomerShopMounted || !accountMusicEnabled) {
       stopGridAudio();
     }
-  }, [isCustomerShopMounted, tsukuyomiSurfaceActive, baryonSurfaceActive, jiraiyaSurfaceActive, jiraiyaDoorActive, hinataSurfaceActive, shadowMonarchSurfaceActive, accountAnimationsEnabled, accountMusicEnabled]);
+  }, [
+    isCustomerShopMounted,
+    worldFxAllowed,
+    activePackWorld,
+    tsukuyomiSurfaceActive,
+    baryonSurfaceActive,
+    jiraiyaSurfaceActive,
+    jiraiyaDoorActive,
+    hinataSurfaceActive,
+    shadowMonarchSurfaceActive,
+    saitamaSurfaceActive,
+    accountMusicEnabled
+  ]);
 
   const handlePullRefresh = React.useCallback(async () => {
     try {
@@ -729,85 +755,95 @@ const StoreRoot: React.FC = () => {
                   effectLevel={customerDecor.effectLevel}
                   variant="fixed"
                 />
-                <TsukuyomiWorldOverlay
-                  isCustomerShop={isCustomerShopMounted}
-                  columns={productGridColumns}
-                  customGridPackId={settings?.customGridPackId}
-                  accountAnimationsEnabled={accountAnimationsEnabled}
-                  accountMusicEnabled={accountMusicEnabled}
-                  animationsDisabled={isAnimationRemoved(settings, 'pageTransitions')}
-                  isDrawerOpen={isSlideMenuOpen}
-                  onRealmSurfaceChange={setTsukuyomiSurfaceActive}
-                />
-                <BaryonWorldOverlay
-                  isCustomerShop={isCustomerShopMounted}
-                  columns={productGridColumns}
-                  customGridPackId={settings?.customGridPackId}
-                  accountAnimationsEnabled={accountAnimationsEnabled}
-                  accountMusicEnabled={accountMusicEnabled}
-                  animationsDisabled={isAnimationRemoved(settings, 'pageTransitions')}
-                  isDrawerOpen={isSlideMenuOpen}
-                  onRealmSurfaceChange={setBaryonSurfaceActive}
-                />
-                <JiraiyaWorldOverlay
-                  isCustomerShop={isCustomerShopMounted}
-                  columns={productGridColumns}
-                  customGridPackId={settings?.customGridPackId}
-                  accountAnimationsEnabled={accountAnimationsEnabled}
-                  accountMusicEnabled={accountMusicEnabled}
-                  animationsDisabled={isAnimationRemoved(settings, 'pageTransitions')}
-                  isDrawerOpen={isSlideMenuOpen}
-                  onRealmSurfaceChange={setJiraiyaSurfaceActive}
-                  onDoorActiveChange={setJiraiyaDoorActive}
-                />
-                <HinataWorldOverlay
-                  isCustomerShop={isCustomerShopMounted}
-                  columns={productGridColumns}
-                  customGridPackId={settings?.customGridPackId}
-                  accountAnimationsEnabled={accountAnimationsEnabled}
-                  accountMusicEnabled={accountMusicEnabled}
-                  animationsDisabled={isAnimationRemoved(settings, 'pageTransitions')}
-                  isDrawerOpen={isSlideMenuOpen}
-                  onRealmSurfaceChange={setHinataSurfaceActive}
-                />
-                <ShadowMonarchWorldOverlay
-                  isCustomerShop={isCustomerShopMounted}
-                  columns={productGridColumns}
-                  customGridPackId={settings?.customGridPackId}
-                  accountAnimationsEnabled={accountAnimationsEnabled}
-                  accountMusicEnabled={accountMusicEnabled}
-                  animationsDisabled={isAnimationRemoved(settings, 'pageTransitions')}
-                  isDrawerOpen={isSlideMenuOpen}
-                  onRealmSurfaceChange={setShadowMonarchSurfaceActive}
-                />
-                <SaitamaWorldOverlay
-                  isCustomerShop={isCustomerShopMounted}
-                  columns={productGridColumns}
-                  customGridPackId={settings?.customGridPackId}
-                  accountAnimationsEnabled={accountAnimationsEnabled}
-                  accountMusicEnabled={accountMusicEnabled}
-                  animationsDisabled={isAnimationRemoved(settings, 'pageTransitions')}
-                  isDrawerOpen={isSlideMenuOpen}
-                  onRealmSurfaceChange={setSaitamaSurfaceActive}
-                />
-                <WorldAmbientStage
-                  activeWorld={settledWorldStyle}
-                  enabled={
-                    isCustomerShopMounted &&
-                    accountAnimationsEnabled &&
-                    !isAnimationRemoved(settings, 'pageTransitions')
-                  }
-                />
-                <WorldBlastStage
-                  enabled={
-                    isCustomerShopMounted &&
-                    accountAnimationsEnabled &&
-                    !isAnimationRemoved(settings, 'pageTransitions')
-                  }
-                  activeWorld={getWorldStyleFromPack(
-                    getCustomGridPackById(settings?.customGridPackId)
-                  )}
-                />
+                {worldFxAllowed && (
+                  <ChunkErrorBoundary silent storageKey="np_world_fx_chunk_reload">
+                    <Suspense fallback={null}>
+                      {activePackWorld === 'tsukuyomi' && (
+                        <TsukuyomiWorldOverlay
+                          isCustomerShop={isCustomerShopMounted}
+                          columns={productGridColumns}
+                          customGridPackId={settings?.customGridPackId}
+                          accountAnimationsEnabled={accountAnimationsEnabled}
+                          accountMusicEnabled={accountMusicEnabled}
+                          animationsDisabled={pageTransitionsRemoved}
+                          isDrawerOpen={isSlideMenuOpen}
+                          onRealmSurfaceChange={setTsukuyomiSurfaceActive}
+                        />
+                      )}
+                      {activePackWorld === 'baryon' && (
+                        <BaryonWorldOverlay
+                          isCustomerShop={isCustomerShopMounted}
+                          columns={productGridColumns}
+                          customGridPackId={settings?.customGridPackId}
+                          accountAnimationsEnabled={accountAnimationsEnabled}
+                          accountMusicEnabled={accountMusicEnabled}
+                          animationsDisabled={pageTransitionsRemoved}
+                          isDrawerOpen={isSlideMenuOpen}
+                          onRealmSurfaceChange={setBaryonSurfaceActive}
+                        />
+                      )}
+                      {activePackWorld === 'jiraiya' && (
+                        <JiraiyaWorldOverlay
+                          isCustomerShop={isCustomerShopMounted}
+                          columns={productGridColumns}
+                          customGridPackId={settings?.customGridPackId}
+                          accountAnimationsEnabled={accountAnimationsEnabled}
+                          accountMusicEnabled={accountMusicEnabled}
+                          animationsDisabled={pageTransitionsRemoved}
+                          isDrawerOpen={isSlideMenuOpen}
+                          onRealmSurfaceChange={setJiraiyaSurfaceActive}
+                          onDoorActiveChange={setJiraiyaDoorActive}
+                        />
+                      )}
+                      {activePackWorld === 'hinata' && (
+                        <HinataWorldOverlay
+                          isCustomerShop={isCustomerShopMounted}
+                          columns={productGridColumns}
+                          customGridPackId={settings?.customGridPackId}
+                          accountAnimationsEnabled={accountAnimationsEnabled}
+                          accountMusicEnabled={accountMusicEnabled}
+                          animationsDisabled={pageTransitionsRemoved}
+                          isDrawerOpen={isSlideMenuOpen}
+                          onRealmSurfaceChange={setHinataSurfaceActive}
+                        />
+                      )}
+                      {activePackWorld === 'shadow-monarch' && (
+                        <ShadowMonarchWorldOverlay
+                          isCustomerShop={isCustomerShopMounted}
+                          columns={productGridColumns}
+                          customGridPackId={settings?.customGridPackId}
+                          accountAnimationsEnabled={accountAnimationsEnabled}
+                          accountMusicEnabled={accountMusicEnabled}
+                          animationsDisabled={pageTransitionsRemoved}
+                          isDrawerOpen={isSlideMenuOpen}
+                          onRealmSurfaceChange={setShadowMonarchSurfaceActive}
+                        />
+                      )}
+                      {activePackWorld === 'saitama' && (
+                        <SaitamaWorldOverlay
+                          isCustomerShop={isCustomerShopMounted}
+                          columns={productGridColumns}
+                          customGridPackId={settings?.customGridPackId}
+                          accountAnimationsEnabled={accountAnimationsEnabled}
+                          accountMusicEnabled={accountMusicEnabled}
+                          animationsDisabled={pageTransitionsRemoved}
+                          isDrawerOpen={isSlideMenuOpen}
+                          onRealmSurfaceChange={setSaitamaSurfaceActive}
+                        />
+                      )}
+                      {settledWorldStyle !== null && (
+                        <WorldAmbientStage
+                          activeWorld={settledWorldStyle}
+                          enabled={worldFxAllowed}
+                        />
+                      )}
+                      <WorldBlastStage
+                        enabled={worldFxAllowed}
+                        activeWorld={activePackWorld}
+                      />
+                    </Suspense>
+                  </ChunkErrorBoundary>
+                )}
                 <div
                   data-tsukuyomi-shake-target="true"
                   className="relative z-10 flex-1 flex flex-col"
@@ -839,7 +875,11 @@ const StoreRoot: React.FC = () => {
       })()}
 
       {/* Global Modals (lazy-loaded on demand to eliminate startup HTTP waterfalls) */}
-      <SquareCropHost />
+      {isOwnerLoggedIn && (
+        <Suspense fallback={null}>
+          <SquareCropHost />
+        </Suspense>
+      )}
       <LocateLinkOpener />
       {hasPayReturn && (
         <Suspense fallback={null}>

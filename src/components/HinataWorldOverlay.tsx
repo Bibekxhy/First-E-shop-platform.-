@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import '../styles/worlds/hinata.css';
 import { getCustomGridPackById } from '../data/customGridPacks';
 import {
   getActiveGridAudioStart,

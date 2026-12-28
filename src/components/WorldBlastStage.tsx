@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import '../styles/worlds/worldBlast.css';
 import { flushSync } from 'react-dom';
 import { WebGLBlastEngine, type WebGLBlastFrameParams } from '../utils/webglBlastEngine';
 import {

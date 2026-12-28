@@ -1,0 +1,1941 @@
+/* ==========================================================================
+   Jiraiya 4th-Grid "Fake Serious -> Divine Toot" Heavenly Poot Ascension
+   ========================================================================== */
+
+@keyframes npJiraiyaGatherRing {
+  0% {
+    transform: translate(-50%, -50%) scale(0.5);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.15);
+    opacity: 0;
+  }
+}
+
+@keyframes npJiraiyaGatherInward {
+  0% {
+    transform: translate(-50%, -50%) scale(2.2);
+    opacity: 0;
+  }
+  40% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(0.35);
+    opacity: 0;
+  }
+}
+
+@keyframes npJiraiyaGatherCore {
+  0%, 100% {
+    transform: translate(-50%, -50%) scale(0.86);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.22);
+    opacity: 1;
+  }
+}
+
+@keyframes npJiraiyaBtnHaloSpin {
+  0% {
+    transform: translate(-50%, -50%) scale(0.55) rotate(0deg);
+    opacity: 0;
+  }
+  24% {
+    transform: translate(-50%, -50%) scale(1.04) rotate(90deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.36) rotate(360deg);
+    opacity: 1;
+  }
+}
+
+@keyframes npJiraiyaInhale {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(0, -4px, 0) scale(1.012);
+  }
+}
+
+@keyframes npJiraiyaComedicWobble {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale3d(0.986, 0.986, 1);
+  }
+  9% {
+    transform: translate3d(0, -12px, 0) rotate(-1.25deg) scale3d(1.028, 1.028, 1);
+  }
+  20% {
+    transform: translate3d(9px, 6px, 0) rotate(1.18deg) scale3d(0.99, 0.99, 1);
+  }
+  32% {
+    transform: translate3d(-8px, -6px, 0) rotate(-0.92deg) scale3d(1.016, 1.016, 1);
+  }
+  45% {
+    transform: translate3d(6px, 5px, 0) rotate(0.68deg) scale3d(0.996, 0.996, 1);
+  }
+  /* Secondary bouncy heavenly bass-boing */
+  58% {
+    transform: translate3d(-5px, -4px, 0) rotate(-0.48deg) scale3d(1.01, 1.01, 1);
+  }
+  72% {
+    transform: translate3d(3.5px, 2.5px, 0) rotate(0.28deg) scale3d(0.998, 0.998, 1);
+  }
+  86% {
+    transform: translate3d(-1.5px, -1px, 0) rotate(-0.12deg) scale3d(1.002, 1.002, 1);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes npJiraiyaSettleBob {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  32% {
+    transform: translate3d(0, 5px, 0) scale(0.994, 0.986);
+  }
+  64% {
+    transform: translate3d(0, -2.5px, 0) scale(1.004, 1.008);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes npJiraiyaCardFloat {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale3d(1, 1, 1);
+  }
+  28% {
+    transform: translate3d(0, -11px, 0) rotate(var(--jiraiya-card-tilt, -1.1deg)) scale3d(1.032, 1.032, 1);
+  }
+  66% {
+    transform: translate3d(0, 2.5px, 0) rotate(calc(var(--jiraiya-card-tilt, -1.1deg) * -0.45)) scale3d(0.992, 0.992, 1);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes npJiraiyaCardSheen {
+  0% {
+    transform: translate3d(-120%, -10%, 0) skewX(-20deg);
+    opacity: 0;
+  }
+  22% {
+    opacity: 0.92;
+  }
+  72% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate3d(145%, 10%, 0) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+@keyframes npJiraiyaCardBob {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+  38% {
+    transform: translate3d(0, 4px, 0) scale3d(0.988, 0.988, 1);
+  }
+  72% {
+    transform: translate3d(0, -2px, 0) scale3d(1.012, 1.012, 1);
+  }
+}
+
+@keyframes npJiraiyaClipSpread {
+  0% {
+    opacity: 0;
+    transform: scale3d(1.06, 1.06, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: scale3d(1, 1, 1);
+  }
+}
+
+@keyframes npJiraiyaClipClose {
+  0% {
+    opacity: 1;
+    transform: scale3d(1, 1, 1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale3d(0.96, 0.96, 1);
+  }
+}
+
+@keyframes npJiraiyaHeavenFlash {
+  0% {
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.94;
+  }
+  58% {
+    opacity: 0.36;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes npJiraiyaWaveExpand {
+  0% {
+    transform: translate(-50%, -50%) scale3d(0.15, 0.15, 1);
+    opacity: 0.95;
+  }
+  55% {
+    opacity: 0.88;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale3d(var(--jiraiya-wave-scale, 8.2), var(--jiraiya-wave-scale, 8.2), 1);
+    opacity: 0;
+  }
+}
+
+@keyframes npJiraiyaWaveRetract {
+  0% {
+    transform: translate(-50%, -50%) scale3d(var(--jiraiya-wave-scale, 8.2), var(--jiraiya-wave-scale, 8.2), 1);
+    opacity: 0.78;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale3d(0.15, 0.15, 1);
+    opacity: 0;
+  }
+}
+
+@keyframes npJiraiyaHaloSurge {
+  0% {
+    transform: translate(-50%, -50%) scale(0.24) rotate(-65deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  54% {
+    transform: translate(
+        calc(-50% + var(--jiraiya-shift-x, 0px)),
+        calc(-50% + var(--jiraiya-shift-y, 160px))
+      )
+      scale(1.18)
+      rotate(95deg);
+    opacity: 0.98;
+  }
+  100% {
+    transform: translate(
+        calc(-50% + var(--jiraiya-shift-x, 0px)),
+        calc(-50% + var(--jiraiya-shift-y, 160px) - 24px)
+      )
+      scale(1.52)
+      rotate(210deg);
+    opacity: 0;
+  }
+}
+
+@keyframes npJiraiyaHaloRing {
+  0% {
+    transform: translate(-50%, -50%) scale(0.2);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(4.8);
+    opacity: 0;
+  }
+}
+
+@keyframes npJiraiyaToadLaunch {
+  0% {
+    transform: translate3d(0, 24vh, 0) scale3d(0.64, 0.64, 1) rotate(-3deg);
+    opacity: 0;
+  }
+  20% {
+    transform: translate3d(0, 0, 0) scale3d(1.03, 1.03, 1) rotate(1.4deg);
+    opacity: 1;
+  }
+  62% {
+    transform: translate3d(0, -1vh, 0) scale3d(1, 1, 1) rotate(-0.5deg);
+    opacity: 0.98;
+  }
+  84% {
+    transform: translate3d(0, -2.2vh, 0) scale3d(1.02, 1.02, 1) rotate(0deg);
+    opacity: 0.42;
+  }
+  100% {
+    transform: translate3d(0, -3.5vh, 0) scale3d(1.04, 1.04, 1) rotate(0deg);
+    opacity: 0;
+  }
+}
+
+@keyframes npJiraiyaToadAmbientHandoff {
+  0%, 52% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.97);
+  }
+  100% {
+    opacity: 0.92;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes npJiraiyaStampSlam {
+  0% {
+    transform: translate3d(0, -20px, 0) scale(2.05) rotate(-7deg);
+    opacity: 0;
+  }
+  16% {
+    transform: translate3d(0, 0, 0) scale(0.95) rotate(-3.2deg);
+    opacity: 1;
+  }
+  26% {
+    transform: translate3d(0, -2px, 0) scale(1.03) rotate(-2.2deg);
+    opacity: 1;
+  }
+  66% {
+    transform: translate3d(0, -4px, 0) scale(1) rotate(-2.4deg);
+    opacity: 1;
+  }
+  86% {
+    transform: translate3d(0, -14px, 0) scale(1.04) rotate(-1.6deg);
+    opacity: 0.38;
+  }
+  100% {
+    transform: translate3d(0, -24px, 0) scale(1.08) rotate(-1deg);
+    opacity: 0;
+  }
+}
+
+@keyframes npJiraiyaSkyDrift {
+  0%, 100% {
+    transform: scale(1.04) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.09) translate3d(0, -10px, 0);
+  }
+}
+
+@keyframes npJiraiyaHaloAmbientSpin {
+  0% {
+    transform: translate(-50%, -50%) rotate(0deg) scale(1);
+  }
+  50% {
+    transform: translate(-50%, -50%) rotate(180deg) scale(1.05);
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(360deg) scale(1);
+  }
+}
+
+@keyframes npJiraiyaToadHover {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(-0.5deg);
+    opacity: 0.92;
+  }
+  50% {
+    transform: translate3d(0, -10px, 0) scale(1.025) rotate(0.7deg);
+    opacity: 1;
+  }
+}
+
+@keyframes npJiraiyaEdgeShimmer {
+  0%, 100% {
+    opacity: 0.62;
+  }
+  50% {
+    opacity: 0.96;
+  }
+}
+
+@keyframes npJiraiyaMistDrift {
+  0%, 100% {
+    transform: translate3d(-2.5%, 0, 0) scaleX(1.04);
+    opacity: 0.65;
+  }
+  50% {
+    transform: translate3d(2.5%, -6px, 0) scaleX(1.1);
+    opacity: 0.92;
+  }
+}
+
+@keyframes npJiraiyaPlumeFrontLeft {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-1.5deg) scale(1);
+  }
+  50% {
+    transform: translate3d(7px, -12px, 0) rotate(2.6deg) scale(1.04);
+  }
+}
+
+@keyframes npJiraiyaPlumeBackLeft {
+  0%, 100% {
+    transform: translate3d(-4px, 6px, 0) rotate(1.8deg) scale(1.04);
+  }
+  50% {
+    transform: translate3d(9px, -8px, 0) rotate(-2.2deg) scale(0.98);
+  }
+}
+
+@keyframes npJiraiyaPlumeFrontRight {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(1.5deg) scale(1);
+  }
+  50% {
+    transform: translate3d(-7px, -12px, 0) rotate(-2.6deg) scale(1.04);
+  }
+}
+
+@keyframes npJiraiyaPlumeBackRight {
+  0%, 100% {
+    transform: translate3d(4px, 6px, 0) rotate(-1.8deg) scale(1.04);
+  }
+  50% {
+    transform: translate3d(-9px, -8px, 0) rotate(2.2deg) scale(0.98);
+  }
+}
+
+@keyframes npJiraiyaPlumeBurstLeft {
+  0% {
+    transform: translate3d(-44%, 14%, 0) scale3d(0.62, 0.72, 1) rotate(-7deg);
+    opacity: 0;
+  }
+  44% {
+    transform: translate3d(5%, -3%, 0) scale3d(1.08, 1.05, 1) rotate(2.4deg);
+    opacity: 1;
+  }
+  74% {
+    transform: translate3d(-2%, 1%, 0) scale3d(0.98, 0.99, 1) rotate(-0.8deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes npJiraiyaPlumeBurstRight {
+  0% {
+    transform: translate3d(44%, 14%, 0) scale3d(0.62, 0.72, 1) rotate(7deg);
+    opacity: 0;
+  }
+  44% {
+    transform: translate3d(-5%, -3%, 0) scale3d(1.08, 1.05, 1) rotate(-2.4deg);
+    opacity: 1;
+  }
+  74% {
+    transform: translate3d(2%, 1%, 0) scale3d(0.98, 0.99, 1) rotate(0.8deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes npJiraiyaBtnHaloPulse {
+  0%, 100% {
+    opacity: 0.56;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Jiraiya Element Classes */
+
+.np-jiraiya-gather-ring {
+  position: absolute;
+  left: var(--jiraiya-ox, 50%);
+  top: var(--jiraiya-oy, 88px);
+  width: 58px;
+  height: 58px;
+  border-radius: 9999px;
+  border: 2px solid rgba(254, 240, 138, 0.95);
+  box-shadow: 0 0 22px rgba(250, 204, 21, 0.92), inset 0 0 14px rgba(254, 249, 195, 0.72);
+  animation: npJiraiyaGatherRing 580ms cubic-bezier(0.2, 0.8, 0.3, 1) infinite;
+}
+
+.np-jiraiya-gather-ring--inward {
+  width: 78px;
+  height: 78px;
+  border-width: 1.5px;
+  border-color: rgba(255, 255, 255, 0.92);
+  animation: npJiraiyaGatherInward 520ms ease-in infinite;
+}
+
+.np-jiraiya-gather-core {
+  position: absolute;
+  left: var(--jiraiya-ox, 50%);
+  top: var(--jiraiya-oy, 88px);
+  width: 48px;
+  height: 48px;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 245, 0.98) 0%,
+    rgba(250, 204, 21, 0.74) 54%,
+    transparent 78%
+  );
+  animation: npJiraiyaGatherCore 420ms ease-in-out infinite;
+}
+
+.np-jiraiya-btn-halo {
+  position: absolute;
+  left: var(--jiraiya-ox, 50%);
+  top: var(--jiraiya-oy, 88px);
+  filter: drop-shadow(0 0 16px rgba(250, 204, 21, 0.96));
+  animation: npJiraiyaBtnHaloSpin 680ms cubic-bezier(0.25, 0.65, 0.35, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.np-jiraiya-btn-halo--flare {
+  filter: drop-shadow(0 0 26px rgba(254, 249, 195, 1)) brightness(1.32);
+}
+
+.np-jiraiya-layer-in {
+  animation: npWorldLayerIn 480ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.np-jiraiya-layer-out {
+  animation: npWorldLayerOut 480ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  will-change: opacity;
+}
+
+.np-jiraiya-inhale {
+  transform-origin: center 22%;
+  animation: npJiraiyaInhale 220ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  will-change: transform;
+}
+
+.np-jiraiya-wobble {
+  transform-origin: center 26vh;
+  animation: npJiraiyaComedicWobble 700ms cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
+  will-change: transform;
+}
+
+.np-jiraiya-settle-bob {
+  animation: npJiraiyaSettleBob 440ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+  will-change: transform;
+}
+
+.np-jiraiya-card-float {
+  position: relative;
+  overflow: hidden;
+  contain: layout style paint;
+  animation: npJiraiyaCardFloat 540ms cubic-bezier(0.22, 1, 0.36, 1) var(--jiraiya-card-delay, 0ms) both !important;
+  will-change: transform;
+}
+
+.np-jiraiya-card-float::after {
+  content: '';
+  position: absolute;
+  inset: -12% -10%;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 4;
+  background: linear-gradient(
+    112deg,
+    transparent 24%,
+    rgba(254, 249, 195, 0.22) 44%,
+    rgba(190, 242, 100, 0.32) 52%,
+    rgba(250, 204, 21, 0.18) 60%,
+    transparent 76%
+  );
+  animation: npJiraiyaCardSheen 520ms cubic-bezier(0.22, 1, 0.36, 1) var(--jiraiya-card-delay, 0ms) both;
+  will-change: transform, opacity;
+}
+
+/* Mid-range Android: skip extra ::after gradient layer so card wave uses strictly 1 GPU layer per card */
+.np-jiraiya-card-float--no-sheen::after {
+  display: none !important;
+  animation: none !important;
+}
+
+.np-jiraiya-card-bob {
+  contain: layout style paint;
+  animation: npJiraiyaCardBob 380ms cubic-bezier(0.34, 1.56, 0.64, 1) var(--jiraiya-bob-delay, 0ms) both !important;
+  will-change: transform;
+}
+
+.np-jiraiya-clip-spread {
+  animation: npJiraiyaClipSpread 420ms cubic-bezier(0.2, 0.96, 0.32, 1) forwards;
+  will-change: opacity, transform;
+}
+
+.np-jiraiya-clip-close {
+  animation: npJiraiyaClipClose 480ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  will-change: opacity, transform;
+}
+
+.np-jiraiya-heaven-flash {
+  background: radial-gradient(
+    circle at var(--jiraiya-ox, 50%) var(--jiraiya-oy, 88px),
+    rgba(255, 255, 240, 0.98) 0%,
+    rgba(253, 224, 71, 0.78) 38%,
+    rgba(163, 230, 53, 0.38) 72%,
+    transparent 100%
+  );
+  animation: npJiraiyaHeavenFlash 420ms ease-out forwards;
+  will-change: opacity;
+}
+
+.np-jiraiya-blast-rays {
+  position: fixed;
+  left: var(--jiraiya-ox, 50%);
+  top: var(--jiraiya-oy, 88px);
+  width: 480px;
+  height: 480px;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(254, 249, 195, 0.92) 0deg 4deg,
+    transparent 4deg 13deg,
+    rgba(190, 242, 100, 0.78) 13deg 17.5deg,
+    transparent 17.5deg 27deg
+  );
+  -webkit-mask-image: radial-gradient(circle, transparent 10%, #000 28%, rgba(0, 0, 0, 0.84) 56%, transparent 74%);
+  mask-image: radial-gradient(circle, transparent 10%, #000 28%, rgba(0, 0, 0, 0.84) 56%, transparent 74%);
+  animation: npTsukuyomiBlastRays 680ms cubic-bezier(0.14, 0.92, 0.28, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.np-jiraiya-wave {
+  position: absolute;
+  left: var(--jiraiya-ox, 50%);
+  top: var(--jiraiya-oy, 88px);
+  width: 320px;
+  height: 320px;
+  border-radius: 9999px;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.np-jiraiya-wave--gold {
+  background: radial-gradient(
+    circle,
+    transparent 56%,
+    rgba(234, 179, 8, 0.45) 70%,
+    rgba(250, 204, 21, 0.92) 84%,
+    rgba(255, 255, 240, 0.98) 92%,
+    transparent 100%
+  );
+  animation: npJiraiyaWaveExpand 980ms cubic-bezier(0.18, 1, 0.32, 1) forwards;
+}
+
+.np-jiraiya-wave--lime {
+  background: radial-gradient(
+    circle,
+    transparent 64%,
+    rgba(132, 204, 22, 0.52) 82%,
+    rgba(190, 242, 100, 0.9) 92%,
+    transparent 100%
+  );
+  opacity: 0;
+  animation: npJiraiyaWaveExpand 1120ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
+}
+
+.np-jiraiya-wave--echo {
+  background: radial-gradient(
+    circle,
+    transparent 74%,
+    rgba(254, 240, 138, 0.72) 90%,
+    transparent 100%
+  );
+  opacity: 0;
+  animation: npJiraiyaWaveExpand 1060ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both;
+}
+
+.np-jiraiya-wave-retract {
+  position: absolute;
+  left: var(--jiraiya-ox, 50%);
+  top: var(--jiraiya-oy, 88px);
+  width: 320px;
+  height: 320px;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    transparent 70%,
+    rgba(163, 230, 53, 0.68) 86%,
+    rgba(253, 224, 71, 0.92) 93%,
+    transparent 100%
+  );
+  animation: npJiraiyaWaveRetract 360ms cubic-bezier(0.55, 0, 0.85, 0.35) forwards;
+}
+
+.np-jiraiya-halo-anchor {
+  position: absolute;
+  left: var(--jiraiya-ox, 50%);
+  top: var(--jiraiya-oy, 88px);
+  animation: npJiraiyaHaloSurge 1400ms cubic-bezier(0.18, 0.88, 0.32, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.np-jiraiya-halo-ring {
+  position: absolute;
+  left: var(--jiraiya-ox, 50%);
+  top: var(--jiraiya-oy, 88px);
+  width: 200px;
+  height: 200px;
+  border-radius: 9999px;
+  border: 3px solid rgba(254, 240, 138, 0.92);
+  box-shadow: 0 0 24px rgba(190, 242, 100, 0.82);
+  animation: npJiraiyaHaloRing 1020ms cubic-bezier(0.18, 0.88, 0.32, 1) forwards;
+}
+
+.np-jiraiya-toad-launch {
+  animation: npJiraiyaToadLaunch 1420ms cubic-bezier(0.16, 0.92, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.np-jiraiya-stamp-wrap {
+  pointer-events: none;
+}
+
+.np-jiraiya-stamp-pill {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0.45rem 1.35rem 0.5rem;
+  border-radius: 1rem;
+  border: 2px solid rgba(254, 240, 138, 0.96);
+  background: linear-gradient(135deg, rgba(28, 36, 11, 0.92) 0%, rgba(63, 78, 16, 0.9) 52%, rgba(113, 84, 14, 0.92) 100%);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.52),
+    0 0 28px rgba(190, 242, 100, 0.65),
+    inset 0 1px 0 rgba(255, 255, 240, 0.42);
+  animation: npJiraiyaStampSlam 1420ms cubic-bezier(0.18, 0.9, 0.32, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.np-jiraiya-stamp-sub {
+  font-size: 0.625rem;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: #d9f99d;
+  line-height: 1.2;
+}
+
+.np-jiraiya-stamp-main {
+  font-size: clamp(1.35rem, 5.2vw, 2.05rem);
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.06em;
+  line-height: 1.05;
+  color: #fef9c3;
+  text-shadow:
+    0 2px 0 #3f6212,
+    0 0 16px rgba(250, 204, 21, 0.95);
+}
+
+.np-jiraiya-sky-drift {
+  animation: npJiraiyaSkyDrift 20s ease-in-out infinite;
+  will-change: transform;
+}
+
+.np-jiraiya-sunbeam-halo {
+  background: radial-gradient(
+    circle at 50% 18%,
+    rgba(254, 249, 195, 0.30) 0%,
+    rgba(250, 204, 21, 0.18) 26%,
+    rgba(163, 230, 53, 0.08) 54%,
+    transparent 76%
+  );
+  animation: npJiraiyaEdgeShimmer 5.2s ease-in-out infinite;
+}
+
+.np-jiraiya-ambient-halo {
+  animation: npJiraiyaHaloAmbientSpin 32s linear infinite;
+  will-change: transform;
+  transition: opacity 420ms ease;
+}
+
+.np-jiraiya-ambient-halo--proud {
+  opacity: 0.95;
+}
+
+.np-jiraiya-toad-ambient {
+  animation: npJiraiyaToadHover 7.8s ease-in-out infinite;
+  will-change: transform, opacity;
+  transition: opacity 420ms ease;
+}
+
+.np-jiraiya-toad-ambient--handoff {
+  animation: npJiraiyaToadAmbientHandoff 1320ms ease-out forwards;
+}
+
+.np-jiraiya-toad-ambient--proud {
+  opacity: 1;
+}
+
+.np-jiraiya-edge-shimmer {
+  box-shadow:
+    inset 0 0 68px rgba(163, 230, 53, 0.26),
+    inset 0 0 22px rgba(253, 224, 71, 0.24);
+  animation: npJiraiyaEdgeShimmer 4.2s ease-in-out infinite;
+}
+
+.np-jiraiya-mist-band {
+  position: absolute;
+  left: -10%;
+  right: -10%;
+  height: 150px;
+  animation: npJiraiyaMistDrift 15s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.np-jiraiya-mist-band--bottom {
+  bottom: -24px;
+  background: radial-gradient(
+    ellipse at 50% 100%,
+    rgba(163, 230, 53, 0.36) 0%,
+    rgba(234, 179, 8, 0.18) 55%,
+    transparent 80%
+  );
+}
+
+.np-jiraiya-mist-band--top {
+  top: -42px;
+  height: 120px;
+  animation-direction: reverse;
+  animation-duration: 19s;
+  background: radial-gradient(
+    ellipse at 50% 0%,
+    rgba(253, 224, 71, 0.32) 0%,
+    transparent 74%
+  );
+}
+
+.np-jiraiya-bottom-fog {
+  background: linear-gradient(
+    to top,
+    rgba(15, 20, 8, 0.92) 0%,
+    rgba(132, 204, 22, 0.30) 44%,
+    rgba(250, 204, 21, 0.10) 74%,
+    transparent 100%
+  );
+}
+
+/* Living Billowing Golden-Green Mount Myoboku Cloud Plumes */
+.np-jiraiya-plumes--scrolling {
+  opacity: 0.35 !important;
+}
+
+.np-jiraiya-plume-wrap {
+  position: absolute;
+  bottom: 2%;
+  width: clamp(128px, 27vw, 300px);
+  height: clamp(230px, 50vh, 490px);
+  pointer-events: none;
+}
+
+.np-jiraiya-plume-wrap--left {
+  left: -16px;
+  transform-origin: left bottom;
+  animation: npJiraiyaPlumeBurstLeft 760ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.np-jiraiya-plume-wrap--right {
+  right: -16px;
+  transform-origin: right bottom;
+  animation: npJiraiyaPlumeBurstRight 760ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.np-jiraiya-plume-front-left {
+  transform-origin: left bottom;
+  animation: npJiraiyaPlumeFrontLeft 5.0s ease-in-out infinite;
+  will-change: transform;
+}
+
+.np-jiraiya-plume-back-left {
+  transform-origin: left bottom;
+  animation: npJiraiyaPlumeBackLeft 7.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.np-jiraiya-plume-front-right {
+  transform-origin: right bottom;
+  animation: npJiraiyaPlumeFrontRight 5.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.np-jiraiya-plume-back-right {
+  transform-origin: right bottom;
+  animation: npJiraiyaPlumeBackRight 7.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* ==========================================================================
+   FULL-SCREEN 3D MOUNT MYOBOKU HEAVEN'S GATE (60fps GPU Transform & Opacity)
+   Single unbroken 3120ms GPU timeline after entering (1040ms swing open ->
+   1000ms open hold -> 1080ms smooth fade-out, max 84deg — NEVER clips >90deg!)
+   ========================================================================== */
+
+@keyframes npJiraiyaGateFadeIn {
+  0% {
+    opacity: 0;
+  }
+  32% {
+    opacity: 0.56;
+  }
+  76% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+/* Single unbroken stage opacity: 0..65.3% (1880ms open + hold) = 1, 65.3..100% (1000ms) = silky dissolve */
+@keyframes npJiraiyaGateStageSequence {
+  0%, 65.3% {
+    opacity: 1;
+  }
+  73% {
+    opacity: 0.72;
+  }
+  82% {
+    opacity: 0.34;
+  }
+  91% {
+    opacity: 0.10;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes npJiraiyaGateAbortFade {
+  0% {
+    opacity: 0.88;
+  }
+  45% {
+    opacity: 0.28;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes npJiraiyaGateDoorEnter {
+  0% {
+    transform: perspective(1800px) translate3d(0, 0, 0) scale3d(1.035, 1.035, 1) rotateY(0deg);
+  }
+  100% {
+    transform: perspective(1800px) translate3d(0, 0, 0) scale3d(1, 1, 1) rotateY(0deg);
+  }
+}
+
+/* Unbroken left door curve: swings outward toward viewer (-80deg -> -86deg) with perspective(1800px) so top/bottom stay flush with viewport edges (ZERO triangular header/footer gaps!) */
+@keyframes npJiraiyaGateDoorLeftSequence {
+  0% {
+    transform: perspective(1800px) translate3d(0, 0, 0) scale3d(1, 1, 1) rotateY(0deg);
+    animation-timing-function: cubic-bezier(0.22, 0.72, 0.18, 1);
+  }
+  34.7% {
+    transform: perspective(1800px) translate3d(0, 0, 0) scale3d(1, 1, 1) rotateY(-80deg);
+    animation-timing-function: linear;
+  }
+  65.3% {
+    transform: perspective(1800px) translate3d(-4px, 0, 0) scale3d(1, 1, 1) rotateY(-83deg);
+    animation-timing-function: cubic-bezier(0.25, 0.6, 0.35, 1);
+  }
+  100% {
+    transform: perspective(1800px) translate3d(-18px, 0, 0) scale3d(1.02, 1.02, 1) rotateY(-86deg);
+  }
+}
+
+/* Unbroken right door curve: swings outward toward viewer (+80deg -> +86deg) with perspective(1800px) so top/bottom stay flush with viewport edges (ZERO triangular header/footer gaps!) */
+@keyframes npJiraiyaGateDoorRightSequence {
+  0% {
+    transform: perspective(1800px) translate3d(0, 0, 0) scale3d(1, 1, 1) rotateY(0deg);
+    animation-timing-function: cubic-bezier(0.22, 0.72, 0.18, 1);
+  }
+  34.7% {
+    transform: perspective(1800px) translate3d(0, 0, 0) scale3d(1, 1, 1) rotateY(80deg);
+    animation-timing-function: linear;
+  }
+  65.3% {
+    transform: perspective(1800px) translate3d(4px, 0, 0) scale3d(1, 1, 1) rotateY(83deg);
+    animation-timing-function: cubic-bezier(0.25, 0.6, 0.35, 1);
+  }
+  100% {
+    transform: perspective(1800px) translate3d(18px, 0, 0) scale3d(1.02, 1.02, 1) rotateY(86deg);
+  }
+}
+
+@keyframes npJiraiyaGateShadeSequence {
+  0% {
+    opacity: 0;
+  }
+  34.7% {
+    opacity: 0.28;
+  }
+  100% {
+    opacity: 0.28;
+  }
+}
+
+@keyframes npJiraiyaGateBevelSequence {
+  0% {
+    opacity: 0.18;
+  }
+  10% {
+    opacity: 1;
+  }
+  34.7% {
+    opacity: 0.68;
+  }
+  100% {
+    opacity: 0.68;
+  }
+}
+
+@keyframes npJiraiyaGateSeamIgnite {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, 0, 0) scaleX(0.28);
+  }
+  40% {
+    opacity: 0.7;
+    transform: translate3d(-50%, 0, 0) scaleX(0.86);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scaleX(1.36);
+  }
+}
+
+@keyframes npJiraiyaGateSeamBurst {
+  0% {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scaleX(1.36);
+  }
+  34% {
+    opacity: 0.86;
+    transform: translate3d(-50%, 0, 0) scaleX(2.9);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, 0, 0) scaleX(4.4);
+  }
+}
+
+@keyframes npJiraiyaGateSealEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale3d(0.76, 0.76, 1) rotate(-42deg);
+  }
+  32% {
+    opacity: 0.74;
+  }
+  72% {
+    opacity: 0.98;
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(-50%, -50%, 0) scale3d(1, 1, 1) rotate(138deg);
+  }
+}
+
+@keyframes npJiraiyaGateSealUnlock {
+  0% {
+    opacity: 1;
+    transform: translate3d(-50%, -50%, 0) scale3d(1, 1, 1) rotate(138deg);
+  }
+  28% {
+    opacity: 0.96;
+    transform: translate3d(-50%, -50%, 0) scale3d(1.16, 1.16, 1) rotate(212deg);
+  }
+  68% {
+    opacity: 0.42;
+    transform: translate3d(-50%, -50%, 0) scale3d(1.34, 1.34, 1) rotate(282deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale3d(1.48, 1.48, 1) rotate(330deg);
+  }
+}
+
+@keyframes npJiraiyaGateSealAuraPulse {
+  0% {
+    opacity: 0.25;
+    transform: scale3d(0.86, 0.86, 1) rotate(0deg);
+  }
+  50% {
+    opacity: 0.92;
+    transform: scale3d(1.06, 1.06, 1) rotate(-90deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale3d(1.14, 1.14, 1) rotate(-180deg);
+  }
+}
+
+@keyframes npJiraiyaGateAuraRimEnter {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 0.72;
+  }
+}
+
+@keyframes npJiraiyaGateAuraRimSequence {
+  0% {
+    opacity: 0.72;
+  }
+  10% {
+    opacity: 1;
+  }
+  33.3% {
+    opacity: 0.56;
+  }
+  65.4% {
+    opacity: 0.54;
+  }
+  84% {
+    opacity: 0.24;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes npJiraiyaGateLightSpillSequence {
+  0% {
+    opacity: 0.04;
+    transform: scale3d(0.86, 1, 1);
+  }
+  10% {
+    opacity: 0.34;
+    transform: scale3d(1.03, 1, 1);
+  }
+  33.3% {
+    opacity: 0.16;
+    transform: scale3d(1, 1, 1);
+  }
+  65.4% {
+    opacity: 0.06;
+    transform: scale3d(1, 1, 1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale3d(1, 1, 1);
+  }
+}
+
+/* Perspective lives directly on each door leaf (never on an opacity+contain:paint RenderSurface) to eliminate Android GPU black-quad compositing glitches */
+.np-jiraiya-gate-stage {
+  background: transparent;
+}
+
+.np-jiraiya-gate-stage--preparing {
+  opacity: 0.001;
+}
+
+.np-jiraiya-gate-stage--entering {
+  animation: npJiraiyaGateFadeIn var(--gate-enter-ms, 520ms) ease-out forwards;
+}
+
+.np-jiraiya-gate-stage--open-sequence {
+  animation: npJiraiyaGateStageSequence 2880ms linear forwards;
+}
+
+.np-jiraiya-gate-stage--aborted-closed,
+.np-jiraiya-gate-stage--aborted-open {
+  animation: npJiraiyaGateAbortFade 240ms cubic-bezier(0.32, 0, 0.18, 1) forwards;
+}
+
+.np-jiraiya-gate-light-spill {
+  position: absolute;
+  top: var(--jiraiya-header-bottom, 0px);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  opacity: 0;
+  background:
+    radial-gradient(
+      ellipse 52% 72% at 50% 42%,
+      rgba(255, 248, 218, 0.56) 0%,
+      rgba(252, 214, 108, 0.28) 38%,
+      rgba(245, 174, 48, 0.10) 68%,
+      transparent 100%
+    );
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 12%, #000 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 12%, #000 100%);
+  will-change: transform, opacity;
+}
+
+.np-jiraiya-gate-stage--open-sequence .np-jiraiya-gate-light-spill {
+  animation: npJiraiyaGateLightSpillSequence 2880ms ease-out forwards;
+}
+
+.np-jiraiya-gate-aura-rim {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 72px rgba(163, 230, 53, 0.34),
+    inset 0 0 28px rgba(254, 240, 138, 0.36);
+  will-change: opacity;
+}
+
+.np-jiraiya-gate-stage--entering .np-jiraiya-gate-aura-rim {
+  animation: npJiraiyaGateAuraRimEnter var(--gate-enter-ms, 620ms) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.np-jiraiya-gate-stage--open-sequence .np-jiraiya-gate-aura-rim {
+  animation: npJiraiyaGateAuraRimSequence 2880ms ease-out forwards;
+}
+
+.np-jiraiya-gate-door {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50.3%;
+  overflow: hidden;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  background: linear-gradient(180deg, #6e5624 0%, #4b3b18 50%, #302711 100%);
+  will-change: transform;
+}
+
+.np-jiraiya-gate-door--left {
+  left: 0;
+  transform-origin: left center;
+}
+
+.np-jiraiya-gate-door--right {
+  right: 0;
+  transform-origin: right center;
+}
+
+.np-jiraiya-gate-stage--entering .np-jiraiya-gate-door {
+  animation: npJiraiyaGateDoorEnter var(--gate-enter-ms, 620ms) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.np-jiraiya-gate-stage--open-sequence .np-jiraiya-gate-door--left {
+  animation: npJiraiyaGateDoorLeftSequence 2880ms linear forwards;
+}
+
+.np-jiraiya-gate-stage--open-sequence .np-jiraiya-gate-door--right {
+  animation: npJiraiyaGateDoorRightSequence 2880ms linear forwards;
+}
+
+.np-jiraiya-gate-stage--aborted-open .np-jiraiya-gate-door--left {
+  transform: perspective(1800px) translate3d(0, 0, 0) rotateY(-82deg);
+}
+
+.np-jiraiya-gate-stage--aborted-open .np-jiraiya-gate-door--right {
+  transform: perspective(1800px) translate3d(0, 0, 0) rotateY(82deg);
+}
+
+.np-jiraiya-gate-door-shade {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+}
+
+.np-jiraiya-gate-door-shade--left {
+  background: linear-gradient(90deg, rgba(44, 34, 12, 0.06) 0%, rgba(36, 28, 10, 0.32) 100%);
+}
+
+.np-jiraiya-gate-door-shade--right {
+  background: linear-gradient(270deg, rgba(44, 34, 12, 0.06) 0%, rgba(36, 28, 10, 0.32) 100%);
+}
+
+.np-jiraiya-gate-stage--open-sequence .np-jiraiya-gate-door-shade {
+  animation: npJiraiyaGateShadeSequence 2880ms ease-out forwards;
+}
+
+.np-jiraiya-gate-stage--aborted-open .np-jiraiya-gate-door-shade {
+  opacity: 0.28;
+}
+
+.np-jiraiya-gate-door-bevel {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 16px;
+  opacity: 0.18;
+  pointer-events: none;
+  will-change: opacity;
+}
+
+.np-jiraiya-gate-door-bevel--left {
+  right: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(245, 188, 66, 0.48) 42%,
+    rgba(254, 243, 186, 0.94) 88%,
+    rgba(255, 254, 245, 0.99) 100%
+  );
+}
+
+.np-jiraiya-gate-door-bevel--right {
+  left: 0;
+  background: linear-gradient(
+    270deg,
+    transparent 0%,
+    rgba(245, 188, 66, 0.48) 42%,
+    rgba(254, 243, 186, 0.94) 88%,
+    rgba(255, 254, 245, 0.99) 100%
+  );
+}
+
+.np-jiraiya-gate-stage--open-sequence .np-jiraiya-gate-door-bevel {
+  animation: npJiraiyaGateBevelSequence 2880ms ease-out forwards;
+}
+
+.np-jiraiya-gate-stage--aborted-open .np-jiraiya-gate-door-bevel {
+  opacity: 0.68;
+}
+
+.np-jiraiya-gate-seam {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 24px;
+  opacity: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(245, 179, 52, 0.44) 20%,
+    rgba(254, 236, 148, 0.94) 44%,
+    rgba(255, 255, 248, 1) 50%,
+    rgba(254, 236, 148, 0.94) 56%,
+    rgba(245, 179, 52, 0.44) 80%,
+    transparent 100%
+  );
+  will-change: transform, opacity;
+}
+
+.np-jiraiya-gate-stage--entering .np-jiraiya-gate-seam {
+  animation: npJiraiyaGateSeamIgnite var(--gate-enter-ms, 620ms) cubic-bezier(0.22, 0.68, 0.24, 1) forwards;
+}
+
+.np-jiraiya-gate-stage--open-sequence .np-jiraiya-gate-seam {
+  animation: npJiraiyaGateSeamBurst 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.np-jiraiya-gate-seal-wrap {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: clamp(148px, 38vw, 290px);
+  height: clamp(148px, 38vw, 290px);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.np-jiraiya-gate-seal-aura {
+  position: absolute;
+  inset: -24%;
+  border-radius: 9999px;
+  border: 2px solid rgba(190, 242, 100, 0.62);
+  background: radial-gradient(
+    circle,
+    transparent 52%,
+    rgba(250, 204, 21, 0.28) 70%,
+    rgba(163, 230, 53, 0.36) 84%,
+    transparent 100%
+  );
+  box-shadow:
+    0 0 36px rgba(163, 230, 53, 0.45),
+    inset 0 0 24px rgba(254, 240, 138, 0.38);
+  will-change: transform, opacity;
+}
+
+.np-jiraiya-gate-stage--entering .np-jiraiya-gate-seal-aura {
+  animation: npJiraiyaGateSealAuraPulse var(--gate-enter-ms, 620ms) cubic-bezier(0.22, 0.68, 0.24, 1) forwards;
+}
+
+.np-jiraiya-gate-seal-glow {
+  position: absolute;
+  inset: -16%;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    rgba(255, 253, 224, 0.78) 0%,
+    rgba(250, 204, 21, 0.48) 38%,
+    rgba(132, 204, 22, 0.30) 64%,
+    transparent 80%
+  );
+}
+
+.np-jiraiya-gate-seal-img {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.np-jiraiya-gate-stage--entering .np-jiraiya-gate-seal-wrap {
+  animation: npJiraiyaGateSealEnter var(--gate-enter-ms, 620ms) cubic-bezier(0.22, 0.68, 0.24, 1) forwards;
+}
+
+.np-jiraiya-gate-stage--open-sequence .np-jiraiya-gate-seal-wrap {
+  animation: npJiraiyaGateSealUnlock 560ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* ==========================================================================
+   HEAVEN'S GATE OPENING GLOW VEIL, CATHEDRAL GOD-RAYS & DRIFTING FEATHERS
+   Sits at z-[60] behind the z-[61] 3D doors so parting doors physically reveal
+   the warm ivory-gold heavenly light, which then slowly dissolves into the shop.
+   Screen blend lives directly on root fixed elements (zero isolated black quads!).
+   ========================================================================== */
+
+@keyframes npJiraiyaHeavenGlowVeil {
+  0% {
+    opacity: 0;
+  }
+  14% {
+    opacity: 0.36;
+  }
+  32% {
+    opacity: 0.38;
+  }
+  54% {
+    opacity: 0.24;
+  }
+  76% {
+    opacity: 0.09;
+  }
+  92% {
+    opacity: 0.02;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes npJiraiyaHeavenPortalCore {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale3d(0.45, 0.78, 1);
+  }
+  18% {
+    opacity: 0.46;
+    transform: translate3d(0, 0, 0) scale3d(0.92, 0.98, 1);
+  }
+  38% {
+    opacity: 0.42;
+    transform: translate3d(0, 0, 0) scale3d(1.06, 1.03, 1);
+  }
+  66% {
+    opacity: 0.16;
+    transform: translate3d(0, 0, 0) scale3d(1.16, 1.07, 1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale3d(1.24, 1.1, 1);
+  }
+}
+
+@keyframes npJiraiyaHeavenSunbeams {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale3d(0.92, 0.96, 1) rotate(-2.5deg);
+  }
+  16% {
+    opacity: 0.44;
+    transform: translate3d(0, -2px, 0) scale3d(0.99, 1, 1) rotate(-0.8deg);
+  }
+  42% {
+    opacity: 0.48;
+    transform: translate3d(0, 2px, 0) scale3d(1.03, 1.02, 1) rotate(1.1deg);
+  }
+  72% {
+    opacity: 0.20;
+    transform: translate3d(0, 6px, 0) scale3d(1.06, 1.04, 1) rotate(2.4deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale3d(1.09, 1.05, 1) rotate(3.2deg);
+  }
+}
+
+@keyframes npJiraiyaHeavenLightRays {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -12px, 0) scale3d(1.05, 1.03, 1);
+  }
+  16% {
+    opacity: 0.56;
+    transform: translate3d(0, -3px, 0) scale3d(1.02, 1.015, 1);
+  }
+  42% {
+    opacity: 0.60;
+    transform: translate3d(0, 2px, 0) scale3d(1, 1, 1);
+  }
+  68% {
+    opacity: 0.32;
+    transform: translate3d(0, 8px, 0) scale3d(1.015, 1.015, 1);
+  }
+  86% {
+    opacity: 0.10;
+    transform: translate3d(0, 12px, 0) scale3d(1.025, 1.025, 1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0) scale3d(1.035, 1.035, 1);
+  }
+}
+
+@keyframes npJiraiyaHeavenDoorBloom {
+  0% {
+    opacity: 0;
+    transform: scale3d(0.68, 0.9, 1);
+  }
+  18% {
+    opacity: 0.34;
+    transform: scale3d(1.04, 1.02, 1);
+  }
+  52% {
+    opacity: 0.14;
+    transform: scale3d(1.16, 1.06, 1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale3d(1.26, 1.1, 1);
+  }
+}
+
+@keyframes npJiraiyaHeavenFeatherFloat {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -24px, 0) rotate(var(--hf-rot, -18deg)) scale(var(--hf-scale, 0.9));
+  }
+  18% {
+    opacity: 0.88;
+  }
+  54% {
+    opacity: 0.72;
+    transform: translate3d(var(--hf-drift-x, 20px), 150px, 0) rotate(calc(var(--hf-rot, -18deg) * -0.7)) scale(var(--hf-scale, 0.9));
+  }
+  82% {
+    opacity: 0.24;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(calc(var(--hf-drift-x, 20px) * -0.55), 310px, 0) rotate(calc(var(--hf-rot, -18deg) * 1.15)) scale(calc(var(--hf-scale, 0.9) * 0.86));
+  }
+}
+
+@keyframes npJiraiyaHeavenLightAbort {
+  0% {
+    opacity: 0.45;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Screen-blended warm golden atmospheric glow strictly below sticky header (ZERO milky fog or header washout!) */
+.np-jiraiya-heaven-glow-veil {
+  opacity: 0;
+  mix-blend-mode: screen;
+  background:
+    radial-gradient(
+      ellipse 72% 62% at 50% 24%,
+      rgba(255, 246, 206, 0.56) 0%,
+      rgba(252, 214, 108, 0.34) 38%,
+      rgba(245, 174, 48, 0.14) 68%,
+      transparent 100%
+    );
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.45) 0%, #000 10%, #000 76%, transparent 100%);
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.45) 0%, #000 10%, #000 76%, transparent 100%);
+  will-change: opacity;
+}
+
+.np-jiraiya-heaven-glow-veil--glowing {
+  animation: npJiraiyaHeavenGlowVeil 3460ms cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+}
+
+.np-jiraiya-heaven-glow-veil--aborting {
+  animation: npJiraiyaHeavenLightAbort 240ms ease-out forwards;
+}
+
+.np-jiraiya-heaven-portal-core {
+  opacity: 0;
+  mix-blend-mode: screen;
+  transform-origin: 50% 42%;
+  background:
+    radial-gradient(
+      ellipse 44% 58% at 50% 42%,
+      rgba(255, 248, 216, 0.64) 0%,
+      rgba(252, 211, 77, 0.38) 38%,
+      rgba(234, 158, 36, 0.14) 66%,
+      transparent 96%
+    );
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.35) 0%, #000 12%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.35) 0%, #000 12%, #000 84%, transparent 100%);
+  will-change: transform, opacity;
+}
+
+.np-jiraiya-heaven-portal-core--glowing {
+  animation: npJiraiyaHeavenPortalCore 3200ms cubic-bezier(0.18, 0.72, 0.3, 1) forwards;
+}
+
+.np-jiraiya-heaven-portal-core--aborting {
+  animation: npJiraiyaHeavenLightAbort 240ms ease-out forwards;
+}
+
+.np-jiraiya-heaven-light-rays {
+  opacity: 0;
+  mix-blend-mode: screen;
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.55) 0%, #000 10%, #000 72%, transparent 100%);
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.55) 0%, #000 10%, #000 72%, transparent 100%);
+  will-change: transform, opacity;
+}
+
+.np-jiraiya-heaven-light-rays--glowing {
+  animation: npJiraiyaHeavenLightRays 3620ms cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+}
+
+.np-jiraiya-heaven-light-rays--aborting {
+  animation: npJiraiyaHeavenLightAbort 240ms ease-out forwards;
+}
+
+.np-jiraiya-heaven-light-rays-img {
+  filter: brightness(0.92) saturate(1.22) sepia(0.22);
+}
+
+/* Apex placed well above viewport (50% -26%) so golden sunbeams stream naturally from above with ZERO visible pinch-vertex */
+.np-jiraiya-heaven-sunbeams {
+  opacity: 0;
+  mix-blend-mode: screen;
+  transform-origin: 50% -26%;
+  background: conic-gradient(
+    from 152deg at 50% -26%,
+    transparent 0deg,
+    rgba(253, 224, 132, 0.22) 6deg,
+    transparent 12deg,
+    rgba(255, 246, 206, 0.34) 19deg,
+    rgba(248, 192, 72, 0.18) 24deg,
+    transparent 28deg,
+    rgba(255, 249, 222, 0.38) 33deg,
+    rgba(253, 214, 108, 0.20) 38deg,
+    transparent 43deg,
+    rgba(255, 244, 198, 0.30) 48deg,
+    transparent 54deg,
+    rgba(248, 192, 72, 0.18) 59deg,
+    transparent 66deg,
+    transparent 360deg
+  );
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.5) 0%, #000 10%, rgba(0, 0, 0, 0.55) 68%, transparent 100%);
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.5) 0%, #000 10%, rgba(0, 0, 0, 0.55) 68%, transparent 100%);
+  will-change: transform, opacity;
+}
+
+.np-jiraiya-heaven-sunbeams--glowing {
+  animation: npJiraiyaHeavenSunbeams 3620ms cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+}
+
+.np-jiraiya-heaven-sunbeams--aborting {
+  animation: npJiraiyaHeavenLightAbort 240ms ease-out forwards;
+}
+
+.np-jiraiya-heaven-feathers--aborting {
+  animation: npJiraiyaHeavenLightAbort 240ms ease-out forwards;
+}
+
+.np-jiraiya-heaven-feather {
+  position: absolute;
+  width: 26px;
+  height: 11px;
+  opacity: 0;
+  border-radius: 90% 10% 85% 15% / 70% 30% 70% 30%;
+  background: linear-gradient(
+    112deg,
+    rgba(255, 255, 246, 0.96) 0%,
+    rgba(254, 243, 199, 0.92) 44%,
+    rgba(253, 224, 128, 0.62) 78%,
+    rgba(255, 253, 232, 0.1) 100%
+  );
+  box-shadow:
+    0 0 12px rgba(255, 250, 214, 0.78),
+    0 0 24px rgba(250, 204, 21, 0.38);
+  will-change: transform, opacity;
+}
+
+.np-jiraiya-heaven-feather::after {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: 50%;
+  width: 28px;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(255, 255, 245, 0.92), rgba(254, 240, 138, 0.35), transparent);
+  transform: translateY(-50%) rotate(-4deg);
+}
+
+.np-jiraiya-heaven-feathers--glowing .np-jiraiya-heaven-feather {
+  animation: npJiraiyaHeavenFeatherFloat var(--hf-dur, 3100ms) cubic-bezier(0.32, 0.08, 0.28, 1) var(--hf-delay, 180ms) forwards;
+}
+
+.np-jiraiya-heaven-door-bloom {
+  opacity: 0;
+  mix-blend-mode: screen;
+  background: radial-gradient(
+    ellipse 52% 66% at 50% 38%,
+    rgba(255, 248, 214, 0.56) 0%,
+    rgba(252, 214, 102, 0.28) 38%,
+    rgba(245, 174, 48, 0.10) 68%,
+    transparent 90%
+  );
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 10%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 10%, #000 84%, transparent 100%);
+  will-change: transform, opacity;
+  animation: npJiraiyaHeavenDoorBloom 1540ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* ==========================================================================
+   Scoped Full-Shop Jiraiya Mount Myoboku Gold-Sage Takeover (100% Readable)
+   ========================================================================== */
+
+#np-app-shell.np-jiraiya-active {
+  background-color: #1e2a13;
+}
+
+/* Instant zero-lag transparent main background behind the opaque closed Heaven Door (zero white or decor fade-out flash!) */
+#np-app-shell.np-jiraiya-active > main {
+  background-color: transparent !important;
+  background-image: none !important;
+  transition: none !important;
+}
+
+/* Identical, zero-transition, zero-backdrop-filter settled header both during AND after door open (ZERO pop-in, ZERO blur flicker, ZERO webkit blur leak!) */
+#np-app-shell.np-jiraiya-active > header {
+  background-color: #151b0b !important;
+  background-image: linear-gradient(180deg, rgba(21, 27, 11, 0.97) 0%, rgba(33, 40, 15, 0.94) 100%) !important;
+  border-color: rgba(250, 204, 21, 0.38) !important;
+  color: #fefce8 !important;
+  box-shadow: 0 6px 22px -10px rgba(163, 230, 53, 0.36) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  transition: none !important;
+}
+
+#np-app-shell.np-jiraiya-active.np-jiraiya-door-active > header *,
+#np-app-shell.np-world-surface-immediate > header,
+#np-app-shell.np-world-surface-immediate > header * {
+  transition: none !important;
+}
+
+#np-app-shell.np-jiraiya-active > header input[type="search"],
+#np-app-shell.np-jiraiya-active > header input[type="text"] {
+  background-color: rgba(20, 25, 10, 0.80) !important;
+  border-color: rgba(250, 204, 21, 0.42) !important;
+  color: #fefce8 !important;
+}
+
+#np-app-shell.np-jiraiya-active > header input::placeholder {
+  color: rgba(217, 249, 157, 0.65) !important;
+}
+
+#np-app-shell.np-jiraiya-active [data-testid="cust-zoom-controls"] {
+  background-color: rgba(24, 30, 12, 0.86) !important;
+  border-color: rgba(250, 204, 21, 0.5) !important;
+}
+
+#np-app-shell.np-jiraiya-active [data-testid="cust-zoom-controls"] button:not([data-grid-col-btn="4"]) {
+  color: rgba(254, 249, 195, 0.88) !important;
+}
+
+#np-app-shell.np-jiraiya-active [data-testid="cust-zoom-controls"] button:not([data-grid-col-btn="4"]):hover {
+  color: #ffffff !important;
+}
+
+/* Sacred Mount Myoboku 油 Sage Halo spinning endlessly inside the active 4-column box (hidden when Heaven Door is active!) */
+@keyframes npJiraiyaBoxHaloSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+#np-app-shell.np-jiraiya-active [data-grid-col-btn="4"] {
+  position: relative;
+  overflow: hidden;
+  background-color: #365314 !important;
+  background-image: radial-gradient(
+    circle,
+    rgba(24, 30, 10, 0.22) 0%,
+    rgba(101, 163, 13, 0.34) 64%,
+    rgba(234, 179, 8, 0.72) 100%
+  ) !important;
+  color: #ffffff !important;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.96);
+  box-shadow: 0 0 0 1px rgba(254, 240, 138, 0.8), 0 0 14px rgba(163, 230, 53, 0.72);
+}
+
+#np-app-shell.np-jiraiya-active [data-grid-col-btn="4"] > span {
+  position: relative;
+  z-index: 2;
+}
+
+#np-app-shell.np-jiraiya-active [data-grid-col-btn="4"]::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  z-index: 1;
+  pointer-events: none;
+  background-image: url('/assets/category-png/jiraiya/world/sage-halo.webp?v=20261223b');
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: 0.96;
+  transition: opacity 380ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: npJiraiyaBoxHaloSpin 5.5s linear infinite;
+  will-change: transform, opacity;
+}
+
+#np-app-shell.np-jiraiya-active.np-jiraiya-door-active [data-grid-col-btn="4"]::before,
+#np-app-shell.np-jiraiya-door-active [data-grid-col-btn="4"]::before {
+  opacity: 0 !important;
+}
+
+#np-app-shell.np-jiraiya-active [data-grid-col-btn="4"]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1.5px rgba(254, 240, 138, 0.92), inset 0 0 12px rgba(163, 230, 53, 0.72);
+  animation: npJiraiyaBtnHaloPulse 2.2s ease-in-out infinite;
+  will-change: opacity;
+}
+
+/* Deep olive-bronze translucent product cards (zero per-card backdrop-filter + layout containment for silky 60fps!) */
+#np-app-shell.np-jiraiya-active [data-product-card-id] {
+  contain: layout style;
+  touch-action: manipulation;
+  background-color: rgba(19, 23, 10, 0.84) !important;
+  border-color: rgba(250, 204, 21, 0.36) !important;
+  box-shadow:
+    0 10px 24px -12px rgba(0, 0, 0, 0.8),
+    inset 0 1px 0 rgba(254, 249, 195, 0.14) !important;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease;
+}
+
+#np-app-shell.np-jiraiya-active [data-product-card-id]:hover {
+  background-color: rgba(28, 34, 14, 0.92) !important;
+  border-color: rgba(190, 242, 100, 0.72) !important;
+  box-shadow:
+    0 14px 30px -10px rgba(163, 230, 53, 0.48),
+    inset 0 1px 0 rgba(254, 249, 195, 0.24) !important;
+}
+
+#np-app-shell.np-jiraiya-active [data-product-card-id]:active {
+  transform: translate3d(0, 1px, 0) scale3d(0.985, 0.985, 1);
+  border-color: rgba(254, 240, 138, 0.86) !important;
+}
+
+#np-app-shell.np-jiraiya-active .np-subcat-slider {
+  background: linear-gradient(90deg, #84cc16, #facc15) !important;
+}
+
+#np-app-shell.np-jiraiya-active button[data-active-sub="true"] {
+  background: linear-gradient(135deg, #ca8a04 0%, #4d7c0f 100%) !important;
+  border-color: rgba(254, 240, 138, 0.8) !important;
+  color: #ffffff !important;
+  box-shadow: 0 4px 16px -4px rgba(163, 230, 53, 0.62) !important;
+}
+
+#np-app-shell.np-jiraiya-active [data-prevent-subcat-swipe="true"] button:not([data-active-sub="true"]) {
+  background-color: rgba(21, 26, 11, 0.85) !important;
+  border-color: rgba(250, 204, 21, 0.34) !important;
+  color: #fef9c3 !important;
+}
+
+#np-app-shell.np-jiraiya-active [data-prevent-subcat-swipe="true"] button:not([data-active-sub="true"]):hover {
+  background-color: rgba(41, 50, 18, 0.92) !important;
+  border-color: rgba(190, 242, 100, 0.62) !important;
+  color: #ffffff !important;
+}
+
+#np-app-shell.np-jiraiya-active ::-webkit-scrollbar-thumb {
+  background: rgba(163, 230, 53, 0.58);
+}
+
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-gather-ring,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-gather-core,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-btn-halo,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-inhale,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-wobble,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-settle-bob,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-card-float,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-card-float::after,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-card-bob,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-clip-spread,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-clip-close,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-layer-in,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-layer-out,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-heaven-flash,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-blast-rays,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-wave,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-wave-retract,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-halo-anchor,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-halo-ring,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-toad-launch,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-stamp-pill,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-sky-drift,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-sunbeam-halo,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-ambient-halo,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-toad-ambient,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-edge-shimmer,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-mist-band,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-plume-wrap--left,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-plume-wrap--right,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-plume-front-left,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-plume-back-left,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-plume-front-right,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-plume-back-right,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-gate-stage,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-gate-light-spill,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-gate-aura-rim,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-gate-door,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-gate-door-shade,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-gate-door-bevel,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-gate-seam,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-gate-seal-wrap,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-gate-seal-aura,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-heaven-glow-veil,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-heaven-portal-core,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-heaven-light-rays,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-heaven-sunbeams,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-heaven-feather,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-jiraiya-heaven-door-bloom,
+:is(html.np-no-animations, html.np-no-anim-transitions) #np-app-shell.np-jiraiya-active [data-grid-col-btn="4"],
+:is(html.np-no-animations, html.np-no-anim-transitions) #np-app-shell.np-jiraiya-active [data-grid-col-btn="4"]::before,
+:is(html.np-no-animations, html.np-no-anim-transitions) #np-app-shell.np-jiraiya-active [data-grid-col-btn="4"]::after {
+  animation: none !important;
+  will-change: auto !important;
+}
+

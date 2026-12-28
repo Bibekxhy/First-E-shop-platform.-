@@ -1,0 +1,1125 @@
+/* ============================================================================
+   HINATA HYUGA — "SAKURA & GOLD EMBRACE" WORLD ANIMATION & ROSE-GOLD LOBBY
+   ============================================================================ */
+
+@keyframes npHinataCurtainLeft {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+    opacity: 0.72;
+  }
+  12% {
+    opacity: 0.96;
+  }
+  100% {
+    transform: translate3d(0%, 0, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes npHinataCurtainRight {
+  0% {
+    transform: translate3d(100%, 0, 0);
+    opacity: 0.72;
+  }
+  12% {
+    opacity: 0.96;
+  }
+  100% {
+    transform: translate3d(0%, 0, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes npHinataCenterSeam {
+  0%, 55% {
+    opacity: 0;
+    transform: translate3d(-50%, 0, 0) scaleX(0.4);
+  }
+  84% {
+    opacity: 0.86;
+    transform: translate3d(-50%, 0, 0) scaleX(1.1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scaleX(2.4);
+  }
+}
+
+@keyframes npHinataCrestLaunch {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale(0.28) rotate(0deg);
+  }
+  14% {
+    opacity: 1;
+    transform: translate3d(-50%, -50%, 0) scale(0.95) rotate(110deg);
+  }
+  78% {
+    opacity: 0.96;
+    transform: translate3d(
+      calc(-50% + var(--hinata-shift-x, 0px)),
+      calc(-50% + var(--hinata-shift-y, 240px)),
+      0
+    ) scale(1.38) rotate(460deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(
+      calc(-50% + var(--hinata-shift-x, 0px)),
+      calc(-50% + var(--hinata-shift-y, 240px)),
+      0
+    ) scale(1.92) rotate(600deg);
+  }
+}
+
+@keyframes npHinataClashFlash {
+  0% {
+    opacity: 0;
+  }
+  14% {
+    opacity: 0.92;
+  }
+  42% {
+    opacity: 0.32;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes npHinataWaveExpand {
+  0% {
+    opacity: 0.95;
+    transform: translate3d(-50%, -50%, 0) scale3d(0.24, 0.24, 1);
+  }
+  70% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale3d(var(--hinata-wave-scale, 7.6), var(--hinata-wave-scale, 7.6), 1);
+  }
+}
+
+@keyframes npHinataWaveRetract {
+  0% {
+    opacity: 0.72;
+    transform: translate3d(-50%, -50%, 0) scale3d(var(--hinata-wave-scale, 7.6), var(--hinata-wave-scale, 7.6), 1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale3d(0.2, 0.2, 1);
+  }
+}
+
+@keyframes npHinataClipSpread {
+  0% {
+    opacity: 0;
+    transform: scale3d(1.06, 1.06, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: scale3d(1, 1, 1);
+  }
+}
+
+@keyframes npHinataClipClose {
+  0% {
+    opacity: 1;
+    transform: scale3d(1, 1, 1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale3d(0.96, 0.96, 1);
+  }
+}
+
+@keyframes npHinataLayerIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes npHinataLayerOut {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes npHinataEmbraceCrest {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale(0.45) rotate(0deg);
+  }
+  9% {
+    opacity: 0.92;
+    transform: translate3d(-50%, -50%, 0) scale(1.1) rotate(36deg);
+  }
+  18% {
+    opacity: 0.76;
+    transform: translate3d(-50%, -50%, 0) scale(1.0) rotate(68deg);
+  }
+  84% {
+    opacity: 0.68;
+    transform: translate3d(-50%, -50%, 0) scale(1.08) rotate(240deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale(1.32) rotate(300deg);
+  }
+}
+
+@keyframes npHinataEmbraceShow {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 26px, 0) scale3d(0.66, 0.66, 1);
+  }
+  10% {
+    opacity: 1;
+    transform: translate3d(0, -6px, 0) scale3d(1.05, 1.05, 1);
+  }
+  18% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+  52% {
+    opacity: 1;
+    transform: translate3d(0, -8px, 0) scale3d(1.025, 1.025, 1) rotate(0.9deg);
+  }
+  84% {
+    opacity: 0.96;
+    transform: translate3d(0, -3px, 0) scale3d(1.01, 1.01, 1) rotate(-0.7deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -24px, 0) scale3d(0.94, 0.94, 1);
+  }
+}
+
+@keyframes npHinataClashPulse {
+  0% {
+    transform: translate3d(0, 0, 0) scale3d(0.988, 0.988, 1) rotate(0deg);
+  }
+  12% {
+    transform: translate3d(-6px, 4px, 0) scale3d(1.026, 1.026, 1) rotate(-0.55deg);
+  }
+  26% {
+    transform: translate3d(6px, -5px, 0) scale3d(1.018, 1.018, 1) rotate(0.48deg);
+  }
+  42% {
+    transform: translate3d(-4px, 3px, 0) scale3d(1.01, 1.01, 1) rotate(-0.28deg);
+  }
+  58% {
+    transform: translate3d(3px, -2px, 0) scale3d(1.014, 1.014, 1) rotate(0.22deg);
+  }
+  76% {
+    transform: translate3d(-1.5px, 1px, 0) scale3d(1.004, 1.004, 1) rotate(-0.08deg);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1) rotate(0deg);
+  }
+}
+
+@keyframes npHinataCardShimmer {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  40% {
+    transform: translate3d(0, -6px, 0) scale(1.022);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes npHinataSkyDrift {
+  0% {
+    transform: scale(1.04) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.08) translate3d(-1.1%, -0.8%, 0);
+  }
+  100% {
+    transform: scale(1.04) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes npHinataAmbientCrest {
+  0% {
+    transform: translate3d(-50%, -50%, 0) rotate(0deg) scale(1);
+  }
+  50% {
+    transform: translate3d(-50%, -50%, 0) rotate(180deg) scale(1.05);
+  }
+  100% {
+    transform: translate3d(-50%, -50%, 0) rotate(360deg) scale(1);
+  }
+}
+
+@keyframes npHinataEdgeShimmer {
+  0%, 100% {
+    opacity: 0.56;
+  }
+  50% {
+    opacity: 0.92;
+  }
+}
+
+@keyframes npHinataMistDrift {
+  0%, 100% {
+    transform: translate3d(-3%, 0, 0);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translate3d(3%, -6px, 0);
+    opacity: 0.88;
+  }
+}
+
+@keyframes npHinataBtnCrestPulse {
+  0%, 100% {
+    opacity: 0.6;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Split-Screen Approach Curtains */
+.np-hinata-curtain-left,
+.np-hinata-curtain-right {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50.5%;
+  overflow: hidden;
+  will-change: transform, opacity;
+}
+
+.np-hinata-curtain-left {
+  left: 0;
+  animation: npHinataCurtainLeft var(--hinata-approach-ms, 1700ms) cubic-bezier(0.22, 0.82, 0.36, 1) forwards;
+}
+
+.np-hinata-curtain-right {
+  right: 0;
+  animation: npHinataCurtainRight var(--hinata-approach-ms, 1700ms) cubic-bezier(0.22, 0.82, 0.36, 1) forwards;
+}
+
+.np-hinata-curtain-edge-pink {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 44px;
+  background: linear-gradient(90deg, transparent 0%, rgba(244, 114, 182, 0.55) 72%, rgba(255, 241, 248, 0.96) 100%);
+}
+
+.np-hinata-curtain-edge-gold {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 44px;
+  background: linear-gradient(270deg, transparent 0%, rgba(251, 191, 36, 0.58) 72%, rgba(255, 251, 235, 0.96) 100%);
+}
+
+/* Act I Grounded Twilight Runway & Directional Speed-Sheen Depth */
+.np-hinata-speed-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.48;
+  will-change: transform, opacity;
+}
+
+.np-hinata-speed-sheen--pink {
+  background: repeating-linear-gradient(
+    0deg,
+    transparent 0px,
+    transparent 28px,
+    rgba(255, 235, 246, 0.14) 29px,
+    transparent 32px,
+    transparent 74px,
+    rgba(244, 114, 182, 0.16) 76px,
+    transparent 79px
+  );
+  animation: npHinataSpeedSheenLeft var(--hinata-approach-ms, 1700ms) linear forwards;
+}
+
+.np-hinata-speed-sheen--gold {
+  background: repeating-linear-gradient(
+    0deg,
+    transparent 0px,
+    transparent 34px,
+    rgba(255, 251, 235, 0.15) 35px,
+    transparent 38px,
+    transparent 82px,
+    rgba(251, 191, 36, 0.16) 84px,
+    transparent 87px
+  );
+  animation: npHinataSpeedSheenRight var(--hinata-approach-ms, 1700ms) linear forwards;
+}
+
+.np-hinata-runway-half {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(50% + min(18.5vw, 172px));
+  bottom: 0;
+  pointer-events: none;
+}
+
+.np-hinata-runway-half--pink {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 228, 242, 0.42) 0%,
+      rgba(219, 39, 119, 0.28) 12%,
+      rgba(48, 14, 42, 0.72) 52%,
+      rgba(20, 7, 22, 0.94) 100%
+    );
+}
+
+.np-hinata-runway-half--gold {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(254, 243, 199, 0.44) 0%,
+      rgba(217, 119, 6, 0.28) 12%,
+      rgba(56, 26, 14, 0.72) 52%,
+      rgba(24, 12, 8, 0.94) 100%
+    );
+}
+
+.np-hinata-runway-horizon {
+  position: absolute;
+  left: -8%;
+  right: -8%;
+  top: calc(50% + min(18.5vw, 172px) - 22px);
+  height: 44px;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 62% 50% at 50% 50%,
+    rgba(255, 250, 246, 0.88) 0%,
+    rgba(249, 168, 212, 0.45) 36%,
+    rgba(251, 191, 36, 0.34) 64%,
+    transparent 100%
+  );
+  animation: npHinataRunwayHorizon var(--hinata-approach-ms, 1700ms) ease-in forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes npHinataSpeedSheenLeft {
+  0% {
+    opacity: 0.2;
+    transform: translate3d(-12%, 0, 0) scaleX(1.1);
+  }
+  100% {
+    opacity: 0.65;
+    transform: translate3d(14%, 0, 0) scaleX(1.25);
+  }
+}
+
+@keyframes npHinataSpeedSheenRight {
+  0% {
+    opacity: 0.2;
+    transform: translate3d(12%, 0, 0) scaleX(1.1);
+  }
+  100% {
+    opacity: 0.65;
+    transform: translate3d(-14%, 0, 0) scaleX(1.25);
+  }
+}
+
+@keyframes npHinataRunwayHorizon {
+  0% {
+    opacity: 0.42;
+    transform: translate3d(0, 6px, 0) scaleX(0.92);
+  }
+  75% {
+    opacity: 0.78;
+    transform: translate3d(0, -2px, 0) scaleX(1.04);
+  }
+  100% {
+    opacity: 0.96;
+    transform: translate3d(0, -8px, 0) scaleX(1.14);
+  }
+}
+
+.np-hinata-center-seam {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 14px;
+  background: linear-gradient(
+    180deg,
+    rgba(244, 114, 182, 0.35) 0%,
+    rgba(255, 252, 248, 0.98) 50%,
+    rgba(251, 191, 36, 0.45) 100%
+  );
+  box-shadow:
+    0 0 28px rgba(244, 114, 182, 0.9),
+    0 0 46px rgba(251, 191, 36, 0.8);
+  animation: npHinataCenterSeam var(--hinata-approach-ms, 1700ms) ease-in forwards;
+  will-change: transform, opacity;
+}
+
+.np-hinata-crest-launch {
+  position: fixed;
+  left: var(--hinata-ox, 50%);
+  top: var(--hinata-oy, 88px);
+  filter: drop-shadow(0 0 18px rgba(244, 114, 182, 0.92)) drop-shadow(0 0 28px rgba(251, 191, 36, 0.8));
+  animation: npHinataCrestLaunch var(--hinata-approach-ms, 1700ms) cubic-bezier(0.28, 0.72, 0.32, 1) forwards;
+  will-change: transform, opacity;
+}
+
+/* Clash & Center Embrace Stage */
+.np-hinata-clash-flash {
+  background: radial-gradient(
+    circle at 50% 46%,
+    rgba(255, 252, 248, 0.98) 0%,
+    rgba(251, 207, 232, 0.84) 26%,
+    rgba(253, 224, 71, 0.56) 54%,
+    transparent 82%
+  );
+  animation: npHinataClashFlash 760ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: opacity;
+}
+
+.np-hinata-wave {
+  position: fixed;
+  left: 50%;
+  top: 46%;
+  width: 320px;
+  height: 320px;
+  border-radius: 9999px;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.np-hinata-wave--pink {
+  background: radial-gradient(
+    circle,
+    transparent 76%,
+    rgba(236, 72, 153, 0.52) 86%,
+    rgba(244, 114, 182, 0.94) 93%,
+    rgba(255, 241, 242, 0.88) 96%,
+    transparent 100%
+  );
+  animation: npHinataWaveExpand 1050ms cubic-bezier(0.14, 0.84, 0.24, 1) forwards;
+}
+
+.np-hinata-wave--gold {
+  background: radial-gradient(
+    circle,
+    transparent 80%,
+    rgba(245, 158, 11, 0.5) 89%,
+    rgba(251, 191, 36, 0.92) 95%,
+    transparent 100%
+  );
+  opacity: 0;
+  animation: npHinataWaveExpand 1220ms cubic-bezier(0.14, 0.84, 0.24, 1) 80ms both;
+}
+
+.np-hinata-wave--rosegold {
+  background: radial-gradient(
+    circle,
+    transparent 84%,
+    rgba(255, 241, 242, 0.85) 93%,
+    transparent 100%
+  );
+  opacity: 0;
+  animation: npHinataWaveExpand 1380ms cubic-bezier(0.14, 0.84, 0.24, 1) 170ms both;
+}
+
+.np-hinata-wave-retract {
+  position: fixed;
+  left: var(--hinata-ox, 50%);
+  top: var(--hinata-oy, 88px);
+  width: 320px;
+  height: 320px;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    transparent 78%,
+    rgba(244, 114, 182, 0.78) 90%,
+    rgba(251, 191, 36, 0.86) 96%,
+    transparent 100%
+  );
+  animation: npHinataWaveRetract 360ms cubic-bezier(0.55, 0, 0.85, 0.35) forwards;
+  will-change: transform, opacity;
+}
+
+.np-hinata-embrace-crest {
+  position: fixed;
+  left: 50%;
+  top: 46%;
+  animation: npHinataEmbraceCrest 4750ms ease-in-out forwards;
+  will-change: transform, opacity;
+}
+
+.np-hinata-embrace-wrap {
+  animation: npHinataEmbraceShow 4750ms cubic-bezier(0.2, 0.82, 0.26, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.np-hinata-clash-pulse {
+  transform-origin: center 42vh;
+  animation: npHinataClashPulse 640ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
+  will-change: transform;
+}
+
+.np-hinata-card-shimmer {
+  animation: npHinataCardShimmer 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Merged Rose-Gold Lobby Backdrop & Atmosphere */
+.np-hinata-clip-spread {
+  animation: npHinataClipSpread 440ms cubic-bezier(0.16, 0.86, 0.28, 1) forwards;
+  will-change: opacity, transform;
+}
+
+.np-hinata-clip-close {
+  animation: npHinataClipClose 320ms cubic-bezier(0.55, 0, 0.85, 0.35) forwards;
+  will-change: opacity, transform;
+}
+
+.np-hinata-layer-in {
+  animation: npHinataLayerIn 760ms ease-out forwards;
+}
+
+.np-hinata-layer-out {
+  animation: npHinataLayerOut 340ms ease-in forwards;
+}
+
+.np-hinata-sky-drift {
+  animation: npHinataSkyDrift 26s ease-in-out infinite;
+  will-change: transform;
+}
+
+.np-hinata-dual-wash {
+  background:
+    radial-gradient(circle at 18% 35%, rgba(244, 114, 182, 0.22) 0%, transparent 56%),
+    radial-gradient(circle at 82% 35%, rgba(251, 191, 36, 0.20) 0%, transparent 56%);
+}
+
+.np-hinata-ambient-crest {
+  animation: npHinataAmbientCrest 42s linear infinite;
+  will-change: transform;
+}
+
+.np-hinata-edge-shimmer {
+  box-shadow:
+    inset 0 0 64px rgba(244, 114, 182, 0.26),
+    inset 0 0 26px rgba(251, 191, 36, 0.22);
+  animation: npHinataEdgeShimmer 4.4s ease-in-out infinite;
+}
+
+.np-hinata-mist-band {
+  position: absolute;
+  left: -10%;
+  right: -10%;
+  height: 140px;
+  animation: npHinataMistDrift 16s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.np-hinata-mist-band--bottom {
+  bottom: -24px;
+  background: radial-gradient(
+    ellipse at 50% 100%,
+    rgba(244, 114, 182, 0.30) 0%,
+    rgba(251, 191, 36, 0.16) 55%,
+    transparent 82%
+  );
+}
+
+.np-hinata-mist-band--top {
+  top: -40px;
+  height: 118px;
+  animation-direction: reverse;
+  animation-duration: 20s;
+  background: radial-gradient(
+    ellipse at 50% 0%,
+    rgba(251, 191, 36, 0.26) 0%,
+    rgba(244, 114, 182, 0.16) 54%,
+    transparent 78%
+  );
+}
+
+/* ==========================================================================
+   Hinata Live-Motion Chroma-Key Video Stage, Light Rays & Sakura Edge Branches
+   ========================================================================== */
+
+@keyframes npHinataVideoEmbrace {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+  20% {
+    transform: translate3d(0, -4px, 0) scale(var(--hinata-video-embrace-scale, 1.30));
+    opacity: 1;
+  }
+  56% {
+    transform: translate3d(0, 2px, 0) scale(var(--hinata-video-embrace-scale, 1.30));
+    opacity: 1;
+  }
+  86% {
+    transform: translate3d(0, -2px, 0) scale(calc(var(--hinata-video-embrace-scale, 1.30) * 1.015));
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, -8px, 0) scale(calc(var(--hinata-video-embrace-scale, 1.30) * 1.04));
+    opacity: 0;
+  }
+}
+
+@keyframes npHinataLightRaysBloom {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(1.06);
+  }
+  14% {
+    opacity: 0.76;
+    transform: translate3d(0, 0, 0) scale(1.02);
+  }
+  58% {
+    opacity: 0.56;
+    transform: translate3d(0, 2px, 0) scale(1);
+  }
+  100% {
+    opacity: 0.24;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes npHinataLightRaysAmbient {
+  0%, 100% {
+    opacity: 0.20;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    opacity: 0.28;
+    transform: translate3d(0, 3px, 0) scale(1.02);
+  }
+}
+
+@keyframes npHinataBranchSwayLeft {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(3px, 4px, 0) rotate(1.3deg);
+  }
+}
+
+@keyframes npHinataBranchSwayRight {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(-3px, 4px, 0) rotate(-1.3deg);
+  }
+}
+
+@keyframes npHinataVideoApproachPush {
+  0% {
+    transform: translate3d(0, 6px, 0) scale(1.04);
+  }
+  72% {
+    transform: translate3d(0, -4px, 0) scale(1.12);
+  }
+  100% {
+    transform: translate3d(0, -8px, 0) scale(1.18);
+  }
+}
+
+@keyframes npHinataVideoEmbrace {
+  0% {
+    transform: translate3d(0, -8px, 0) scale(1.18);
+    opacity: 1;
+  }
+  16% {
+    transform: translate3d(0, -6px, 0) scale(var(--hinata-video-embrace-scale, 1.44));
+    opacity: 1;
+  }
+  54% {
+    transform: translate3d(0, 0px, 0) scale(calc(var(--hinata-video-embrace-scale, 1.44) * 1.03));
+    opacity: 1;
+  }
+  86% {
+    transform: translate3d(0, -4px, 0) scale(calc(var(--hinata-video-embrace-scale, 1.44) * 1.055));
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, -14px, 0) scale(calc(var(--hinata-video-embrace-scale, 1.44) * 1.09));
+    opacity: 0;
+  }
+}
+
+@keyframes npHinataEmbraceHeartbeat {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale(0.62);
+  }
+  8% {
+    opacity: 0.88;
+    transform: translate3d(-50%, -50%, 0) scale(1.08);
+  }
+  20% {
+    opacity: 0.62;
+    transform: translate3d(-50%, -50%, 0) scale(0.96);
+  }
+  32% {
+    opacity: 0.84;
+    transform: translate3d(-50%, -50%, 0) scale(1.09);
+  }
+  44% {
+    opacity: 0.58;
+    transform: translate3d(-50%, -50%, 0) scale(0.98);
+  }
+  58% {
+    opacity: 0.8;
+    transform: translate3d(-50%, -50%, 0) scale(1.07);
+  }
+  72% {
+    opacity: 0.62;
+    transform: translate3d(-50%, -50%, 0) scale(1.0);
+  }
+  84% {
+    opacity: 0.68;
+    transform: translate3d(-50%, -50%, 0) scale(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale(1.24);
+  }
+}
+
+.np-hinata-embrace-heartbeat {
+  position: fixed;
+  left: 50%;
+  top: 47%;
+  width: min(94vw, 540px);
+  height: min(94vw, 540px);
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    rgba(255, 248, 242, 0.68) 0%,
+    rgba(249, 168, 212, 0.4) 28%,
+    rgba(251, 191, 36, 0.25) 54%,
+    transparent 76%
+  );
+  animation: npHinataEmbraceHeartbeat 4750ms ease-in-out forwards;
+  will-change: transform, opacity;
+}
+
+.np-hinata-video-wrap {
+  --hinata-video-embrace-scale: 1.44;
+  width: 108vw;
+  max-width: 960px;
+  transform: translate3d(0, 0, 0) scale(1.04);
+  transform-origin: center 48%;
+  will-change: transform, opacity;
+}
+
+@media (min-width: 640px) {
+  .np-hinata-video-wrap {
+    --hinata-video-embrace-scale: 1.28;
+    width: min(94vw, 960px);
+  }
+}
+
+.np-hinata-video-wrap--hidden {
+  opacity: 0;
+  transform: translate3d(0, 0, 0) scale(1.04);
+}
+
+.np-hinata-video-wrap--approach {
+  opacity: 1;
+  animation: npHinataVideoApproachPush var(--hinata-approach-ms, 1700ms) cubic-bezier(0.22, 0.62, 0.32, 1) forwards;
+}
+
+.np-hinata-video-wrap--embrace {
+  animation: npHinataVideoEmbrace 4750ms cubic-bezier(0.22, 0.84, 0.3, 1) forwards;
+}
+
+.np-hinata-video-canvas {
+  filter:
+    drop-shadow(0 0 14px rgba(249, 168, 212, 0.38))
+    drop-shadow(0 6px 18px rgba(251, 191, 36, 0.28))
+    drop-shadow(0 12px 14px rgba(24, 8, 22, 0.38));
+}
+
+.np-hinata-light-rays-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+  mix-blend-mode: screen;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 10%, #000 66%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 10%, #000 66%, transparent 100%);
+  will-change: transform, opacity;
+}
+
+.np-hinata-light-rays-img--bloom {
+  animation: npHinataLightRaysBloom 4750ms cubic-bezier(0.22, 0.82, 0.32, 1) forwards;
+}
+
+.np-hinata-light-rays-img--ambient {
+  animation: npHinataLightRaysAmbient 8.5s ease-in-out infinite;
+}
+
+.np-hinata-branch {
+  position: absolute;
+  top: 0;
+  height: min(84%, 640px);
+  width: clamp(68px, 19vw, 112px);
+  object-fit: contain;
+  opacity: 0.50;
+  filter: drop-shadow(0 4px 14px rgba(18, 8, 17, 0.45));
+  will-change: transform;
+}
+
+@media (min-width: 640px) {
+  .np-hinata-branch {
+    height: min(92%, 760px);
+    width: clamp(132px, 15vw, 224px);
+    opacity: 0.68;
+  }
+}
+
+.np-hinata-branch--left {
+  left: -16px;
+  object-position: left top;
+  transform-origin: left 36%;
+  animation: npHinataBranchSwayLeft 7.4s ease-in-out infinite;
+}
+
+.np-hinata-branch--right {
+  right: -16px;
+  object-position: right top;
+  transform-origin: right 36%;
+  animation: npHinataBranchSwayRight 8.1s ease-in-out infinite;
+}
+
+/* ==========================================================================
+   Scoped Full-Shop Hinata Hyuga Merged Rose-Gold Romantic Lobby (100% Readable)
+   ========================================================================== */
+
+#np-app-shell.np-hinata-active {
+  background-color: #1a0f18;
+}
+
+/* Instant zero-lag transparent main background behind the atomic swap (zero white fade-out flash!) */
+#np-app-shell.np-hinata-active > main {
+  background-color: transparent !important;
+  background-image: none !important;
+  transition: none !important;
+}
+
+/* Identical, zero-transition, zero-backdrop-filter settled header (ZERO washout, ZERO blur flicker!) */
+#np-app-shell.np-hinata-active > header {
+  background-color: #2a1023 !important;
+  background-image: linear-gradient(
+    90deg,
+    rgba(42, 16, 35, 0.96) 0%,
+    rgba(50, 22, 34, 0.95) 50%,
+    rgba(44, 27, 16, 0.96) 100%
+  ) !important;
+  border-color: rgba(249, 168, 212, 0.44) !important;
+  color: #fff1f5 !important;
+  box-shadow: 0 8px 26px -10px rgba(244, 114, 182, 0.42) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  transition: none !important;
+}
+
+#np-app-shell.np-hinata-active > header input[type="search"],
+#np-app-shell.np-hinata-active > header input[type="text"] {
+  background-color: rgba(34, 14, 28, 0.82) !important;
+  border-color: rgba(251, 191, 36, 0.42) !important;
+  color: #fff1f5 !important;
+}
+
+#np-app-shell.np-hinata-active > header input::placeholder {
+  color: rgba(251, 207, 232, 0.68) !important;
+}
+
+#np-app-shell.np-hinata-active [data-testid="cust-zoom-controls"] {
+  background-color: rgba(38, 16, 32, 0.86) !important;
+  border-color: rgba(249, 168, 212, 0.48) !important;
+}
+
+#np-app-shell.np-hinata-active [data-testid="cust-zoom-controls"] button:not([data-grid-col-btn="4"]) {
+  color: rgba(253, 230, 138, 0.9) !important;
+}
+
+#np-app-shell.np-hinata-active [data-testid="cust-zoom-controls"] button:not([data-grid-col-btn="4"]):hover {
+  color: #ffffff !important;
+}
+
+/* Spinning-Crest Rose-Gold Emblem inside the active 4-column button */
+#np-app-shell.np-hinata-active [data-grid-col-btn="4"] {
+  position: relative;
+  background-color: #db2777 !important;
+  background-image:
+    radial-gradient(circle, rgba(42, 16, 34, 0.24) 0%, rgba(219, 39, 119, 0.34) 64%, rgba(245, 158, 11, 0.78) 100%),
+    url('/assets/category-png/hinata-hyuga/world/crest.webp') !important;
+  background-size: cover !important;
+  background-position: center !important;
+  color: #ffffff !important;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.96);
+  box-shadow: 0 0 0 1px rgba(253, 230, 138, 0.82), 0 0 14px rgba(244, 114, 182, 0.78);
+}
+
+#np-app-shell.np-hinata-active [data-grid-col-btn="4"]::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px rgba(253, 230, 138, 0.94), 0 0 24px rgba(244, 114, 182, 0.9);
+  animation: npHinataBtnCrestPulse 2.2s ease-in-out infinite;
+  will-change: opacity;
+}
+
+/* Rich rose-plum translucent product cards with rose-gold borders (zero per-card backdrop-filter for 60fps) */
+#np-app-shell.np-hinata-active [data-product-card-id] {
+  background-color: rgba(31, 14, 26, 0.84) !important;
+  border-color: rgba(249, 168, 212, 0.36) !important;
+  box-shadow:
+    0 10px 24px -12px rgba(0, 0, 0, 0.78),
+    inset 0 1px 0 rgba(253, 230, 138, 0.16) !important;
+}
+
+#np-app-shell.np-hinata-active [data-product-card-id]:hover {
+  background-color: rgba(44, 20, 36, 0.92) !important;
+  border-color: rgba(251, 191, 36, 0.72) !important;
+  box-shadow:
+    0 14px 30px -10px rgba(244, 114, 182, 0.48),
+    inset 0 1px 0 rgba(253, 230, 138, 0.26) !important;
+}
+
+#np-app-shell.np-hinata-active .np-subcat-slider {
+  background: linear-gradient(90deg, #ec4899, #f59e0b) !important;
+}
+
+#np-app-shell.np-hinata-active button[data-active-sub="true"] {
+  background: linear-gradient(135deg, #db2777 0%, #d97706 100%) !important;
+  border-color: rgba(253, 230, 138, 0.84) !important;
+  color: #ffffff !important;
+  box-shadow: 0 4px 16px -4px rgba(244, 114, 182, 0.65) !important;
+}
+
+#np-app-shell.np-hinata-active [data-prevent-subcat-swipe="true"] button:not([data-active-sub="true"]) {
+  background-color: rgba(36, 15, 30, 0.86) !important;
+  border-color: rgba(249, 168, 212, 0.34) !important;
+  color: #fce7f3 !important;
+}
+
+#np-app-shell.np-hinata-active [data-prevent-subcat-swipe="true"] button:not([data-active-sub="true"]):hover {
+  background-color: rgba(58, 24, 46, 0.92) !important;
+  border-color: rgba(251, 191, 36, 0.64) !important;
+  color: #ffffff !important;
+}
+
+#np-app-shell.np-hinata-active ::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(244, 114, 182, 0.68), rgba(251, 191, 36, 0.68));
+}
+
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-btn-wait-ring,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-btn-wait-crest,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-curtain-left,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-curtain-right,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-center-seam,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-crest-launch,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-clash-flash,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-wave,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-wave-retract,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-embrace-crest,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-embrace-wrap,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-embrace-heartbeat,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-speed-sheen,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-runway-horizon,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-clash-pulse,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-card-shimmer,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-clip-spread,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-clip-close,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-layer-in,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-layer-out,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-sky-drift,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-ambient-crest,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-edge-shimmer,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-mist-band,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-video-wrap,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-light-rays-img,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-hinata-branch,
+:is(html.np-no-animations, html.np-no-anim-transitions) #np-app-shell.np-hinata-active [data-grid-col-btn="4"],
+:is(html.np-no-animations, html.np-no-anim-transitions) #np-app-shell.np-hinata-active [data-grid-col-btn="4"]::after {
+  animation: none !important;
+  will-change: auto !important;
+}
+
+/* Hinata immediate rose-gold button-4 pulse while 4.mp3 audio buffers */
+@keyframes npHinataBtnWaitRing {
+  0% {
+    transform: translate(-50%, -50%) scale(0.65);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.05);
+    opacity: 0;
+  }
+}
+
+@keyframes npHinataBtnWaitCrest {
+  0% {
+    transform: translate(-50%, -50%) scale(0.86) rotate(0deg);
+    opacity: 0.92;
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.06) rotate(180deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(0.86) rotate(360deg);
+    opacity: 0.92;
+  }
+}
+
+.np-hinata-btn-wait-ring {
+  position: fixed;
+  left: var(--hinata-ox, 50%);
+  top: var(--hinata-oy, 88px);
+  width: 52px;
+  height: 52px;
+  border-radius: 9999px;
+  border: 2px solid rgba(244, 114, 182, 0.85);
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.55), inset 0 0 12px rgba(244, 114, 182, 0.45);
+  animation: npHinataBtnWaitRing 0.85s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.np-hinata-btn-wait-crest {
+  position: fixed;
+  left: var(--hinata-ox, 50%);
+  top: var(--hinata-oy, 88px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 0 10px rgba(244, 114, 182, 0.8)) drop-shadow(0 0 18px rgba(251, 191, 36, 0.55));
+  animation: npHinataBtnWaitCrest 1.25s linear infinite;
+  will-change: transform, opacity;
+}
+

@@ -523,6 +523,50 @@ check('All staff/customer modals, review moderation, order shortcuts, SSE guests
   );
 });
 
+// ── 19. Mobile Boot Bundle Guard: Lazy-Split Anime Worlds (JS + CSS) & Owner Cropper ──
+check('Anime world overlays, stages, world CSS, and SquareCropHost stay lazy-split out of initial boot bundle', () => {
+  const appTsx = read('src/App.tsx');
+  for (const name of [
+    'SquareCropHost',
+    'TsukuyomiWorldOverlay',
+    'BaryonWorldOverlay',
+    'JiraiyaWorldOverlay',
+    'HinataWorldOverlay',
+    'ShadowMonarchWorldOverlay',
+    'SaitamaWorldOverlay',
+    'WorldBlastStage',
+    'WorldAmbientStage'
+  ]) {
+    assert.ok(
+      appTsx.includes(`const ${name} = lazyNamed(`),
+      `src/App.tsx must lazy-load ${name} via lazyNamed()`
+    );
+    assert.ok(
+      !new RegExp(`import\\s*\\{[^}]*\\b${name}\\b`).test(appTsx),
+      `src/App.tsx must not eagerly import ${name}`
+    );
+  }
+  assert.ok(appTsx.includes('worldFxAllowed'), 'src/App.tsx must gate world overlays on worldFxAllowed');
+  const coreCss = read('src/index.css');
+  for (const [cssFile, compFile, token] of [
+    ['src/styles/worlds/tsukuyomi.css', 'src/components/TsukuyomiWorldOverlay.tsx', '@keyframes npTsukuyomiBuildupVignette'],
+    ['src/styles/worlds/baryon.css', 'src/components/BaryonWorldOverlay.tsx', '@keyframes npBaryonBuildupVignette'],
+    ['src/styles/worlds/jiraiya.css', 'src/components/JiraiyaWorldOverlay.tsx', '@keyframes npJiraiyaGatherRing'],
+    ['src/styles/worlds/hinata.css', 'src/components/HinataWorldOverlay.tsx', '@keyframes npHinataCurtainLeft'],
+    ['src/styles/worlds/shadowMonarch.css', 'src/components/ShadowMonarchWorldOverlay.tsx', '@keyframes npMonarchSummonVignette'],
+    ['src/styles/worlds/saitama.css', 'src/components/SaitamaWorldOverlay.tsx', '@keyframes npSaitamaLiveQuake'],
+    ['src/styles/worlds/worldBlast.css', 'src/components/WorldBlastStage.tsx', '@keyframes npWorldHeaderJoltHeavy']
+  ] as const) {
+    const worldCss = read(cssFile);
+    assert.ok(worldCss.includes(token), `${cssFile} must contain ${token}`);
+    assert.ok(!coreCss.includes(token), `src/index.css must not inline ${token} (keep it lazy in ${cssFile})`);
+    assert.ok(
+      read(compFile).includes(path.basename(cssFile)),
+      `${compFile} must import ${cssFile}`
+    );
+  }
+});
+
 console.log(`\n✔ Frontend UI Shield passed (${passed}/${passed} checks).`);
 
 
