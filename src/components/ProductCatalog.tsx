@@ -20,8 +20,8 @@ import {
 } from '../utils/galleryPinchMath';
 import { computeNewArrivalRanks } from '../utils/newArrivals';
 import { SwipeHint } from './SwipeHint';
-import { CustomerGridPopupHud } from './CustomerGridPopupHud';
 import { getCustomGridPackById, type GridColumnSlot } from '../data/customGridPacks';
+const CustomerGridPopupHud = lazyNamed(() => import('./CustomerGridPopupHud'), 'CustomerGridPopupHud');
 import { useStore } from '../context/StoreContext';
 import { consumePendingFeedbackOpen } from '../utils/authSessionToken';
 import {
@@ -2747,15 +2747,19 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
           </Suspense>
         );
       })()}
-      <CustomerGridPopupHud
-        visible={hudVisible || btnHud.visible}
-        columns={(hudVisible ? hudColumns : btnHud.visible ? btnHud.cols : columns) as GridColumnSlot}
-        changeKey={hudChangeKey}
-        customGridPackId={effectiveCustomGridPackId}
-        animationsDisabled={animationsDisabled}
-        musicEnabled={accountMusicEnabled}
-        popupClosed={accountCloseGridPopup}
-      />
+      {!accountCloseGridPopup && (
+        <Suspense fallback={null}>
+          <CustomerGridPopupHud
+            visible={hudVisible || btnHud.visible}
+            columns={(hudVisible ? hudColumns : btnHud.visible ? btnHud.cols : columns) as GridColumnSlot}
+            changeKey={hudChangeKey}
+            customGridPackId={effectiveCustomGridPackId}
+            animationsDisabled={animationsDisabled}
+            musicEnabled={accountMusicEnabled}
+            popupClosed={accountCloseGridPopup}
+          />
+        </Suspense>
+      )}
       {shareNote && (
         <div role="status" className="fixed left-1/2 -translate-x-1/2 bottom-24 z-[70] px-4 py-2 rounded-full bg-slate-900 text-white text-xs font-bold shadow-xl">{shareNote}</div>
       )}

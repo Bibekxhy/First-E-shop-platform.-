@@ -1,4 +1,5 @@
 import { usePersistedState } from '../utils/viewState';
+import '../styles/ownerEditModal.css';
 import React, { Suspense, useState, useEffect, useMemo, useRef, startTransition } from 'react';
 import { createPortal } from 'react-dom';
 import { useSwipeNav } from '../hooks/useSwipeNav';

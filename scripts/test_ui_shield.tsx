@@ -609,7 +609,56 @@ check('Boot modules stay decoupled from heavy audio/blast/owner utilities and Sh
   assert.ok(bagTab.includes('Add Delivery Address'), 'ShoppingBagTab must offer 1-tap Add Delivery Address CTA when address is missing');
 });
 
+// ── 21. Wave 3 Split Guard: Per-Tool Lazy StaffModals, Lazy Grid HUD & Trimmed CSS ──
+check('StaffModals lazy-splits all 10 owner tools, ProductCatalog lazy-loads CustomerGridPopupHud, and non-boot CSS stays extracted', () => {
+  const staffModals = read('src/components/StaffModals.tsx');
+  for (const name of [
+    'CategorySaleModal',
+    'StoreCustomizerModal',
+    'ManageTitlesModal',
+    'DataResetBackupModal',
+    'OperationsCenterModal',
+    'AndroidIntegrationModal',
+    'OwnerProfileModal',
+    'OwnerBlacklistModal',
+    'PromoCodesModal',
+    'OwnerSeoLaunchModal'
+  ]) {
+    assert.ok(
+      staffModals.includes(`const ${name} = lazyNamed(`),
+      `src/components/StaffModals.tsx must lazy-load ${name} via lazyNamed()`
+    );
+    assert.ok(
+      !new RegExp(`^\\s*import\\s*\\{[^}]*\\b${name}\\b`, 'm').test(staffModals),
+      `src/components/StaffModals.tsx must not statically import ${name}`
+    );
+  }
+
+  const catalog = read('src/components/ProductCatalog.tsx');
+  assert.ok(
+    catalog.includes('const CustomerGridPopupHud = lazyNamed('),
+    'src/components/ProductCatalog.tsx must lazy-load CustomerGridPopupHud via lazyNamed()'
+  );
+  assert.ok(
+    !/^\s*import\s*\{[^}]*\bCustomerGridPopupHud\b/m.test(catalog),
+    'src/components/ProductCatalog.tsx must not statically import CustomerGridPopupHud'
+  );
+
+  const coreCss = read('src/index.css');
+  const gridHudCss = read('src/styles/customGridHud.css');
+  const ownerEditCss = read('src/styles/ownerEditModal.css');
+  assert.ok(gridHudCss.includes('@keyframes npGridPopupSpringIn'), 'src/styles/customGridHud.css must contain @keyframes npGridPopupSpringIn');
+  assert.ok(!coreCss.includes('@keyframes npGridPopupSpringIn'), 'src/index.css must not inline @keyframes npGridPopupSpringIn');
+  assert.ok(ownerEditCss.includes('@keyframes editModalSpringIn'), 'src/styles/ownerEditModal.css must contain @keyframes editModalSpringIn');
+  assert.ok(!coreCss.includes('@keyframes editModalSpringIn'), 'src/index.css must not inline @keyframes editModalSpringIn');
+  assert.ok(read('src/components/CustomerGridPopupHud.tsx').includes('customGridHud.css'), 'CustomerGridPopupHud.tsx must import customGridHud.css');
+  assert.ok(read('src/components/CustomGridModal.tsx').includes('customGridHud.css'), 'CustomGridModal.tsx must import customGridHud.css');
+  assert.ok(read('src/components/EditProductModal.tsx').includes('ownerEditModal.css'), 'EditProductModal.tsx must import ownerEditModal.css');
+  assert.ok(read('src/components/OwnerHubPortal.tsx').includes('ownerEditModal.css'), 'OwnerHubPortal.tsx must import ownerEditModal.css');
+});
+
 console.log(`\n✔ Frontend UI Shield passed (${passed}/${passed} checks).`);
+
 
 
 

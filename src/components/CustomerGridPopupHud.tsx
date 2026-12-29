@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import '../styles/customGridHud.css';
 import {
   getCustomGridPackById,
   getCustomGridPowerTier,

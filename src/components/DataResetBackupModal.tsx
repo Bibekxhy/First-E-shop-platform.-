@@ -113,13 +113,24 @@ export const DataResetBackupModal: React.FC = () => {
     return () => clearInterval(t);
   }, [countdownRunning]);
 
-  // Closing the window always cancels a running delete countdown
+  const deleteEndsAtRef = useRef<number | null>(deleteEndsAt);
+  deleteEndsAtRef.current = deleteEndsAt;
+
+  // Closing or unmounting the window always cancels a running delete countdown
   useEffect(() => {
     if (!isDataResetModalOpen && deleteEndsAt !== null) {
       setDeleteEndsAt(null);
       cancelShopDataResetTimer();
     }
   }, [isDataResetModalOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    return () => {
+      if (deleteEndsAtRef.current !== null) {
+        cancelShopDataResetTimer();
+      }
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!isDataResetModalOpen) return null;
 

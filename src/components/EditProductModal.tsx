@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import '../styles/ownerEditModal.css';
 import { generateSmartSizeChart, MAX_CHART_TEXT } from '../utils/sizeChart';
 import { SmartSizeChartField } from './SmartSizeChartField';
 import { useStore } from '../context/StoreContext';

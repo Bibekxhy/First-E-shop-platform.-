@@ -890,8 +890,8 @@ export const RecycleBin: React.FC = () => {
   );
 };
 
-export const OperationsCenterModal: React.FC = () => {
-  const [open, setOpen] = useState(false);
+export const OperationsCenterModal: React.FC<{ initialOpen?: boolean }> = ({ initialOpen = false }) => {
+  const [open, setOpen] = useState(Boolean(initialOpen));
   const [data, setData] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);

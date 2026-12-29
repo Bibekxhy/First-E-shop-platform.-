@@ -1,0 +1,199 @@
+/* ============================================================================
+   OWNER PRODUCT EDIT & SAVE CUSTOM ANIMATIONS
+   ============================================================================ */
+@keyframes editModalSpringIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes editSaveOrbPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.45) rotate(-14deg);
+  }
+  58% {
+    opacity: 1;
+    transform: scale(1.12) rotate(4deg);
+  }
+  80% {
+    transform: scale(0.96) rotate(-1deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes editSaveCheckDraw {
+  0% {
+    stroke-dashoffset: 24;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes editSaveRingExpand {
+  0% {
+    opacity: 0.85;
+    transform: scale(0.75);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.05);
+  }
+}
+
+@keyframes editSaveSparklePop {
+  0% {
+    opacity: 0;
+    transform: scale(0) rotate(0deg);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1.15) rotate(24deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.6) translate3d(var(--tx, 0px), var(--ty, -12px), 0) rotate(55deg);
+  }
+}
+
+@keyframes editSaveChipUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes editSaveSweepFill {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0%, 0, 0);
+  }
+}
+
+@keyframes ownerCardSavedGlow {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.72), 0 8px 24px rgba(0, 155, 134, 0.28);
+    border-color: rgba(16, 185, 129, 0.95);
+  }
+  30% {
+    transform: scale(1.028);
+    box-shadow: 0 0 0 6px rgba(16, 185, 129, 0.22), 0 14px 32px rgba(0, 155, 134, 0.36);
+    border-color: rgba(0, 196, 170, 1);
+  }
+  70% {
+    transform: scale(1.01);
+    box-shadow: 0 0 0 10px rgba(16, 185, 129, 0), 0 8px 20px rgba(0, 155, 134, 0.22);
+    border-color: rgba(16, 185, 129, 0.75);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 12px rgba(16, 185, 129, 0), 0 1px 2px rgba(0, 0, 0, 0.05);
+  }
+}
+
+@keyframes ownerCardSheen {
+  0% {
+    opacity: 0;
+    transform: translate3d(-130%, 0, 0) skewX(-20deg);
+  }
+  25% {
+    opacity: 0.75;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(240%, 0, 0) skewX(-20deg);
+  }
+}
+
+.edit-modal-spring-in {
+  animation: editModalSpringIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.edit-save-orb {
+  animation: editSaveOrbPop 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.edit-save-check {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: editSaveCheckDraw 360ms cubic-bezier(0.22, 1, 0.36, 1) 210ms forwards;
+}
+
+.edit-save-ring-1 {
+  animation: editSaveRingExpand 920ms cubic-bezier(0.16, 1, 0.3, 1) 120ms both;
+  will-change: transform, opacity;
+}
+
+.edit-save-ring-2 {
+  animation: editSaveRingExpand 1040ms cubic-bezier(0.16, 1, 0.3, 1) 260ms both;
+  will-change: transform, opacity;
+}
+
+.edit-save-sparkle {
+  animation: editSaveSparklePop 850ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.edit-save-chip {
+  animation: editSaveChipUp 380ms cubic-bezier(0.22, 1, 0.36, 1) 220ms both;
+  will-change: transform, opacity;
+}
+
+.edit-save-sweep {
+  animation: editSaveSweepFill 960ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
+  will-change: transform;
+}
+
+.owner-card-saved-flash {
+  animation: ownerCardSavedGlow 1.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform;
+}
+
+.owner-card-sheen {
+  animation: ownerCardSheen 900ms cubic-bezier(0.22, 1, 0.36, 1) 100ms both;
+  will-change: transform, opacity;
+}
+
+:is(html.np-no-animations, html.np-no-anim-transitions) .edit-modal-spring-in,
+:is(html.np-no-animations, html.np-no-anim-transitions) .edit-save-orb,
+:is(html.np-no-animations, html.np-no-anim-transitions) .edit-save-chip,
+:is(html.np-no-animations, html.np-no-anim-transitions) .edit-save-sweep,
+:is(html.np-no-animations, html.np-no-anim-transitions) .owner-card-saved-flash {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+  will-change: auto !important;
+}
+
+:is(html.np-no-animations, html.np-no-anim-transitions) .edit-save-check {
+  animation: none !important;
+  stroke-dashoffset: 0 !important;
+}
+
+:is(html.np-no-animations, html.np-no-anim-transitions) .edit-save-ring-1,
+:is(html.np-no-animations, html.np-no-anim-transitions) .edit-save-ring-2,
+:is(html.np-no-animations, html.np-no-anim-transitions) .edit-save-sparkle,
+:is(html.np-no-animations, html.np-no-anim-transitions) .owner-card-sheen {
+  animation: none !important;
+  display: none !important;
+  opacity: 0 !important;
+  will-change: auto !important;
+}

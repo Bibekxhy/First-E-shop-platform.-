@@ -26,15 +26,17 @@ export const OPEN_ANDROID_INTEGRATION_EVENT = 'np-open-android-integration';
 interface AndroidIntegrationModalProps {
   isOpen?: boolean;
   onClose?: () => void;
+  initialOpen?: boolean;
 }
 
 type IntegrationTab = 'overview' | 'features' | 'pages' | 'workflows' | 'schema' | 'tokens' | 'audit';
 
 export const AndroidIntegrationModal: React.FC<AndroidIntegrationModalProps> = ({
   isOpen: propIsOpen,
-  onClose: propOnClose
+  onClose: propOnClose,
+  initialOpen = false
 }) => {
-  const [internalOpen, setInternalOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(Boolean(initialOpen));
   const { isOwnerLoggedIn } = useStore();
   const isOpen = (propIsOpen !== undefined ? propIsOpen : internalOpen) && isOwnerLoggedIn;
 

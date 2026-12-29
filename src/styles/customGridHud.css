@@ -1,0 +1,844 @@
+/* ============================================================================
+   CUSTOM GRID POP-UP (SPRING POP-IN -> GENTLE FLOAT -> SMOOTH FADE-OUT)
+   & OWNER HUB GRID DEPLOY LOADER (GPU COMPOSITOR ONLY)
+   ============================================================================ */
+@keyframes npGridPopupSpringIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.76);
+  }
+  58% {
+    opacity: 1;
+    transform: translate3d(0, -3px, 0) scale(1.045);
+  }
+  82% {
+    opacity: 1;
+    transform: translate3d(0, 1px, 0) scale(0.99);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes npGridPopupGentleFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0);
+  }
+}
+
+@keyframes npGridPopupFadeOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0) scale(0.92);
+  }
+}
+
+@keyframes npGridPopupSwapOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.88);
+    filter: blur(5px);
+  }
+}
+
+@keyframes npGridPopupSwapIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.84);
+    filter: blur(4px);
+  }
+  68% {
+    opacity: 1;
+    transform: translate3d(0, -1px, 0) scale(1.04);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes npGridPopupSwapOutZoomIn {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -3px, 0) scale(1.15);
+    filter: blur(5px);
+  }
+}
+
+@keyframes npGridPopupSwapInZoomIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0) scale(0.76);
+    filter: blur(4px);
+  }
+  66% {
+    opacity: 1;
+    transform: translate3d(0, -1px, 0) scale(1.055);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes npGridPopupSwapOutZoomOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.8);
+    filter: blur(5px);
+  }
+}
+
+@keyframes npGridPopupSwapInZoomOut {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(1.18);
+    filter: blur(4px);
+  }
+  66% {
+    opacity: 1;
+    transform: translate3d(0, 1px, 0) scale(0.965);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes npGridPopupPeakPunch {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  18% {
+    transform: translate3d(-3px, -2px, 0) scale(1.06);
+  }
+  36% {
+    transform: translate3d(3px, 1.5px, 0) scale(1.03);
+  }
+  56% {
+    transform: translate3d(-2px, 1px, 0) scale(1.015);
+  }
+  78% {
+    transform: translate3d(1.5px, -0.5px, 0) scale(1.005);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes npGridFxPopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.66);
+  }
+  68% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes npGridFxGentleSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes npGridFxPoofBurst {
+  0% {
+    opacity: 0;
+    transform: scale(0.54);
+  }
+  54% {
+    opacity: 1;
+    transform: scale(1.11);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes npGridFxPoofBreathe {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.045);
+  }
+}
+
+@keyframes npGridFxKatanaSlash {
+  0% {
+    opacity: 0;
+    transform: translate3d(-28px, -18px, 0) scale(0.72) rotate(-6deg);
+  }
+  26% {
+    opacity: 1;
+    transform: translate3d(4px, 3px, 0) scale(1.08) rotate(0deg);
+  }
+  62% {
+    opacity: 0.94;
+    transform: translate3d(10px, 6px, 0) scale(1.12) rotate(1deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(18px, 12px, 0) scale(1.16) rotate(2deg);
+  }
+}
+
+@keyframes npGridFxSystemBoot {
+  0% {
+    opacity: 0;
+    transform: scaleY(0.14) scaleX(0.86);
+  }
+  58% {
+    opacity: 1;
+    transform: scaleY(1.05) scaleX(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleY(1) scaleX(1);
+  }
+}
+
+@keyframes npGridFxRadialImpact {
+  0% {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes npGridSfxSlam {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(1.42) rotate(var(--np-sfx-tilt, -3deg));
+  }
+  62% {
+    opacity: 1;
+    transform: translate3d(0, -1px, 0) scale(0.95) rotate(var(--np-sfx-tilt, -3deg));
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(var(--np-sfx-tilt, -3deg));
+  }
+}
+
+/* Subtle column-matched zoom scaling (1 Column closest -> 4 Columns compact) */
+.np-grid-hud-root {
+  --np-fx-tier-scale: 1;
+  --np-fx-tier-opacity: 1;
+  --np-fx-opacity: 0.96;
+  --np-fx-filter: drop-shadow(0 6px 14px rgba(15, 23, 42, 0.22));
+  --np-sfx-filter: drop-shadow(0 5px 11px rgba(15, 23, 42, 0.34));
+  --np-sfx-tilt: -3deg;
+}
+
+.np-grid-hud-root[data-power-tier="1"] {
+  --np-fx-tier-scale: 0.84;
+  --np-fx-tier-opacity: 0.84;
+}
+
+.np-grid-hud-root[data-power-tier="2"] {
+  --np-fx-tier-scale: 0.91;
+  --np-fx-tier-opacity: 0.9;
+}
+
+.np-grid-hud-root[data-power-tier="3"] {
+  --np-fx-tier-scale: 0.98;
+  --np-fx-tier-opacity: 0.96;
+}
+
+.np-grid-hud-root[data-power-tier="4"] {
+  --np-fx-tier-scale: 1.07;
+  --np-fx-tier-opacity: 1;
+}
+
+/* Jiraiya: dramatic escalating stink-cloud ring ("hole") from tiny ~poot~ (1) to huge blast (4) */
+.np-grid-hud-root[data-custom-grid-pack="jiraiya"][data-power-tier="1"] {
+  --np-fx-tier-scale: 0.56;
+  --np-fx-tier-opacity: 0.58;
+}
+
+.np-grid-hud-root[data-custom-grid-pack="jiraiya"][data-power-tier="2"] {
+  --np-fx-tier-scale: 0.80;
+  --np-fx-tier-opacity: 0.78;
+}
+
+.np-grid-hud-root[data-custom-grid-pack="jiraiya"][data-power-tier="3"] {
+  --np-fx-tier-scale: 1.06;
+  --np-fx-tier-opacity: 0.94;
+}
+
+.np-grid-hud-root[data-custom-grid-pack="jiraiya"][data-power-tier="4"] {
+  --np-fx-tier-scale: 1.32;
+  --np-fx-tier-opacity: 1;
+}
+
+.np-grid-zoom-stage {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.np-grid-hud-root[data-power-tier="1"] .np-grid-zoom-stage {
+  transform: scale(0.88);
+}
+
+.np-grid-hud-root[data-power-tier="2"] .np-grid-zoom-stage {
+  transform: scale(0.96);
+}
+
+.np-grid-hud-root[data-power-tier="3"] .np-grid-zoom-stage {
+  transform: scale(1.04);
+}
+
+.np-grid-hud-root[data-power-tier="4"] .np-grid-zoom-stage {
+  transform: scale(1.12);
+}
+
+.np-grid-fx-scale {
+  transform: scale(var(--np-fx-tier-scale, 1));
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Crisp character contact shadow (clean vinyl die-cut feel) */
+.np-grid-char-crisp {
+  filter: drop-shadow(0 12px 22px rgba(15, 23, 42, 0.28));
+}
+
+.dark .np-grid-char-crisp {
+  filter: drop-shadow(0 14px 26px rgba(0, 0, 0, 0.72));
+}
+
+/* Light/Dark dynamic theme contrast tuning for all 24 anime FX & SFX overlays */
+.np-grid-fx-img {
+  opacity: calc(var(--np-fx-opacity, 0.96) * var(--np-fx-tier-opacity, 1));
+  filter: var(--np-fx-filter);
+  transition: filter 220ms cubic-bezier(0.16, 1, 0.3, 1), opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Polarity baseline fallbacks */
+.np-grid-fx-img[data-fx-polarity="ink-dark"] {
+  --np-fx-filter: contrast(1.1) saturate(1.16) brightness(0.96) drop-shadow(0 4px 10px rgba(15, 23, 42, 0.18));
+}
+.dark .np-grid-fx-img[data-fx-polarity="ink-dark"] {
+  --np-fx-filter: brightness(1.42) contrast(1.2) saturate(1.4) drop-shadow(0 0 8px rgba(248, 113, 113, 0.5)) drop-shadow(0 0 2px rgba(255, 255, 255, 0.42));
+}
+.np-grid-fx-img[data-fx-polarity="ink-light"] {
+  --np-fx-filter: contrast(1.14) saturate(1.2) brightness(0.92) drop-shadow(0 5px 11px rgba(15, 23, 42, 0.28));
+}
+.dark .np-grid-fx-img[data-fx-polarity="ink-light"] {
+  --np-fx-filter: contrast(1.08) saturate(1.16) brightness(0.94) drop-shadow(0 0 10px rgba(56, 189, 248, 0.34));
+}
+.np-grid-fx-img[data-fx-polarity="ink-vivid"] {
+  --np-fx-filter: contrast(1.1) saturate(1.16) brightness(0.94) drop-shadow(0 5px 12px rgba(15, 23, 42, 0.24));
+}
+.dark .np-grid-fx-img[data-fx-polarity="ink-vivid"] {
+  --np-fx-filter: contrast(1.06) saturate(1.14) brightness(0.95) drop-shadow(0 7px 16px rgba(0, 0, 0, 0.65));
+}
+
+/* Per-pack precision tuning — Light Mode (12 FX + 12 SFX = 24 overlays) */
+.np-grid-hud-root[data-custom-grid-pack="orange-hoodie-chibi"] {
+  --np-fx-opacity: 0.96;
+  --np-fx-filter: saturate(1.16) contrast(1.08) brightness(0.96) drop-shadow(0 5px 10px rgba(15, 23, 42, 0.22));
+  --np-sfx-filter: saturate(1.1) contrast(1.07) brightness(0.97) drop-shadow(0 5px 10px rgba(15, 23, 42, 0.34));
+}
+.np-grid-hud-root[data-custom-grid-pack="luffy"] {
+  --np-fx-opacity: 0.96;
+  --np-fx-filter: contrast(1.12) saturate(1.14) brightness(0.94) drop-shadow(0 5px 11px rgba(15, 23, 42, 0.3));
+  --np-sfx-filter: saturate(1.1) contrast(1.08) brightness(0.96) drop-shadow(0 5px 10px rgba(15, 23, 42, 0.35));
+}
+.np-grid-hud-root[data-custom-grid-pack="zoro"] {
+  --np-fx-opacity: 0.96;
+  --np-fx-filter: contrast(1.14) saturate(1.22) brightness(0.88) drop-shadow(0 4px 10px rgba(6, 78, 59, 0.34));
+  --np-sfx-filter: saturate(1.16) contrast(1.1) brightness(0.95) drop-shadow(0 5px 10px rgba(15, 23, 42, 0.35));
+}
+.np-grid-hud-root[data-custom-grid-pack="naruto"] {
+  --np-fx-opacity: 0.95;
+  --np-fx-filter: contrast(1.14) saturate(1.22) brightness(0.92) drop-shadow(0 5px 11px rgba(15, 23, 42, 0.28));
+  --np-sfx-filter: saturate(1.1) contrast(1.08) brightness(0.96) drop-shadow(0 5px 10px rgba(15, 23, 42, 0.34));
+}
+.np-grid-hud-root[data-custom-grid-pack="itachi-uchiha"] {
+  --np-fx-opacity: 0.94;
+  --np-fx-filter: contrast(1.08) saturate(1.15) brightness(1) drop-shadow(0 5px 10px rgba(15, 23, 42, 0.22));
+  --np-sfx-filter: contrast(1.1) saturate(1.18) brightness(0.96) drop-shadow(0 5px 11px rgba(15, 23, 42, 0.36));
+}
+.np-grid-hud-root[data-custom-grid-pack="naruto-uzumaki-2"] {
+  --np-fx-opacity: 0.96;
+  --np-fx-filter: contrast(1.12) saturate(1.16) brightness(0.94) drop-shadow(0 5px 12px rgba(124, 45, 18, 0.32));
+  --np-sfx-filter: saturate(1.12) contrast(1.08) brightness(0.96) drop-shadow(0 5px 11px rgba(15, 23, 42, 0.35));
+}
+.np-grid-hud-root[data-custom-grid-pack="jiraiya"] {
+  --np-fx-opacity: 0.95;
+  --np-fx-filter: contrast(1.12) saturate(1.18) brightness(0.91) drop-shadow(0 5px 11px rgba(20, 83, 45, 0.28));
+  --np-sfx-filter: saturate(1.12) contrast(1.08) brightness(0.95) drop-shadow(0 5px 10px rgba(15, 23, 42, 0.34));
+}
+.np-grid-hud-root[data-custom-grid-pack="hinata-hyuga"] {
+  --np-fx-opacity: 0.98;
+  --np-fx-filter: saturate(1.48) contrast(1.2) brightness(0.88) drop-shadow(0 3px 7px rgba(157, 23, 77, 0.32));
+  --np-sfx-filter: saturate(1.22) contrast(1.1) brightness(0.94) drop-shadow(0 5px 10px rgba(15, 23, 42, 0.3));
+}
+.np-grid-hud-root[data-custom-grid-pack="jujutsu-kaisen"] {
+  --np-fx-opacity: 0.95;
+  --np-fx-filter: contrast(1.12) saturate(1.18) brightness(0.95) drop-shadow(0 4px 10px rgba(15, 23, 42, 0.22));
+  --np-sfx-filter: contrast(1.12) saturate(1.18) brightness(0.95) drop-shadow(0 4px 9px rgba(15, 23, 42, 0.32));
+}
+.np-grid-hud-root[data-custom-grid-pack="one-piece"] {
+  --np-fx-opacity: 0.96;
+  --np-fx-filter: contrast(1.14) saturate(1.2) brightness(0.93) drop-shadow(0 5px 11px rgba(15, 23, 42, 0.28));
+  --np-sfx-filter: saturate(1.1) contrast(1.08) brightness(0.96) drop-shadow(0 5px 11px rgba(15, 23, 42, 0.36));
+}
+.np-grid-hud-root[data-custom-grid-pack="sung-jinwoo"] {
+  --np-fx-opacity: 0.96;
+  --np-fx-filter: contrast(1.24) saturate(1.38) brightness(0.84) drop-shadow(0 6px 14px rgba(30, 58, 138, 0.28));
+  --np-sfx-filter: contrast(1.16) saturate(1.22) brightness(0.92) drop-shadow(0 5px 11px rgba(30, 27, 75, 0.34));
+}
+.np-grid-hud-root[data-custom-grid-pack="saitama"] {
+  --np-fx-opacity: 0.94;
+  --np-fx-filter: contrast(1.12) saturate(1.16) brightness(0.96) drop-shadow(0 4px 9px rgba(15, 23, 42, 0.16));
+  --np-sfx-filter: saturate(1.12) contrast(1.08) brightness(0.96) drop-shadow(0 5px 11px rgba(15, 23, 42, 0.36));
+}
+
+/* Per-pack precision tuning — Dark Mode (12 FX + 12 SFX = 24 overlays) */
+.dark .np-grid-hud-root[data-custom-grid-pack="orange-hoodie-chibi"] {
+  --np-fx-opacity: 0.96;
+  --np-fx-filter: saturate(1.08) contrast(1.04) brightness(0.93) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 8px rgba(251, 146, 60, 0.26));
+  --np-sfx-filter: saturate(1.06) contrast(1.04) brightness(0.93) drop-shadow(0 7px 14px rgba(0, 0, 0, 0.78)) drop-shadow(0 0 6px rgba(251, 146, 60, 0.3));
+}
+.dark .np-grid-hud-root[data-custom-grid-pack="luffy"] {
+  --np-fx-opacity: 0.94;
+  --np-fx-filter: contrast(1.06) saturate(1.22) brightness(0.88) drop-shadow(0 0 9px rgba(239, 68, 68, 0.38)) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.72));
+  --np-sfx-filter: saturate(1.08) contrast(1.04) brightness(0.92) drop-shadow(0 7px 14px rgba(0, 0, 0, 0.8)) drop-shadow(0 0 7px rgba(245, 158, 11, 0.28));
+}
+.dark .np-grid-hud-root[data-custom-grid-pack="zoro"] {
+  --np-fx-opacity: 0.98;
+  --np-fx-filter: contrast(1.1) saturate(1.16) brightness(1.04) drop-shadow(0 0 11px rgba(16, 185, 129, 0.56)) drop-shadow(0 0 3px rgba(209, 250, 229, 0.45));
+  --np-sfx-filter: saturate(1.12) contrast(1.06) brightness(0.92) drop-shadow(0 7px 14px rgba(0, 0, 0, 0.8)) drop-shadow(0 0 7px rgba(16, 185, 129, 0.34));
+}
+.dark .np-grid-hud-root[data-custom-grid-pack="naruto"] {
+  --np-fx-opacity: 0.92;
+  --np-fx-filter: contrast(1.06) saturate(1.14) brightness(0.86) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.68)) drop-shadow(0 0 9px rgba(251, 191, 36, 0.26));
+  --np-sfx-filter: saturate(1.08) contrast(1.04) brightness(0.92) drop-shadow(0 7px 14px rgba(0, 0, 0, 0.8)) drop-shadow(0 0 7px rgba(249, 115, 22, 0.28));
+}
+.dark .np-grid-hud-root[data-custom-grid-pack="itachi-uchiha"] {
+  --np-fx-opacity: 0.98;
+  --np-fx-filter: brightness(1.52) contrast(1.24) saturate(1.5) drop-shadow(0 0 1.5px rgba(254, 202, 202, 0.56)) drop-shadow(0 0 9px rgba(220, 38, 38, 0.72));
+  --np-sfx-filter: brightness(1.16) contrast(1.14) saturate(1.28) drop-shadow(0 0 8px rgba(220, 38, 38, 0.52)) drop-shadow(0 0 2px rgba(254, 226, 226, 0.34));
+}
+.dark .np-grid-hud-root[data-custom-grid-pack="naruto-uzumaki-2"] {
+  --np-fx-opacity: 0.98;
+  --np-fx-filter: contrast(1.08) saturate(1.18) brightness(1.06) drop-shadow(0 0 11px rgba(249, 115, 22, 0.48)) drop-shadow(0 0 3px rgba(253, 186, 116, 0.32));
+  --np-sfx-filter: saturate(1.1) contrast(1.06) brightness(0.95) drop-shadow(0 7px 14px rgba(0, 0, 0, 0.78)) drop-shadow(0 0 8px rgba(56, 189, 248, 0.34));
+}
+.dark .np-grid-hud-root[data-custom-grid-pack="jiraiya"] {
+  --np-fx-opacity: 0.94;
+  --np-fx-filter: contrast(1.06) saturate(1.12) brightness(0.89) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 9px rgba(132, 204, 22, 0.32));
+  --np-sfx-filter: saturate(1.08) contrast(1.04) brightness(0.91) drop-shadow(0 7px 14px rgba(0, 0, 0, 0.8)) drop-shadow(0 0 7px rgba(132, 204, 22, 0.26));
+}
+.dark .np-grid-hud-root[data-custom-grid-pack="hinata-hyuga"] {
+  --np-fx-opacity: 0.95;
+  --np-fx-filter: saturate(1.18) contrast(1.08) brightness(0.96) drop-shadow(0 0 9px rgba(244, 114, 182, 0.42)) drop-shadow(0 4px 10px rgba(0, 0, 0, 0.55));
+  --np-sfx-filter: saturate(1.1) contrast(1.04) brightness(0.91) drop-shadow(0 7px 14px rgba(0, 0, 0, 0.78)) drop-shadow(0 0 7px rgba(244, 114, 182, 0.32));
+}
+.dark .np-grid-hud-root[data-custom-grid-pack="jujutsu-kaisen"] {
+  --np-fx-opacity: 1;
+  --np-fx-filter: brightness(1.38) contrast(1.22) saturate(1.46) drop-shadow(0 0 1.5px rgba(254, 202, 202, 0.54)) drop-shadow(0 0 10px rgba(239, 68, 68, 0.72));
+  --np-sfx-filter: brightness(1.26) contrast(1.18) saturate(1.26) drop-shadow(0 0 8px rgba(45, 212, 191, 0.48)) drop-shadow(0 0 5px rgba(244, 63, 94, 0.44)) drop-shadow(0 0 1px rgba(255, 255, 255, 0.52));
+}
+.dark .np-grid-hud-root[data-custom-grid-pack="one-piece"] {
+  --np-fx-opacity: 0.96;
+  --np-fx-filter: contrast(1.08) saturate(1.18) brightness(0.96) drop-shadow(0 0 10px rgba(56, 189, 248, 0.32)) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.65));
+  --np-sfx-filter: saturate(1.08) contrast(1.04) brightness(0.93) drop-shadow(0 7px 14px rgba(0, 0, 0, 0.8)) drop-shadow(0 0 7px rgba(249, 115, 22, 0.28));
+}
+.dark .np-grid-hud-root[data-custom-grid-pack="sung-jinwoo"] {
+  --np-fx-opacity: 0.96;
+  --np-fx-filter: contrast(1.26) saturate(1.42) brightness(1.02) drop-shadow(0 0 12px rgba(56, 189, 248, 0.52)) drop-shadow(0 0 3px rgba(186, 230, 253, 0.42));
+  --np-sfx-filter: brightness(1.34) contrast(1.18) saturate(1.28) drop-shadow(0 0 9px rgba(99, 102, 241, 0.56)) drop-shadow(0 0 4px rgba(199, 210, 254, 0.48));
+}
+.dark .np-grid-hud-root[data-custom-grid-pack="saitama"] {
+  --np-fx-opacity: 0.98;
+  --np-fx-filter: brightness(1.2) contrast(1.1) saturate(1.42) drop-shadow(0 0 1.5px rgba(255, 255, 255, 0.9)) drop-shadow(0 0 7px rgba(251, 191, 36, 0.72)) drop-shadow(0 0 12px rgba(245, 158, 11, 0.38));
+  --np-sfx-filter: saturate(1.1) contrast(1.05) brightness(0.93) drop-shadow(0 7px 14px rgba(0, 0, 0, 0.8)) drop-shadow(0 0 7px rgba(239, 68, 68, 0.32));
+}
+
+/* 5 distinct anime FX animation styles */
+.np-grid-fx-pop {
+  animation: npGridFxPopIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.np-grid-fx-spin-gentle {
+  animation: npGridFxGentleSpin 22s linear infinite;
+  will-change: transform;
+}
+
+.np-grid-fx-spin-vortex {
+  animation: npGridFxGentleSpin 10.5s linear infinite;
+  will-change: transform;
+}
+
+.np-grid-fx-poof {
+  animation: npGridFxPoofBurst 310ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.np-grid-fx-poof-breathe {
+  animation: npGridFxPoofBreathe 1.9s ease-in-out 300ms infinite;
+  will-change: transform;
+}
+
+.np-grid-fx-katana-slash {
+  animation: npGridFxKatanaSlash 340ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.np-grid-fx-system-boot {
+  animation: npGridFxSystemBoot 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.np-grid-fx-radial-impact {
+  animation: npGridFxRadialImpact 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+/* Peak-only manga SFX finisher stamp */
+.np-grid-sfx-stamp {
+  filter: var(--np-sfx-filter);
+  transition: filter 220ms cubic-bezier(0.16, 1, 0.3, 1), opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: npGridSfxSlam 280ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
+  will-change: transform, opacity;
+}
+
+.dark .np-grid-hud-root:not([data-custom-grid-pack]) .np-grid-sfx-stamp[data-sfx-polarity="ink-dark"] {
+  filter: brightness(1.24) contrast(1.16) drop-shadow(0 0 8px rgba(248, 113, 113, 0.44)) drop-shadow(0 0 2px rgba(255, 255, 255, 0.42));
+}
+
+.np-grid-sfx-stamp[data-sfx-tilt="left"] {
+  --np-sfx-tilt: -4deg;
+}
+
+.np-grid-sfx-stamp[data-sfx-tilt="right"] {
+  --np-sfx-tilt: 4deg;
+}
+
+.np-grid-sfx-stamp[data-sfx-tilt="center"] {
+  --np-sfx-tilt: 0deg;
+}
+
+.np-grid-popup-peak-punch {
+  animation: npGridPopupPeakPunch 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform;
+}
+
+.np-grid-popup-enter {
+  animation: npGridPopupSpringIn 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.np-grid-popup-float {
+  animation: npGridPopupGentleFloat 1.5s ease-in-out 260ms infinite;
+  will-change: transform;
+}
+
+/* Fast shrink-to-zero exit ("being smaller and disappear fast fast") for all custom grids & all grid slots */
+@keyframes npPopupFastShrinkOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  14% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.07);
+  }
+  52% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(0.34);
+  }
+  82% {
+    opacity: 0.9;
+    transform: translate3d(0, 0, 0) scale(0.09);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0);
+  }
+}
+
+.np-grid-popup-exit {
+  transform-origin: center center;
+  animation: npPopupFastShrinkOut 270ms cubic-bezier(0.25, 0, 0.85, 0.35) forwards;
+  will-change: transform, opacity;
+}
+
+.np-grid-popup-exit-fast {
+  transform-origin: center center;
+  animation: npPopupFastShrinkOut 185ms cubic-bezier(0.3, 0, 0.9, 0.35) forwards;
+  will-change: transform, opacity;
+}
+
+.np-grid-popup-swap-out,
+.np-grid-popup-swap-out-zoom-in,
+.np-grid-popup-swap-out-zoom-out {
+  transform-origin: center center;
+  animation: npPopupFastShrinkOut 185ms cubic-bezier(0.3, 0, 0.9, 0.35) forwards;
+  will-change: transform, opacity;
+}
+
+.np-grid-popup-swap-in {
+  animation: npGridPopupSwapIn 220ms cubic-bezier(0.22, 1, 0.36, 1) 50ms both;
+  will-change: transform, opacity, filter;
+}
+
+.np-grid-popup-swap-in-zoom-in {
+  animation: npGridPopupSwapInZoomIn 220ms cubic-bezier(0.22, 1, 0.36, 1) 50ms both;
+  will-change: transform, opacity, filter;
+}
+
+.np-grid-popup-swap-in-zoom-out {
+  animation: npGridPopupSwapInZoomOut 220ms cubic-bezier(0.22, 1, 0.36, 1) 50ms both;
+  will-change: transform, opacity, filter;
+}
+
+/* Apply the unified clean entry & fast shrink-and-vanish exit across all 12 custom grid packs */
+.np-grid-hud-root[data-popup-motion] .np-grid-popup-enter {
+  transform-origin: center center;
+  animation: npGridPopupSpringIn 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.np-grid-hud-root[data-popup-motion] .np-grid-popup-exit {
+  transform-origin: center center;
+  animation: npPopupFastShrinkOut 270ms cubic-bezier(0.25, 0, 0.85, 0.35) forwards;
+}
+
+.np-grid-hud-root[data-popup-motion] .np-grid-popup-exit-fast {
+  transform-origin: center center;
+  animation: npPopupFastShrinkOut 185ms cubic-bezier(0.3, 0, 0.9, 0.35) forwards;
+}
+
+.np-grid-hud-root[data-popup-motion] :is(.np-grid-popup-swap-out, .np-grid-popup-swap-out-zoom-in, .np-grid-popup-swap-out-zoom-out) {
+  transform-origin: center center;
+  animation: npPopupFastShrinkOut 185ms cubic-bezier(0.3, 0, 0.9, 0.35) forwards;
+}
+
+/* Faster zoom-out opening & snappier slot-swap transitions for all custom grids on Grids 1, 2, and 3 only
+   (auto-close .np-grid-popup-exit and Grid 4 remain completely untouched) */
+@keyframes npGridPopupFastZoomOpen {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.68);
+  }
+  62% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scale(1.045);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.np-grid-hud-root[data-popup-motion]:is([data-grid-columns="1"], [data-grid-columns="2"], [data-grid-columns="3"]) .np-grid-popup-enter {
+  transform-origin: center center;
+  animation: npGridPopupFastZoomOpen 135ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.np-grid-hud-root[data-popup-motion]:is([data-grid-columns="1"], [data-grid-columns="2"], [data-grid-columns="3"]) .np-grid-popup-float {
+  animation: npGridPopupGentleFloat 1.5s ease-in-out 140ms infinite;
+}
+
+.np-grid-hud-root[data-popup-motion]:is([data-grid-columns="1"], [data-grid-columns="2"], [data-grid-columns="3"]) .np-grid-zoom-stage {
+  transition-duration: 140ms;
+}
+
+.np-grid-hud-root[data-popup-motion]:is([data-grid-columns="1"], [data-grid-columns="2"], [data-grid-columns="3"]) .np-grid-fx-scale {
+  transition-duration: 145ms;
+}
+
+.np-grid-hud-root[data-popup-motion]:is([data-grid-columns="1"], [data-grid-columns="2"], [data-grid-columns="3"]) .np-grid-fx-pop {
+  animation: npGridFxPopIn 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.np-grid-hud-root[data-popup-motion]:is([data-grid-columns="1"], [data-grid-columns="2"], [data-grid-columns="3"]) .np-grid-fx-poof {
+  animation: npGridFxPoofBurst 165ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.np-grid-hud-root[data-popup-motion]:is([data-grid-columns="1"], [data-grid-columns="2"], [data-grid-columns="3"]) .np-grid-fx-poof-breathe {
+  animation: npGridFxPoofBreathe 1.9s ease-in-out 170ms infinite;
+}
+
+.np-grid-hud-root[data-popup-motion]:is([data-grid-columns="1"], [data-grid-columns="2"], [data-grid-columns="3"]) .np-grid-fx-katana-slash {
+  animation: npGridFxKatanaSlash 210ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.np-grid-hud-root[data-popup-motion]:is([data-grid-columns="1"], [data-grid-columns="2"], [data-grid-columns="3"]) .np-grid-fx-system-boot {
+  animation: npGridFxSystemBoot 145ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.np-grid-hud-root[data-popup-motion]:is([data-grid-columns="1"], [data-grid-columns="2"], [data-grid-columns="3"]) .np-grid-fx-radial-impact {
+  animation: npGridFxRadialImpact 145ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.np-grid-hud-root[data-popup-motion]:is([data-grid-columns="1"], [data-grid-columns="2"], [data-grid-columns="3"]) .np-grid-popup-exit-fast,
+.np-grid-hud-root[data-popup-motion]:is([data-grid-columns="1"], [data-grid-columns="2"], [data-grid-columns="3"]) :is(.np-grid-popup-swap-out, .np-grid-popup-swap-out-zoom-in, .np-grid-popup-swap-out-zoom-out) {
+  transform-origin: center center;
+  animation: npPopupFastShrinkOut 115ms cubic-bezier(0.32, 0, 0.9, 0.35) forwards;
+}
+
+@keyframes npGridDeployTilePulse {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.84);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes npGridDeployBarWave {
+  0%, 100% {
+    opacity: 0.38;
+    transform: scaleY(0.68);
+  }
+  50% {
+    opacity: 1;
+    transform: scaleY(1.15);
+  }
+}
+
+@keyframes npGridDeployThumbFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(0.97);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0) scale(1.03);
+  }
+}
+
+@keyframes npGridDeploySweep {
+  0% {
+    transform: translate3d(-120%, 0, 0) skewX(-18deg);
+  }
+  100% {
+    transform: translate3d(140%, 0, 0) skewX(-18deg);
+  }
+}
+
+.np-grid-deploy-tile {
+  animation: npGridDeployTilePulse 900ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.np-grid-deploy-bar {
+  animation: npGridDeployBarWave 760ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.np-grid-deploy-thumb {
+  animation: npGridDeployThumbFloat 950ms ease-in-out infinite;
+  will-change: transform;
+}
+
+.np-grid-deploy-sweep {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(16, 185, 129, 0.18) 50%,
+    transparent 100%
+  );
+  animation: npGridDeploySweep 1.15s ease-in-out infinite;
+  will-change: transform;
+}
+
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-popup-enter,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-popup-float,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-popup-swap-in,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-popup-swap-in-zoom-in,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-popup-swap-in-zoom-out,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-popup-peak-punch,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-fx-pop,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-fx-spin-gentle,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-fx-spin-vortex,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-fx-poof,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-fx-poof-breathe,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-fx-system-boot,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-fx-radial-impact,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-deploy-tile,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-deploy-bar,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-deploy-thumb,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-deploy-sweep {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+  filter: none !important;
+  will-change: auto !important;
+}
+
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-sfx-stamp {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: rotate(var(--np-sfx-tilt, -3deg)) !important;
+  transition: none !important;
+  will-change: auto !important;
+}
+
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-fx-img {
+  transition: none !important;
+}
+
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-popup-exit,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-popup-exit-fast,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-popup-swap-out,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-popup-swap-out-zoom-in,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-popup-swap-out-zoom-out,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-grid-fx-katana-slash {
+  animation: none !important;
+  opacity: 0 !important;
+  transform: none !important;
+  filter: none !important;
+  will-change: auto !important;
+}

@@ -61,7 +61,7 @@ function extractClientGscToken(raw: string): string {
   return (m ? m[1] : s).trim();
 }
 
-export const OwnerSeoLaunchModal: React.FC = () => {
+export const OwnerSeoLaunchModal: React.FC<{ initialOpen?: boolean }> = ({ initialOpen = false }) => {
   const {
     isOwnerLoggedIn,
     groups,
@@ -72,7 +72,7 @@ export const OwnerSeoLaunchModal: React.FC = () => {
     categories
   } = useStore();
 
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState(Boolean(initialOpen));
   const [activeTab, setActiveTab] = useState<SeoTab>('identity');
   const [serverAudit, setServerAudit] = useState<ServerSeoAuditResponse | null>(null);
   const [loadingAudit, setLoadingAudit] = useState(false);

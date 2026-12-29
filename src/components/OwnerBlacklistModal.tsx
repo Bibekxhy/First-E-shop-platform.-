@@ -101,14 +101,16 @@ function authHeaders(): Record<string, string> {
 interface OwnerBlacklistModalProps {
   isOpen?: boolean;
   onClose?: () => void;
+  initialOpen?: boolean;
 }
 
 export const OwnerBlacklistModal: React.FC<OwnerBlacklistModalProps> = ({
   isOpen: propIsOpen,
-  onClose: propOnClose
+  onClose: propOnClose,
+  initialOpen = false
 }) => {
   const { isOwnerLoggedIn } = useStore();
-  const [internalOpen, setInternalOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(Boolean(initialOpen));
   const isOpen = (propIsOpen !== undefined ? propIsOpen : internalOpen) && isOwnerLoggedIn;
 
   const handleClose = useCallback(() => {

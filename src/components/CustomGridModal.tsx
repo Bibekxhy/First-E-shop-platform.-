@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import '../styles/customGridHud.css';
 import { X, CheckCircle2, AlertCircle, LayoutGrid } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { useDialogA11y } from '../hooks/useDialogA11y';
