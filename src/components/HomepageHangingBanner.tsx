@@ -187,7 +187,7 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
                 style={{ color: plaque.titleColor, textShadow: '0 1px 3px rgba(0,0,0,0.45)' }}
               >
                 SIGN IN
-              </span>
+              </span>{' '}
               <span
                 className="block text-[9px] sm:text-[10px] font-semibold tracking-tight leading-tight mt-0.5 whitespace-nowrap"
                 style={{ color: plaque.subColor, textShadow: '0 1px 2px rgba(0,0,0,0.4)' }}
@@ -311,6 +311,7 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
           >
             {/* Matching top hanging mounting bar with custom header BG */}
             <div
+              aria-hidden="true"
               className="relative overflow-hidden w-24 sm:w-28 md:w-32 px-2 py-0.5 rounded-b-lg border border-t-0 flex items-center justify-center gap-1 shadow-sm"
               style={{
                 background: palette.bg,
@@ -360,7 +361,7 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
             >
               <span className="block text-[10px] sm:text-xs font-black tracking-wide uppercase leading-none">
                 SIGN IN
-              </span>
+              </span>{' '}
               <span
                 className="block text-[8px] sm:text-[9px] font-semibold leading-tight mt-0.5 whitespace-nowrap"
                 style={{ color: palette.subText }}
