@@ -417,6 +417,9 @@ export function buildBagWhatsAppLink(opts: {
   subtotal: number;
   deliveryFee: number;
   customerName?: string;
+  promoCode?: string;
+  promoDiscount?: number;
+  promoFreeDelivery?: boolean;
 }): string {
   const num = shopWhatsAppNumber(opts.settings);
   const shop = String(opts.settings?.shopName || 'Shop').trim();
@@ -431,10 +434,19 @@ export function buildBagWhatsAppLink(opts: {
     lines.push(`   Qty: ${it.quantity} × Rs. ${it.liveUnitPrice.toLocaleString('en-US')} = Rs. ${it.lineTotal.toLocaleString('en-US')}`);
   });
 
+  const discount = Math.min(opts.subtotal, Math.max(0, Math.round(Number(opts.promoDiscount) || 0)));
+  const effDelivery = opts.promoFreeDelivery ? 0 : opts.deliveryFee;
+  const total = Math.max(0, opts.subtotal - discount) + effDelivery;
+
   lines.push('');
   lines.push(`Subtotal: Rs. ${opts.subtotal.toLocaleString('en-US')}`);
-  lines.push(`Delivery: ${opts.deliveryFee > 0 ? `Rs. ${opts.deliveryFee.toLocaleString('en-US')}` : 'Free'}`);
-  lines.push(`Total: Rs. ${(opts.subtotal + opts.deliveryFee).toLocaleString('en-US')}`);
+  if (opts.promoCode) {
+    lines.push(
+      `Promo (${opts.promoCode}): ${discount > 0 ? `-Rs. ${discount.toLocaleString('en-US')}` : 'Free Delivery'}`
+    );
+  }
+  lines.push(`Delivery: ${effDelivery > 0 ? `Rs. ${effDelivery.toLocaleString('en-US')}` : 'Free'}`);
+  lines.push(`Total: Rs. ${total.toLocaleString('en-US')}`);
 
   if (opts.customerName?.trim()) {
     lines.push('');

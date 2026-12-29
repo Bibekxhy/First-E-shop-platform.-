@@ -10,6 +10,7 @@ import {
   isRateLimited,
   noteRateLimit
 } from './rateLimitBackoff';
+import { registerGridAudioStop } from './worldFxBridge';
 
 const LEGACY_SHARED_KEYS = [
   'np_customer_grid_music_v1',
@@ -1609,3 +1610,6 @@ export function playGridStageAudio(
 
   return token;
 }
+
+registerGridAudioStop(stopGridAudio);
+

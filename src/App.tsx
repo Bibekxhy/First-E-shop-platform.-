@@ -121,8 +121,11 @@ import { extractProductSlugFromPathname } from './utils/productSlug';
 import { extractCategorySlugFromPathname } from './utils/categorySlug';
 import { resolvePageDecor } from './data/pageDecorThemes';
 import { PageDecorAtmosphere } from './components/PageDecorAtmosphere';
-import { stopGridAudio } from './utils/customGridAudio';
-import { cancelWorldBlast, getWorldStyleFromPack } from './utils/worldBlastOrchestrator';
+import {
+  cancelWorldBlastIfLoaded,
+  getWorldStyleFromPack,
+  stopGridAudioIfLoaded
+} from './utils/worldFxBridge';
 import type { WorldSensoryStyle } from './utils/worldMotionPrefs';
 import { getCustomGridPackById } from './data/customGridPacks';
 import { isAnimationRemoved } from './utils/animations';
@@ -531,10 +534,10 @@ const StoreRoot: React.FC = () => {
       setSaitamaSurfaceActive(false);
     }
     if (!worldFxAllowed) {
-      cancelWorldBlast();
+      cancelWorldBlastIfLoaded();
     }
     if (!isCustomerShopMounted || !accountMusicEnabled) {
-      stopGridAudio();
+      stopGridAudioIfLoaded();
     }
   }, [
     isCustomerShopMounted,

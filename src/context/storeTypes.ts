@@ -172,7 +172,12 @@ export interface StoreContextType {
   customerOrders: CustomerOrder[];
   cartPulseCount: number;
   placeOrder: (item: OrderItem | OrderItem[], promo?: AppliedPromoSummary) => { success: boolean; orderId?: string; token?: string; reason?: string };
-  checkPromoCode: (code: string, opts: { productId: string; comboPartId?: string; quantity: number }) => Promise<PromoCheckResponse>;
+  checkPromoCode: (
+    code: string,
+    opts:
+      | { productId: string; comboPartId?: string; quantity: number }
+      | { items: Array<{ productId: string; comboPartId?: string; quantity: number }> }
+  ) => Promise<PromoCheckResponse>;
   cancelOrder: (orderId: string) => void;
   cancelOrderItem: (orderId: string, itemIndex: number) => void;
   cancelAllOrders: () => void;

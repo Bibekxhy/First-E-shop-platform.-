@@ -1,7 +1,7 @@
 import type React from 'react';
 import { getDeviceId, getDeviceModelHint, setLock, clearLock, lockSecondsLeft, formatClock, type LockKind } from '../utils/loginLock';
 import { getClientSessionToken, setClientSessionToken } from '../utils/authSessionToken';
-import { stopGridAudio } from '../utils/customGridAudio';
+import { stopGridAudioIfLoaded } from '../utils/worldFxBridge';
 import { buildClientErrorDetail } from '../ops/smtpErrorParser';
 import { noteRateLimit } from '../utils/rateLimitBackoff';
 import { STORAGE_KEYS } from './storeSanitizers';
@@ -636,7 +636,7 @@ export function createAuthActions(deps: AuthActionDeps) {
     setCustomerSessionOk(false);
     setCurrentCustomer(null);
     setSessionToken('');
-    stopGridAudio();
+    stopGridAudioIfLoaded();
     clearPortalClientData();
     setActivePortal('customer');
     setCurrentScreen('welcome');
@@ -687,7 +687,7 @@ export function createAuthActions(deps: AuthActionDeps) {
     };
 
     if (!nextPrefs.gridMusic) {
-      stopGridAudio();
+      stopGridAudioIfLoaded();
     }
 
     setCurrentCustomer((curr) =>
@@ -702,7 +702,7 @@ export function createAuthActions(deps: AuthActionDeps) {
           ? { ...curr, preferences: prevPrefs }
           : curr
       );
-      if (!prevPrefs.gridMusic) stopGridAudio();
+      if (!prevPrefs.gridMusic) stopGridAudioIfLoaded();
     };
 
     try {

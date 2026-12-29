@@ -4,9 +4,9 @@ import { useStore } from '../context/StoreContext';
 import { resolveBagEntries, useShoppingBag } from '../utils/shoppingBag';
 import { BAG_LANDED_EVENT } from '../utils/flyToBag';
 import {
-  isWorldBlastRunning,
-  subscribeWorldBlastSnapshot
-} from '../utils/worldBlastOrchestrator';
+  isWorldBlastRunningFast,
+  subscribeWorldBlastRunning
+} from '../utils/worldFxBridge';
 import { RollingNumber } from './CraftMotionPrimitives';
 
 interface MobileStickyBagBarProps {
@@ -33,16 +33,14 @@ export const MobileStickyBagBar: React.FC<MobileStickyBagBarProps> = ({
   } = useStore();
 
   const rawEntries = useShoppingBag();
-  const [blastRunning, setBlastRunning] = useState<boolean>(() => isWorldBlastRunning());
+  const [blastRunning, setBlastRunning] = useState<boolean>(() => isWorldBlastRunningFast());
   const [fullViewOpen, setFullViewOpen] = useState<boolean>(false);
   const [pulseTick, setPulseTick] = useState<number>(0);
   const prevUnitsRef = useRef<number>(0);
 
   useEffect(() => {
-    const unsub = subscribeWorldBlastSnapshot((snap) => {
-      setBlastRunning(
-        snap.phase === 'buildup' || snap.phase === 'opaque-peak' || snap.phase === 'reveal'
-      );
+    const unsub = subscribeWorldBlastRunning((running) => {
+      setBlastRunning(running);
     });
     return unsub;
   }, []);

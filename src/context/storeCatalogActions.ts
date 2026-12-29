@@ -9,8 +9,24 @@ import type {
 import { autoGroupName, getCategoryById } from '../data/categories';
 import { generateUniqueProductToken } from '../utils/token';
 import { withoutAnglesAt, withoutBackAt } from '../utils/sides';
-import { generateSmartSizeChart, type SmartSizeChartInput } from '../utils/sizeChart';
+import type { SmartSizeChartInput } from '../utils/sizeChart';
 import { DEFAULT_FALLBACK_IMAGE, STORAGE_KEYS } from './storeSanitizers';
+
+type GenerateSmartSizeChartFn = typeof import('../utils/sizeChart').generateSmartSizeChart;
+let cachedGenerateSmartSizeChart: GenerateSmartSizeChartFn | null = null;
+
+export function preloadOwnerSizeChart(): void {
+  if (cachedGenerateSmartSizeChart) return;
+  void import('../utils/sizeChart')
+    .then((mod) => {
+      cachedGenerateSmartSizeChart = mod.generateSmartSizeChart;
+    })
+    .catch(() => {});
+}
+
+function getAutoSizeChartIfLoaded(input: SmartSizeChartInput): string {
+  return cachedGenerateSmartSizeChart ? cachedGenerateSmartSizeChart(input).chart : '';
+}
 
 export interface SizeChartInferenceTask {
   itemId: string;
@@ -235,7 +251,7 @@ export function createCatalogActions(deps: CatalogActionDeps) {
       name: productData.name,
       availableSizes: productData.availableSizes
     };
-    const localAutoChart = generateSmartSizeChart(chartContext).chart;
+    const localAutoChart = getAutoSizeChartIfLoaded(chartContext);
     const submittedChart = (productData.sizeChart || '').trim();
     const hasCustomOverride = Boolean(submittedChart && submittedChart !== localAutoChart.trim());
     const resolvedSizeChart = submittedChart || localAutoChart;
@@ -301,7 +317,7 @@ export function createCatalogActions(deps: CatalogActionDeps) {
         name: p.name,
         availableSizes: p.availableSizes
       };
-      const localAutoChart = generateSmartSizeChart(chartContext).chart;
+      const localAutoChart = getAutoSizeChartIfLoaded(chartContext);
       const submittedChart = (p.sizeChart || '').trim();
       const hasCustomOverride = Boolean(submittedChart && submittedChart !== localAutoChart.trim());
       const resolvedBulkChart = submittedChart || localAutoChart;
@@ -380,7 +396,7 @@ export function createCatalogActions(deps: CatalogActionDeps) {
       name: data.name,
       availableSizes: data.availableSizes
     };
-    const localAutoChart = generateSmartSizeChart(chartContext).chart;
+    const localAutoChart = getAutoSizeChartIfLoaded(chartContext);
     const submittedChart = (data.sizeChart || '').trim();
     const hasCustomOverride = Boolean(submittedChart && submittedChart !== localAutoChart.trim());
     const resolvedGroupChart = submittedChart || localAutoChart;
@@ -737,7 +753,7 @@ export function createCatalogActions(deps: CatalogActionDeps) {
         name: p.name,
         availableSizes: p.availableSizes
       };
-      const localAutoChart = generateSmartSizeChart(chartContext).chart;
+      const localAutoChart = getAutoSizeChartIfLoaded(chartContext);
       const submittedChart = (p.sizeChart || '').trim();
       const hasCustomOverride = Boolean(submittedChart && submittedChart !== localAutoChart.trim());
       const resolvedBulkChart = submittedChart || localAutoChart;

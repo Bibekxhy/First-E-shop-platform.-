@@ -55,7 +55,6 @@ export default defineConfig(() => {
               normalized.includes('/src/utils/rateLimitBackoff') ||
               normalized.includes('/src/utils/imageLoadQueue') ||
               normalized.includes('/src/utils/thumbUrl') ||
-              normalized.includes('/src/utils/sizeChart') ||
               normalized.includes('/src/utils/delivery') ||
               normalized.includes('/src/utils/locationNeeded') ||
               normalized.includes('/src/hooks/useDialogA11y') ||
@@ -64,8 +63,7 @@ export default defineConfig(() => {
               normalized.includes('/src/components/NoChangesNotice') ||
               normalized.includes('/src/components/SheetGrabHandle') ||
               normalized.includes('/src/components/ShopName') ||
-              normalized.includes('/src/components/EmailErrorBanner') ||
-              normalized.includes('/src/components/OwnerToolShell')
+              normalized.includes('/src/components/EmailErrorBanner')
             ) {
               return 'app-core';
             }

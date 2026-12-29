@@ -4,7 +4,7 @@ import { isExpired as isOrderExpired, isHiddenFromStaff } from '../server/orderE
 import React, { createContext, useContext, useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { getClientSessionToken, setClientSessionToken } from '../utils/authSessionToken';
 import { clampGridColumns, type GridColumnCount } from '../utils/galleryPinchMath';
-import { stopGridAudio } from '../utils/customGridAudio';
+import { stopGridAudioIfLoaded } from '../utils/worldFxBridge';
 import { setShoppingBagScope } from '../utils/shoppingBag';
 import {
   ApparelCategory,
@@ -29,28 +29,10 @@ import { itemCategoryId, normalizeLegacyCategory, inferSubcategory, canonicalSub
 import type { ResolvedCategory } from '../data/categories';
 import { normalizeGender, isValidGender } from '../utils/gender';
 import { migrateLegacySides, hasBack, withoutBackAt, sanitizeExtraAngles, withoutAnglesAt } from '../utils/sides';
-import { generateSmartSizeChart, type SmartSizeChartInput } from '../utils/sizeChart';
-import {
-  inferSizeChartWithGemini,
-  type GeminiSizeChartInference,
-  type SizeChartCategory
-} from '../services/sizeChartAiService';
-import { shrinkDataUrl } from '../utils/image';
-import {
-  optimizeReplacedImageDataUrl,
-  shouldOptimizeDataUrl
-} from '../utils/imageOptimizer';
+import type { SmartSizeChartInput } from '../utils/sizeChart';
+import type { GeminiSizeChartInference } from '../services/sizeChartAiService';
 import { computePrice } from '../utils/pricing';
 import type { PriceInfo } from '../utils/pricing';
-import {
-  BACKUP_FORMAT_VERSION,
-  buildBackupBlob,
-  catalogChecksum,
-  countProducts,
-  parseBackupText,
-  splitIntoPieces,
-  type BackupStats
-} from '../utils/shopBackup';
 import { assignProductCodes, isValidProductCode, normalizeCodeQuery } from '../utils/productCode';
 import { assignProductSlugs } from '../utils/productSlug';
 import { buildAnimationOverrideCss } from '../utils/animations';
@@ -83,11 +65,10 @@ import {
   isOrderGone
 } from './storeSanitizers';
 import {
-  runExportShopDataBackup,
-  runShrinkExistingPhotos,
-  runRestoreShopDataBackup
-} from './storeBackupActions';
-import { createCatalogActions, type SizeChartInferenceTask } from './storeCatalogActions';
+  createCatalogActions,
+  preloadOwnerSizeChart,
+  type SizeChartInferenceTask
+} from './storeCatalogActions';
 import { createCategoryActions } from './storeCategoryActions';
 import { createAuthActions } from './storeAuthActions';
 import { createOrderActions } from './storeOrderActions';
@@ -1964,18 +1945,24 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const updateAuthoritativeGroupsRef = useRef(updateAuthoritativeGroups);
   updateAuthoritativeGroupsRef.current = updateAuthoritativeGroups;
 
+  // Preload smart size chart generator only when the Owner signs in (never on customer boot)
+  useEffect(() => {
+    if (isOwnerLoggedIn) {
+      preloadOwnerSizeChart();
+    }
+  }, [isOwnerLoggedIn]);
+
   // Automatically resize & compress replaced product images in case any caller passes an unoptimized data URL
   const optimizeReplacedProductImagesInBackground = async (productId: string, candidateUrls: string[]) => {
     if (!productId || candidateUrls.length === 0) return;
+    const rawDataUrls = candidateUrls.filter(
+      (u): u is string => typeof u === 'string' && u.startsWith('data:image/')
+    );
+    if (rawDataUrls.length === 0) return;
+
+    const { optimizeReplacedImageDataUrl, shouldOptimizeDataUrl } = await import('../utils/imageOptimizer');
     const uniqueCandidates = Array.from(
-      new Set(
-        candidateUrls.filter(
-          (u): u is string =>
-            typeof u === 'string' &&
-            u.startsWith('data:image/') &&
-            shouldOptimizeDataUrl(u)
-        )
-      )
+      new Set(rawDataUrls.filter((u) => shouldOptimizeDataUrl(u)))
     );
     if (uniqueCandidates.length === 0) return;
 
@@ -2053,6 +2040,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
     setSizeChartAiStatus((prev) => ({ ...prev, pendingCount: prev.pendingCount + 1 }));
     try {
+      const { inferSizeChartWithGemini } = await import('../services/sizeChartAiService');
       const result = await inferSizeChartWithGemini(resolvedInput, syncHeaders());
       setSizeChartAiStatus((prev) => ({
         pendingCount: Math.max(0, prev.pendingCount - 1),
@@ -2505,7 +2493,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   });
 
   const exitCurrentPortal = () => {
-    stopGridAudio();
+    stopGridAudioIfLoaded();
     // Locks sessions and logs out asynchronously on server so user must re-enter ID & password/passkey
     const tok = getClientSessionToken() || sessionToken;
     fetch('/api/auth/logout', {
@@ -2527,19 +2515,24 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setCurrentScreen('welcome');
   };
 
-  // Shop Data Backup, Photo Optimization & Chunked Restore (delegated to storeBackupActions.ts)
-  const exportShopDataBackup = (onProgress?: (done: number, total: number) => void) =>
-    runExportShopDataBackup({ groups, orders, currentCustomer, savedCustomers, settings, onProgress });
+  // Shop Data Backup, Photo Optimization & Chunked Restore (lazily loaded from storeBackupActions.ts)
+  const exportShopDataBackup = async (onProgress?: (done: number, total: number) => void) => {
+    const { runExportShopDataBackup } = await import('./storeBackupActions');
+    return runExportShopDataBackup({ groups, orders, currentCustomer, savedCustomers, settings, onProgress });
+  };
 
-  const shrinkExistingPhotos = () =>
-    runShrinkExistingPhotos({ groups, settings, updateAuthoritativeGroups, updateSettings });
+  const shrinkExistingPhotos = async () => {
+    const { runShrinkExistingPhotos } = await import('./storeBackupActions');
+    return runShrinkExistingPhotos({ groups, settings, updateAuthoritativeGroups, updateSettings });
+  };
 
-  const restoreShopDataBackup = (
+  const restoreShopDataBackup = async (
     jsonText: string,
     onProgress?: (done: number, total: number) => void,
     options?: { ignoreChecksumMismatch?: boolean; onStage?: (label: string, percent: number) => void }
-  ) =>
-    runRestoreShopDataBackup({
+  ) => {
+    const { runRestoreShopDataBackup } = await import('./storeBackupActions');
+    return runRestoreShopDataBackup({
       jsonText,
       onProgress,
       options,
@@ -2548,9 +2541,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       getSyncState: () => syncRef.current,
       syncPoll
     });
+  };
 
   const getShopDataResetPreview = () => {
-    const totalItems = countProducts(groups);
+    const totalItems = groups.reduce((sum, g) => sum + (Array.isArray(g?.items) ? g.items.length : 0), 0);
     return {
       productGroupsCount: groups.length,
       productItemsCount: totalItems,

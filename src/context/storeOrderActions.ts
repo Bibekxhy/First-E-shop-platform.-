@@ -64,19 +64,23 @@ export function createOrderActions(deps: OrderActionDeps) {
 
   const checkPromoCode: StoreContextType['checkPromoCode'] = async (
     code: string,
-    opts: { productId: string; comboPartId?: string; quantity: number }
+    opts
   ): Promise<PromoCheckResponse> => {
     try {
+      const payload =
+        'items' in opts
+          ? { code, items: opts.items }
+          : {
+              code,
+              productId: opts.productId,
+              ...(opts.comboPartId ? { comboPartId: opts.comboPartId } : {}),
+              quantity: opts.quantity
+            };
       const res = await fetch('/api/promos/check', {
         method: 'POST',
         headers: syncHeaders(),
         credentials: 'include',
-        body: JSON.stringify({
-          code,
-          productId: opts.productId,
-          ...(opts.comboPartId ? { comboPartId: opts.comboPartId } : {}),
-          quantity: opts.quantity
-        })
+        body: JSON.stringify(payload)
       });
       const data = (await res.json().catch(() => null)) as (PromoCheckResponse & { error?: string }) | null;
       if (!res.ok) {

@@ -567,6 +567,49 @@ check('Anime world overlays, stages, world CSS, and SquareCropHost stay lazy-spl
   }
 });
 
+// ── 20. Wave 2 Boot Bundle Guard & Combined Bag Checkout Ergonomics ──────────
+check('Boot modules stay decoupled from heavy audio/blast/owner utilities and ShoppingBagTab supports promo codes', () => {
+  assert.ok(fs.existsSync(path.join(root, 'src/utils/worldFxBridge.ts')), 'src/utils/worldFxBridge.ts must exist');
+
+  for (const rel of [
+    'src/App.tsx',
+    'src/context/StoreContext.tsx',
+    'src/context/storeAuthActions.ts',
+    'src/components/StoreHeader.tsx',
+    'src/components/MobileStickyBagBar.tsx'
+  ]) {
+    const src = read(rel);
+    assert.ok(
+      !/^\s*import\s+[^'"]*['"][^'"]*(?:customGridAudio|worldBlastOrchestrator)['"]/m.test(src),
+      `${rel} must not statically import customGridAudio or worldBlastOrchestrator (use worldFxBridge / lazy import)`
+    );
+  }
+
+  const storeCtx = read('src/context/StoreContext.tsx');
+  for (const mod of ['sizeChartAiService', 'imageOptimizer', 'shopBackup', 'storeBackupActions']) {
+    assert.ok(
+      !new RegExp(`^\\s*import\\s+(?!type\\b)[^'"]*['"][^'"]*${mod}['"]`, 'm').test(storeCtx),
+      `src/context/StoreContext.tsx must not statically value-import ${mod}`
+    );
+  }
+
+  const catalogActions = read('src/context/storeCatalogActions.ts');
+  assert.ok(
+    !/^\s*import\s+(?!type\b)[^'"]*['"][^'"]*sizeChart['"]/m.test(catalogActions),
+    'src/context/storeCatalogActions.ts must not statically value-import sizeChart'
+  );
+
+  const viteCfg = read('vite.config.ts');
+  assert.ok(!viteCfg.includes('/src/components/OwnerToolShell'), 'vite.config.ts must not force OwnerToolShell into app-core');
+  assert.ok(!viteCfg.includes('/src/utils/sizeChart'), 'vite.config.ts must not force sizeChart into app-core');
+
+  const bagTab = read('src/components/ShoppingBagTab.tsx');
+  assert.ok(bagTab.includes('data-testid="bag-promo-input"'), 'ShoppingBagTab must render combined-bag promo code input');
+  assert.ok(bagTab.includes('checkPromoCode'), 'ShoppingBagTab must validate combined-bag promo codes via checkPromoCode');
+  assert.ok(bagTab.includes('Add Delivery Address'), 'ShoppingBagTab must offer 1-tap Add Delivery Address CTA when address is missing');
+});
+
 console.log(`\n✔ Frontend UI Shield passed (${passed}/${passed} checks).`);
+
 
 

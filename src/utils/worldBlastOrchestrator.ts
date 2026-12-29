@@ -13,6 +13,10 @@ import {
   triggerWholeShowSeismic,
   type WorldSensoryStyle,
 } from './worldMotionPrefs';
+import {
+  getWorldStyleFromPack,
+  registerWorldBlastControl,
+} from './worldFxBridge';
 
 export type WorldBlastPhase = 'idle' | 'buildup' | 'opaque-peak' | 'reveal' | 'settled';
 
@@ -74,16 +78,7 @@ const snapshotListeners = new Set<SnapshotListener>();
 const requestListeners = new Set<RequestListener>();
 const atomicSwapListeners = new Set<AtomicSwapEventListener>();
 
-export function getWorldStyleFromPack(pack: CustomGridPack | null | undefined): WorldSensoryStyle | null {
-  const id = pack?.worldAnimation?.id;
-  if (id === 'tsukuyomi') return 'tsukuyomi';
-  if (id === 'baryon') return 'baryon';
-  if (id === 'jiraiya-heaven') return 'jiraiya';
-  if (id === 'hinata-love') return 'hinata';
-  if (id === 'shadow-monarch') return 'shadow-monarch';
-  if (id === 'saitama-quake') return 'saitama';
-  return null;
-}
+export { getWorldStyleFromPack };
 
 export function setBlastShellLock(locked: boolean): void {
   if (typeof document === 'undefined') return;
@@ -420,3 +415,17 @@ export function fireWorldBlastRecoil(
 }
 
 export { subscribeGridAudioStart, type GridAudioStartEvent };
+
+registerWorldBlastControl({
+  cancel: cancelWorldBlast,
+  isRunning: isWorldBlastRunning,
+  subscribeRunning: (listener) =>
+    subscribeWorldBlastSnapshot((snap) => {
+      listener(
+        snap.phase === 'buildup' ||
+          snap.phase === 'opaque-peak' ||
+          snap.phase === 'reveal'
+      );
+    }),
+});
+

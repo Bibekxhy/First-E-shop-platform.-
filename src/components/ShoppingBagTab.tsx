@@ -10,7 +10,10 @@ import {
   CheckCircle2,
   AlertCircle,
   Key,
-  ArrowRight
+  ArrowRight,
+  Tag,
+  X,
+  Loader2
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import {
@@ -58,6 +61,7 @@ export const ShoppingBagTab: React.FC<ShoppingBagTabProps> = ({
     currentScreen,
     getPriceInfo,
     placeOrder,
+    checkPromoCode,
     setIsCustomerAuthOpen,
     setIsEditProfileOpen,
     setIsCustomerOrdersOpen,
@@ -68,6 +72,19 @@ export const ShoppingBagTab: React.FC<ShoppingBagTabProps> = ({
   const rawEntries = useShoppingBag();
   const [confirmClear, setConfirmClear] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
+  const [promoInput, setPromoInput] = useState('');
+  const [promoChecking, setPromoChecking] = useState(false);
+  const [promoError, setPromoError] = useState('');
+  const [promoErrorShakeTick, setPromoErrorShakeTick] = useState(0);
+  const [promoCelebrateTick, setPromoCelebrateTick] = useState(0);
+  const [appliedPromo, setAppliedPromo] = useState<{
+    code: string;
+    label: string;
+    promoDiscount: number;
+    freeDelivery: boolean;
+    subtotalPrice: number;
+    bagSignature: string;
+  } | null>(null);
   const [placedReceipt, setPlacedReceipt] = useState<{
     orderId: string;
     token: string;
@@ -134,12 +151,78 @@ export const ShoppingBagTab: React.FC<ShoppingBagTabProps> = ({
     [availableEntries]
   );
 
-  const deliveryFee = useMemo(
+  const baseDeliveryFee = useMemo(
     () => (availableEntries.length > 0 ? deliveryFeeOf(settings) : 0),
     [availableEntries.length, settings]
   );
 
-  const grandTotal = subtotal + deliveryFee;
+  const bagSignature = useMemo(
+    () =>
+      availableEntries
+        .map((e) => `${e.productId}:${e.comboPartId || ''}:${effectiveQtyOf(e)}:${e.liveUnitPrice}`)
+        .join('|'),
+    [availableEntries]
+  );
+
+  // Clear stale promo whenever bag items or quantities change so discount stays exact
+  useEffect(() => {
+    if (appliedPromo && appliedPromo.bagSignature !== bagSignature) {
+      setAppliedPromo(null);
+      setPromoError('');
+    }
+  }, [appliedPromo, bagSignature]);
+
+  const appliedDiscountAmount = appliedPromo
+    ? Math.min(subtotal, Math.max(0, Math.round(appliedPromo.promoDiscount)))
+    : 0;
+  const deliveryFee = appliedPromo?.freeDelivery ? 0 : baseDeliveryFee;
+  const grandTotal = Math.max(0, subtotal - appliedDiscountAmount) + deliveryFee;
+
+  const handleApplyBagPromo = async () => {
+    const clean = promoInput.trim().toUpperCase();
+    if (!clean) {
+      setPromoError('Please enter a promo code.');
+      setPromoErrorShakeTick((t) => t + 1);
+      return;
+    }
+    if (!currentCustomer || !isCustomerAuthenticated) {
+      setPromoError('Sign in to apply a promo code.');
+      setPromoErrorShakeTick((t) => t + 1);
+      return;
+    }
+    if (availableEntries.length === 0) {
+      setPromoError('No in-stock items in your bag.');
+      setPromoErrorShakeTick((t) => t + 1);
+      return;
+    }
+    setPromoChecking(true);
+    setPromoError('');
+    const res = await checkPromoCode(clean, {
+      items: availableEntries.map((e) => ({
+        productId: e.productId,
+        ...(e.comboPartId ? { comboPartId: e.comboPartId } : {}),
+        quantity: effectiveQtyOf(e)
+      }))
+    });
+    setPromoChecking(false);
+    if (!res.ok || !res.code) {
+      setAppliedPromo(null);
+      setPromoError(res.reason || 'That promo code cannot be applied to this bag.');
+      setPromoErrorShakeTick((t) => t + 1);
+      return;
+    }
+    setAppliedPromo({
+      code: res.code,
+      label: res.label || res.code,
+      promoDiscount: Math.max(0, Number(res.promoDiscount) || 0),
+      freeDelivery: Boolean(res.freeDelivery),
+      subtotalPrice: subtotal,
+      bagSignature
+    });
+    setPromoInput(res.code);
+    setPromoError('');
+    setPromoCelebrateTick((t) => t + 1);
+  };
 
   const waHref = useMemo(
     () =>
@@ -147,10 +230,17 @@ export const ShoppingBagTab: React.FC<ShoppingBagTabProps> = ({
         settings,
         entries: availableEntries,
         subtotal,
-        deliveryFee,
-        customerName: currentCustomer?.name
+        deliveryFee: baseDeliveryFee,
+        customerName: currentCustomer?.name,
+        ...(appliedPromo
+          ? {
+              promoCode: appliedPromo.code,
+              promoDiscount: appliedDiscountAmount,
+              promoFreeDelivery: appliedPromo.freeDelivery
+            }
+          : {})
       }),
-    [settings, availableEntries, subtotal, deliveryFee, currentCustomer?.name]
+    [settings, availableEntries, subtotal, baseDeliveryFee, currentCustomer?.name, appliedPromo, appliedDiscountAmount]
   );
 
   const handlePlaceCombinedOrder = () => {
@@ -174,12 +264,23 @@ export const ShoppingBagTab: React.FC<ShoppingBagTabProps> = ({
         currentCustomer.phone?.trim()
     );
     if (!addressReady) {
-      setOrderError('Please add your delivery address and phone number first (tap Edit above).');
+      setIsCustomerOrdersOpen(false);
+      setIsEditProfileOpen(true);
       return;
     }
 
     const orderItems = availableEntries.map(bagEntryToOrderItem);
-    const res = placeOrder(orderItems);
+    const res = placeOrder(
+      orderItems,
+      appliedPromo
+        ? {
+            promoCode: appliedPromo.code,
+            promoDiscount: appliedDiscountAmount,
+            promoFreeDelivery: appliedPromo.freeDelivery,
+            subtotalPrice: subtotal
+          }
+        : undefined
+    );
     if (!res.success) {
       if (res.reason === 'wait') {
         setOrderError('Please wait a few seconds before placing another order.');
@@ -224,6 +325,8 @@ export const ShoppingBagTab: React.FC<ShoppingBagTabProps> = ({
     };
 
     removeBagKeys(availableEntries.map((e) => e.key));
+    setAppliedPromo(null);
+    setPromoInput('');
     setPlacedReceipt({
       orderId: submittedOrderId,
       token: res.token || '',
@@ -543,6 +646,95 @@ export const ShoppingBagTab: React.FC<ShoppingBagTabProps> = ({
         </div>
       )}
 
+      {/* Promo Code Input (Combined Bag) */}
+      {availableEntries.length > 0 && currentCustomer && isCustomerAuthenticated && !isOwnerSession && (
+        <div
+          key={`bag-promo-box-${promoErrorShakeTick}`}
+          className={`px-3 py-2.5 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/90 space-y-2 ${
+            promoErrorShakeTick > 0 && promoError ? 'np-owner-error-shake' : ''
+          }`}
+          data-testid="bag-promo-section"
+        >
+          {appliedPromo ? (
+            <div
+              key={`bag-promo-applied-${promoCelebrateTick}`}
+              className="relative overflow-hidden flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/45 border border-emerald-200/80 dark:border-emerald-800/70 np-promo-shimmer-sweep"
+              data-testid="bag-promo-applied-chip"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Tag size={14} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-emerald-800 dark:text-emerald-200 truncate">
+                    {appliedPromo.code} applied
+                  </p>
+                  <p className="text-[11px] font-semibold text-emerald-700/90 dark:text-emerald-300/90 truncate">
+                    {appliedDiscountAmount > 0 && appliedPromo.freeDelivery
+                      ? `Save Rs. ${appliedDiscountAmount.toLocaleString('en-US')} + Free delivery`
+                      : appliedDiscountAmount > 0
+                      ? `Save Rs. ${appliedDiscountAmount.toLocaleString('en-US')} on this bag`
+                      : 'Free delivery unlocked'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setAppliedPromo(null);
+                  setPromoInput('');
+                  setPromoError('');
+                }}
+                aria-label="Remove promo code"
+                className="w-7 h-7 rounded-lg text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleApplyBagPromo();
+              }}
+              className="flex items-center gap-2"
+            >
+              <div className="relative flex-1 min-w-0">
+                <Tag
+                  size={13}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                />
+                <input
+                  type="text"
+                  value={promoInput}
+                  onChange={(e) => {
+                    setPromoInput(e.target.value.toUpperCase());
+                    if (promoError) setPromoError('');
+                  }}
+                  placeholder="Have a promo code?"
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  data-testid="bag-promo-input"
+                  className="w-full min-h-10 pl-8 pr-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs font-semibold tracking-wide text-slate-900 dark:text-white placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={promoChecking || !promoInput.trim()}
+                data-testid="bag-promo-apply-btn"
+                className="shrink-0 min-h-10 px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-45 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                {promoChecking ? <Loader2 size={13} className="animate-spin" /> : null}
+                <span>Apply</span>
+              </button>
+            </form>
+          )}
+          {promoError && (
+            <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 px-1" role="alert">
+              {promoError}
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Combined Order Totals */}
       <div className="px-3.5 py-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 space-y-1.5 text-xs">
         <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
@@ -555,14 +747,31 @@ export const ShoppingBagTab: React.FC<ShoppingBagTabProps> = ({
             <span className="font-mono font-bold tabular-nums">-Rs. {saleSavings.toLocaleString('en-US')}</span>
           </div>
         )}
+        {appliedPromo && appliedDiscountAmount > 0 && (
+          <div className="flex items-center justify-between text-emerald-700 dark:text-emerald-400">
+            <span>Promo ({appliedPromo.code})</span>
+            <span className="font-mono font-bold tabular-nums">
+              -Rs. {appliedDiscountAmount.toLocaleString('en-US')}
+            </span>
+          </div>
+        )}
         <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
           <span>Single Delivery Fee</span>
           <span className="font-mono font-semibold tabular-nums">
-            {deliveryFee > 0 ? `Rs. ${deliveryFee.toLocaleString('en-US')}` : 'Free'}
+            {appliedPromo?.freeDelivery && baseDeliveryFee > 0 ? (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="line-through text-slate-400">Rs. {baseDeliveryFee.toLocaleString('en-US')}</span>
+                <span className="text-emerald-600 dark:text-emerald-400 font-bold">Free</span>
+              </span>
+            ) : deliveryFee > 0 ? (
+              `Rs. ${deliveryFee.toLocaleString('en-US')}`
+            ) : (
+              'Free'
+            )}
           </span>
         </div>
         <div className="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-700 text-sm font-extrabold text-slate-900 dark:text-white">
-          <span>Total to Pay</span>
+          <span>Total to Pay (COD)</span>
           <span className="font-mono tabular-nums" data-testid="bag-grand-total">
             <RollingNumber value={grandTotal} prefix="Rs. " />
           </span>
@@ -575,8 +784,8 @@ export const ShoppingBagTab: React.FC<ShoppingBagTabProps> = ({
         </p>
       )}
 
-      {/* Primary Combined Checkout Actions */}
-      <div className="flex items-center gap-2 pt-0.5 pb-1">
+      {/* Primary Combined Checkout Actions (sticky at sheet bottom on mobile for thumb-zone reach) */}
+      <div className="sticky bottom-0 -mx-1 px-1 pt-2 pb-1 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-t border-slate-100/80 dark:border-slate-800/80 flex items-center gap-2">
         <button
           type="button"
           data-testid="bag-checkout-btn"
@@ -585,13 +794,21 @@ export const ShoppingBagTab: React.FC<ShoppingBagTabProps> = ({
           className={`flex-1 min-w-0 min-h-11 px-4 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition-all whitespace-nowrap ${
             availableEntries.length === 0
               ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+              : currentCustomer && isCustomerAuthenticated && !hasFullAddress
+              ? 'bg-amber-600 hover:bg-amber-700 active:scale-[0.98] text-white cursor-pointer'
               : 'bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white cursor-pointer'
           }`}
         >
-          <ShoppingBag size={16} className="shrink-0" />
+          {currentCustomer && isCustomerAuthenticated && !hasFullAddress ? (
+            <MapPin size={16} className="shrink-0" />
+          ) : (
+            <ShoppingBag size={16} className="shrink-0" />
+          )}
           <span className="truncate">
             {currentCustomer && isCustomerAuthenticated
-              ? `Place Order · Rs. ${grandTotal.toLocaleString('en-US')}`
+              ? hasFullAddress
+                ? `Place Order · Rs. ${grandTotal.toLocaleString('en-US')}`
+                : 'Add Delivery Address'
               : 'Sign In & Order Bag'}
           </span>
         </button>

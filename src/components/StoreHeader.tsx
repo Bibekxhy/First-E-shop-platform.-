@@ -20,15 +20,14 @@ import {
 } from 'lucide-react';
 import { RollingNumber } from './CraftMotionPrimitives';
 import { getBagTotalCount, useShoppingBag } from '../utils/shoppingBag';
-import { playGridStageAudio, stopGridAudio, unlockGridAudio } from '../utils/customGridAudio';
 import { getCustomGridPackById } from '../data/customGridPacks';
 import { isAnimationRemoved } from '../utils/animations';
 import {
-  cancelWorldBlast,
+  cancelWorldBlastIfLoaded,
   getWorldStyleFromPack,
-  isWorldBlastRunning,
-  triggerWorldBlast,
-} from '../utils/worldBlastOrchestrator';
+  isWorldBlastRunningFast,
+  stopGridAudioIfLoaded,
+} from '../utils/worldFxBridge';
 
 export const StoreHeader: React.FC = () => {
   const {
@@ -96,6 +95,41 @@ export const StoreHeader: React.FC = () => {
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+
+  // Lazily preload heavy Web Audio & WebGL blast engines ONLY when this customer has
+  // opted into Grid Pop-up animations or music so default shoppers download 0 kB on boot,
+  // while keeping Grid 4 audio unlock & trigger 100% synchronous on tap (iOS Safari safe).
+  const gridAudioModRef = useRef<typeof import('../utils/customGridAudio') | null>(null);
+  const worldBlastModRef = useRef<typeof import('../utils/worldBlastOrchestrator') | null>(null);
+
+  const gridPopupOptedIn =
+    activePortal === 'customer' &&
+    Boolean(currentCustomer) &&
+    !(currentCustomer?.preferences?.closeGridPopup ?? true);
+  const gridAnimsOptedIn = gridPopupOptedIn && Boolean(currentCustomer?.preferences?.gridAnimations);
+  const gridMusicOptedIn = gridPopupOptedIn && Boolean(currentCustomer?.preferences?.gridMusic);
+
+  useEffect(() => {
+    if (!gridAnimsOptedIn && !gridMusicOptedIn) return;
+    let cancelled = false;
+    if (!gridAudioModRef.current) {
+      void import('../utils/customGridAudio')
+        .then((mod) => {
+          if (!cancelled) gridAudioModRef.current = mod;
+        })
+        .catch(() => {});
+    }
+    if (gridAnimsOptedIn && !worldBlastModRef.current) {
+      void import('../utils/worldBlastOrchestrator')
+        .then((mod) => {
+          if (!cancelled) worldBlastModRef.current = mod;
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [gridAnimsOptedIn, gridMusicOptedIn]);
 
   useEffect(() => {
     const onBagLanded = () => {
@@ -420,7 +454,7 @@ export const StoreHeader: React.FC = () => {
                       key={n}
                       type="button"
                       onClick={(ev) => {
-                        if (isWorldBlastRunning()) return;
+                        if (isWorldBlastRunningFast()) return;
                         const sameSlot = productGridColumns === n;
                         const popupOpen =
                           activePortal === 'customer' &&
@@ -431,12 +465,12 @@ export const StoreHeader: React.FC = () => {
                         const transitionsRemoved = isAnimationRemoved(settings, 'pageTransitions');
 
                         if (musicOn) {
-                          unlockGridAudio();
+                          gridAudioModRef.current?.unlockGridAudio();
                         }
 
                         if (n !== 4) {
-                          cancelWorldBlast();
-                          stopGridAudio();
+                          cancelWorldBlastIfLoaded();
+                          stopGridAudioIfLoaded();
                           setProductGridColumns(n);
                           try {
                             window.dispatchEvent(
@@ -469,43 +503,74 @@ export const StoreHeader: React.FC = () => {
                             ? Math.round(rect.top + rect.height / 2)
                             : 88;
 
-                          // Start Slot 4 climax audio SYNCHRONOUSLY inside user gesture (0ms React effect delay!)
-                          const audioToken = musicOn
-                            ? playGridStageAudio(activePack, 4, { enabled: true })
-                            : 0;
+                          const fireBlastWithModules = (
+                            blastMod: typeof import('../utils/worldBlastOrchestrator'),
+                            audioMod: typeof import('../utils/customGridAudio') | null
+                          ) => {
+                            // Start Slot 4 climax audio SYNCHRONOUSLY inside user gesture when preloaded (0ms React effect delay!)
+                            const audioToken =
+                              musicOn && audioMod
+                                ? audioMod.playGridStageAudio(activePack, 4, { enabled: true })
+                                : 0;
 
-                          // Fire HUD pop-up & Hinata split-approach immediately while holding 4-col catalog reflow until opaque peak
-                          try {
-                            window.dispatchEvent(
-                              new CustomEvent('np-grid-slot-tap', {
-                                detail: {
-                                  slot: 4,
-                                  sameSlot,
-                                  deferredCommit: !sameSlot,
-                                  atomicBlastTriggered: true,
-                                  originX,
-                                  originY,
+                            // Fire HUD pop-up & Hinata split-approach immediately while holding 4-col catalog reflow until opaque peak
+                            try {
+                              window.dispatchEvent(
+                                new CustomEvent('np-grid-slot-tap', {
+                                  detail: {
+                                    slot: 4,
+                                    sameSlot,
+                                    deferredCommit: !sameSlot,
+                                    atomicBlastTriggered: true,
+                                    originX,
+                                    originY,
+                                  }
+                                })
+                              );
+                            } catch {
+                              /* ignore */
+                            }
+
+                            blastMod.triggerWorldBlast({
+                              world: worldStyle,
+                              pack: activePack,
+                              originX,
+                              originY,
+                              musicEnabled: musicOn,
+                              audioToken,
+                              isReplay: sameSlot,
+                              onAtomicSwap: () => {
+                                if (!sameSlot) {
+                                  setProductGridColumns(4);
                                 }
-                              })
-                            );
-                          } catch {
-                            /* ignore */
+                              },
+                            });
+                          };
+
+                          if (worldBlastModRef.current && (!musicOn || gridAudioModRef.current)) {
+                            fireBlastWithModules(worldBlastModRef.current, gridAudioModRef.current);
+                            return;
                           }
 
-                          triggerWorldBlast({
-                            world: worldStyle,
-                            pack: activePack,
-                            originX,
-                            originY,
-                            musicEnabled: musicOn,
-                            audioToken,
-                            isReplay: sameSlot,
-                            onAtomicSwap: () => {
-                              if (!sameSlot) {
-                                setProductGridColumns(4);
-                              }
-                            },
-                          });
+                          // Edge fallback if user tapped Grid 4 in the first few ms before preload resolved
+                          void Promise.all([
+                            worldBlastModRef.current
+                              ? Promise.resolve(worldBlastModRef.current)
+                              : import('../utils/worldBlastOrchestrator'),
+                            musicOn
+                              ? gridAudioModRef.current
+                                ? Promise.resolve(gridAudioModRef.current)
+                                : import('../utils/customGridAudio')
+                              : Promise.resolve(null),
+                          ])
+                            .then(([blastMod, audioMod]) => {
+                              worldBlastModRef.current = blastMod;
+                              if (audioMod) gridAudioModRef.current = audioMod;
+                              fireBlastWithModules(blastMod, audioMod);
+                            })
+                            .catch(() => {
+                              if (!sameSlot) setProductGridColumns(4);
+                            });
                           return;
                         }
 
