@@ -17,7 +17,9 @@ import {
   MapPin,
   Crown,
   Pencil,
-  Palette
+  Palette,
+  Truck,
+  Calendar
 } from 'lucide-react';
 import { acquireSheetDepth, consumeModalOriginStyle, pushCraftToast } from '../utils/craftMotion';
 import { addManyToBag, addToBag } from '../utils/shoppingBag';
@@ -29,7 +31,8 @@ import {
 } from '../utils/orderNotifications';
 
 import { isCombo } from '../utils/combo';
-import { deliveryFeeOf } from '../utils/delivery';
+import { deliveryFeeOf, estimateDeliveryForDistrict } from '../utils/delivery';
+import { DISTRICT_NAMES } from '../data/nepalLocations';
 import { resolveProductSizeChart } from '../utils/sizeChart';
 import { SizeChartModal } from './SizeChartModal';
 import { categorySaleLive, categorySaleEndingSoon, formatSaleCountdown, effectiveStockLimit } from '../utils/pricing';
@@ -108,8 +111,30 @@ export const OrderConfirmModal: React.FC = () => {
   const [promoErrorShakeTick, setPromoErrorShakeTick] = useState(0);
   const [promoCelebrateTick, setPromoCelebrateTick] = useState(0);
   const [originStyle, setOriginStyle] = useState<React.CSSProperties | undefined>(undefined);
+  const resolveSavedDistrict = (raw?: string | null): string => {
+    const normalized = estimateDeliveryForDistrict(raw)?.district;
+    return normalized && DISTRICT_NAMES.includes(normalized) ? normalized : 'Kathmandu';
+  };
+
+  const [selectedDeliveryDistrict, setSelectedDeliveryDistrict] = useState<string>(() =>
+    resolveSavedDistrict(currentCustomer?.district)
+  );
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
     getNotificationPermission()
+  );
+
+  useEffect(() => {
+    setSelectedDeliveryDistrict(resolveSavedDistrict(currentCustomer?.district));
+  }, [currentCustomer?.district, orderTargetItem?.id]);
+
+  const deliveryEstimate = useMemo(
+    () => estimateDeliveryForDistrict(selectedDeliveryDistrict),
+    [selectedDeliveryDistrict]
+  );
+
+  const receiptDeliveryEstimate = useMemo(
+    () => estimateDeliveryForDistrict(currentCustomer?.district?.trim() || selectedDeliveryDistrict),
+    [currentCustomer?.district, selectedDeliveryDistrict]
   );
 
   useEffect(() => {
@@ -841,6 +866,14 @@ export const OrderConfirmModal: React.FC = () => {
                     {currentCustomer?.municipality}, Ward {currentCustomer?.wardNo}, {currentCustomer?.district}
                   </span>
                 </div>
+                {receiptDeliveryEstimate && (
+                  <div data-testid="confirm-delivery-estimate" className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500 dark:text-slate-400 shrink-0">Est. Delivery</span>
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-400 text-right tabular-nums">
+                      {receiptDeliveryEstimate.dateRangeLabel} ({receiptDeliveryEstimate.daysLabel})
+                    </span>
+                  </div>
+                )}
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-500 dark:text-slate-400">Item Price</span>
                   <span className="font-bold font-mono tabular-nums text-slate-900 dark:text-white">
@@ -1384,6 +1417,70 @@ export const OrderConfirmModal: React.FC = () => {
                       </div>
                     )}
                   </div>
+                </div>
+              )}
+
+              {/* Estimated Delivery Date Range by Selected Nepal District */}
+              {!activeProduct?.isOutOfStock && deliveryEstimate && (
+                <div
+                  data-testid="checkout-delivery-estimate"
+                  className="w-full mt-2.5 px-3 py-2.5 rounded-xl border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/55 dark:bg-emerald-950/25 text-xs space-y-2 shrink-0"
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Truck size={14} className="text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                      <span className="font-bold text-slate-900 dark:text-white">Estimated Delivery</span>
+                    </div>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md whitespace-nowrap ${
+                        deliveryEstimate.isExpress
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      {deliveryEstimate.zoneLabel}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Calendar size={13} className="text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                      <span
+                        data-testid="checkout-delivery-estimate-range"
+                        className="font-extrabold text-slate-900 dark:text-white tabular-nums"
+                      >
+                        {deliveryEstimate.dateRangeLabel}
+                      </span>
+                      <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                        ({deliveryEstimate.daysLabel})
+                      </span>
+                    </div>
+                    <label className="sr-only" htmlFor="checkout-delivery-district-select">
+                      Select Nepal district for delivery estimate
+                    </label>
+                    <select
+                      id="checkout-delivery-district-select"
+                      data-testid="checkout-delivery-district-select"
+                      value={selectedDeliveryDistrict}
+                      onChange={(e) => setSelectedDeliveryDistrict(e.target.value)}
+                      className="max-w-[148px] min-h-8 px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-800 dark:text-slate-100 cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    >
+                      {DISTRICT_NAMES.map((d) => (
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                    {deliveryEstimate.district}
+                    {deliveryEstimate.province ? `, ${deliveryEstimate.province} Province` : ''}
+                    {currentCustomer?.district?.trim() &&
+                    currentCustomer.district.trim().toLowerCase() !== deliveryEstimate.district.toLowerCase()
+                      ? ` · Previewing ETA (saved address: ${currentCustomer.district.trim()})`
+                      : ' · Dispatched from Kathmandu (excl. Saturday)'}
+                  </p>
                 </div>
               )}
 

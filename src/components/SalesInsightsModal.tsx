@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { BarChart3, Award, Layers, PackageX, Search, X, Info } from 'lucide-react';
 import type { CustomerOrder, ProductGroup } from '../types/store';
-import type { SalesRange, SaleLine } from '../utils/sales';
+import { shopDay, type SalesRange, type SaleLine } from '../utils/sales';
 import { salesInsights } from '../utils/insights';
 import { OwnerToolShell } from './OwnerToolShell';
 
@@ -34,10 +34,24 @@ export const SalesInsightsModal: React.FC<{
 }> = ({ orders, ledger, groups, categoryName, range, setRange, salesResetAt, onClose }) => {
   const [section, setSection] = useState<InsightSection>('overview');
   const [searchQuery, setSearchQuery] = useState('');
+  const [shopDayKey, setShopDayKey] = useState(() => shopDay(new Date()));
+
+  useEffect(() => {
+    const syncDay = () => {
+      const next = shopDay(new Date());
+      setShopDayKey((prev) => (prev === next ? prev : next));
+    };
+    const timer = window.setInterval(syncDay, 60_000);
+    document.addEventListener('visibilitychange', syncDay);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', syncDay);
+    };
+  }, []);
 
   const ins = useMemo(
     () => salesInsights(orders, ledger, groups, range, new Date(), salesResetAt),
-    [orders, ledger, groups, range, salesResetAt]
+    [orders, ledger, groups, range, salesResetAt, shopDayKey]
   );
 
   const q = searchQuery.trim().toLowerCase();

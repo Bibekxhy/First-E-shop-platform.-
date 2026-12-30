@@ -308,7 +308,7 @@ export function addSubscription(customerNumber: string, subscription: any, userA
   const ok = savePushStore(store, true);
   if (ok) {
     for (const prevCust of detachedFromCustomers) {
-      void deletePushSubscriptionInSupabase(prevCust, cleanEndpoint).catch(() => { /* best effort */ });
+      void deletePushSubscriptionInSupabase(cleanEndpoint, prevCust).catch(() => { /* best effort */ });
     }
     void upsertPushSubscriptionInSupabase(cNum, newSub, prunedEndpoints).catch(() => { /* best effort */ });
   }

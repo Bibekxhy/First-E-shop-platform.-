@@ -119,7 +119,7 @@ const CropScreen: React.FC<{ job: NonNullable<ReturnType<typeof getCropSnapshot>
           <button type="button" onClick={() => setView(defaultView(w, h))} className="min-h-10 rounded-xl border border-slate-300 dark:border-slate-600 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"><RotateCcw size={14} />Auto-crop again</button>
         </div>
 
-        {lowRes && <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">This picture is small ({w} × {h}). It will look a little soft at {PRODUCT_IMAGE_SIZE} px. A bigger photo is better.</p>}
+        {lowRes && <p className="text-[11px] text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/80 rounded-lg px-2.5 py-1.5">This picture is small ({w} × {h}). It will look a little soft at {PRODUCT_IMAGE_SIZE} px. A bigger photo is better.</p>}
 
         <button type="button" data-testid="crop-use" disabled={busy} onClick={use} className="w-full min-h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-black cursor-pointer">Use this picture</button>
         {remaining > 0 && (

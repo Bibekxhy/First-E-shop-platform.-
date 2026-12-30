@@ -98,6 +98,9 @@ export function publicCustomer(c: any, opts?: { redactUntilPinSet?: boolean }) {
     typeof c?.preferences?.closeGridPopup === 'boolean'
       ? c.preferences.closeGridPopup
       : true;
+  const rawCols = Number(c?.preferences?.gridColumns);
+  const gridColumns: 1 | 2 | 3 | 4 =
+    rawCols === 1 || rawCols === 2 || rawCols === 3 || rawCols === 4 ? rawCols : 4;
   return {
     customerNumber: c.customerNumber,
     username: redact ? '' : c.username,
@@ -114,7 +117,8 @@ export function publicCustomer(c: any, opts?: { redactUntilPinSet?: boolean }) {
     preferences: {
       closeGridPopup,
       gridAnimations: closeGridPopup ? false : Boolean(c?.preferences?.gridAnimations),
-      gridMusic: closeGridPopup ? false : Boolean(c?.preferences?.gridMusic)
+      gridMusic: closeGridPopup ? false : Boolean(c?.preferences?.gridMusic),
+      gridColumns
     },
     createdAt: c.createdAt
   };

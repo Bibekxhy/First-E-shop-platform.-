@@ -14,7 +14,7 @@ import { orderDeliveryCharge, orderToPay } from '../../utils/delivery.ts';
 import { cleanPin } from '../../utils/deliveryPin.ts';
 import { assignProductCodes } from '../../utils/productCode.ts';
 import { assignProductSlugs } from '../../utils/productSlug.ts';
-import { totalSales, orderValue, isAfterSalesReset } from '../../utils/sales.ts';
+import { totalSales, orderValue, netOrderItems, isAfterSalesReset, shopDay, shopDayFromMs } from '../../utils/sales.ts';
 import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
@@ -24,7 +24,25 @@ import path from 'path';
 export type IntegrationRoutesDeps = Record<string, any>;
 
 export function registerIntegrationRoutes(app: any, deps: IntegrationRoutesDeps): void {
-  const { getSessionFromRequest, shared, requireRole, DATA_DIR, flushShared, broadcastRealtimeSync, DATA_IMG, IMG_EXT, IMG_DIR, storeCustomerMessage } = deps;
+  const { getSessionFromRequest, rejectIfBlacklistedSession, findCustomerByNumber, shared, requireRole, DATA_DIR, flushShared, broadcastRealtimeSync, DATA_IMG, IMG_EXT, IMG_DIR, storeCustomerMessage } = deps;
+  const lookupCustomerByNumber = (num: string): any | null =>
+    typeof findCustomerByNumber === 'function'
+      ? findCustomerByNumber(num)
+      : (shared.customers || []).find((c: any) => String(c?.customerNumber) === String(num)) || null;
+  const requireCustomerAccountSession = (req: any, res: any, errorMsg?: string): any | null => {
+    if (rejectIfBlacklistedSession?.(req, res)) return null;
+    const session = getSessionFromRequest(req);
+    if (!session || session.role !== 'customer' || !session.customerNumber) {
+      res.status(401).json(errorMsg ? { ok: false, error: errorMsg } : { ok: false });
+      return null;
+    }
+    const acct = lookupCustomerByNumber(String(session.customerNumber));
+    if (acct && !acct.loginPinHash) {
+      res.status(403).json({ ok: false, code: 'pin_setup_required', error: 'Please set your 6-digit login PIN first.' });
+      return null;
+    }
+    return session;
+  };
   // Names that are created further down in server.ts (after this registration): looked up only when a request arrives.
   const lateRef = (get: () => any): any => new Proxy(function () {}, { get: (_t, k) => { const o = get(); const v = o?.[k]; return typeof v === 'function' ? v.bind(o) : v; }, apply: (_t, _this, args) => get()(...args) });
   const purgeExpiredOrders = lateRef(() => deps.late().purgeExpiredOrders);
@@ -44,7 +62,7 @@ export function registerIntegrationRoutes(app: any, deps: IntegrationRoutesDeps)
   app.get('/api/v1/integration/whoami', (req: any, res: any) => {
     const session = getSessionFromRequest(req);
     res.setHeader('Cache-Control', 'no-store');
-    if (!session || session.role === 'customer') return res.status(401).json({ ok: false, authenticated: false });
+    if (!session || (session.role !== 'owner' && session.role !== 'service')) return res.status(401).json({ ok: false, authenticated: false });
     const isKey = session.token.startsWith('api:');
     return res.json({
       ok: true,
@@ -89,43 +107,60 @@ export function registerIntegrationRoutes(app: any, deps: IntegrationRoutesDeps)
   });
 
   // Owner Hub sales trend for an app: money per day (Nepal time), best sellers and best districts over the last 7, 14 or 30 days.
-  const NEPAL_OFFSET_MS = (5 * 60 + 45) * 60 * 1000;
-  const nepalDay = (d: Date) => new Date(d.getTime() + NEPAL_OFFSET_MS).toISOString().slice(0, 10);
+  const nepalDay = (d: Date) => shopDay(d);
   const salesTrendData = (days: number) => {
     purgeExpiredOrders();
     const orders = (shared.orders || []) as any[], ledger = (shared.salesLedger || []) as any[];
     const resetAt = shared.settings?.salesResetAt;
     const now = new Date();
     const keys: string[] = [];
-    for (let i = days - 1; i >= 0; i--) keys.push(nepalDay(new Date(now.getTime() - i * 86400000)));
+    for (let i = days - 1; i >= 0; i--) keys.push(shopDayFromMs(now.getTime() - i * 86400000));
     const perDay = new Map(keys.map((k) => [k, { date: k, amount: 0, count: 0 }]));
     const prod = new Map<string, { name: string; qty: number; amount: number }>();
     const dist = new Map<string, { name: string; amount: number; count: number }>();
-    const live = new Set(orders.map((o) => o?.id));
+    const live = new Set<string>();
+    const seenLiveCompleted = new Set<string>();
     const addProduct = (name: string, qty: number, amount: number) => {
       const n = String(name || '').trim().slice(0, 80); if (!n) return;
+      const safeQ = Number.isFinite(qty) && qty > 0 ? qty : 0;
+      const safeA = Number.isFinite(amount) && amount > 0 ? amount : 0;
       const k = n.toLowerCase(); const e = prod.get(k) || { name: n, qty: 0, amount: 0 };
-      e.qty += qty; e.amount += amount; prod.set(k, e);
+      e.qty += safeQ; e.amount += safeA; prod.set(k, e);
     };
-    for (const l of ledger) {
-      if (!l || live.has(l.id)) continue;
-      if (!isAfterSalesReset(l.at, resetAt)) continue;
-      const d = new Date(l.at); if (isNaN(d.getTime())) continue;
-      const row = perDay.get(nepalDay(d)); if (!row) continue;
-      row.amount += Number(l.amount) || 0; row.count++;
-      for (const it of Array.isArray(l.items) ? l.items : []) addProduct(it.name, Number(it.qty) || 0, Number(it.amount) || 0);
-    }
     for (const o of orders) {
-      if (o?.status !== 'completed') continue;
+      if (!o || o.id === undefined || o.id === null || o.id === '') continue;
+      const oid = String(o.id);
+      live.add(oid);
+      if (o.status !== 'completed' || seenLiveCompleted.has(oid)) continue;
+      seenLiveCompleted.add(oid);
       const at = o.deliveredAt || o.updatedAt || o.createdAt;
       if (!isAfterSalesReset(at, resetAt)) continue;
-      const d = new Date(at); if (isNaN(d.getTime())) continue;
-      const row = perDay.get(nepalDay(d)); if (!row) continue;
+      const dayKey = shopDayFromMs(Date.parse(String(at || '')));
+      const row = perDay.get(dayKey); if (!row) continue;
       const value = orderValue(o);
       row.amount += value; row.count++;
-      for (const it of Array.isArray(o.items) ? o.items : []) addProduct(it.name, Number(it.quantity) || 0, (Number(it.price) || 0) * (Number(it.quantity) || 0));
+      for (const it of netOrderItems(o)) addProduct(it.name, it.quantity, it.amount);
       const dn = String(o.district || '').trim();
       if (dn) { const e = dist.get(dn.toLowerCase()) || { name: dn, amount: 0, count: 0 }; e.amount += value; e.count++; dist.set(dn.toLowerCase(), e); }
+    }
+    const countedLedger = new Set<string>();
+    for (const l of ledger) {
+      if (!l || l.id === undefined || l.id === null || l.id === '') continue;
+      const lid = String(l.id);
+      if (live.has(lid) || countedLedger.has(lid)) continue;
+      countedLedger.add(lid);
+      if (!isAfterSalesReset(l.at, resetAt)) continue;
+      const dayKey = shopDayFromMs(Date.parse(String(l.at || '')));
+      const row = perDay.get(dayKey); if (!row) continue;
+      const lineAmt = Number.isFinite(Number(l.amount)) && Number(l.amount) > 0 ? Number(l.amount) : 0;
+      row.amount += lineAmt; row.count++;
+      const lItems = Array.isArray(l.items) ? l.items : [];
+      const rawSum = lItems.reduce((s: number, it: any) => s + (Number.isFinite(Number(it?.amount)) && Number(it?.amount) > 0 ? Number(it.amount) : 0), 0);
+      const scale = rawSum > 0 && lineAmt < rawSum ? lineAmt / rawSum : 1;
+      for (const it of lItems) {
+        const amt = (Number.isFinite(Number(it?.amount)) && Number(it?.amount) > 0 ? Number(it.amount) : 0) * scale;
+        addProduct(it?.name, Number(it?.qty) || 0, amt);
+      }
     }
     const round = (n: number) => Math.round(n);
     return {
@@ -828,8 +863,8 @@ export function registerIntegrationRoutes(app: any, deps: IntegrationRoutesDeps)
   app.delete('/api/v1/integration/orders/:id/track', requireRole('owner', 'service'), orderTrackStopHandler);
   // A customer shares their live position for their OWN order (until it is delivered; one day at most), so the delivery person finds the exact door.
   app.post('/api/orders/:id/share-location', (req: any, res: any) => {
-    const session = getSessionFromRequest(req);
-    if (!session || session.role !== 'customer') return res.status(401).json({ ok: false, error: 'Sign in to share your location.' });
+    const session = requireCustomerAccountSession(req, res, 'Sign in to share your location.');
+    if (!session) return;
     const id = String(req.params.id);
     const o = (shared.orders || []).find((x: any) => String(x.id) === id && x.customerNumber === session.customerNumber);
     if (!o) return res.status(404).json({ ok: false, error: 'Order not found.' });
@@ -849,25 +884,24 @@ export function registerIntegrationRoutes(app: any, deps: IntegrationRoutesDeps)
     return res.json({ ok: true, until: custSpots.get(id)!.until });
   });
   app.delete('/api/orders/:id/share-location', (req: any, res: any) => {
-    const session = getSessionFromRequest(req);
-    if (!session || session.role !== 'customer') return res.status(401).json({ ok: false });
+    const session = requireCustomerAccountSession(req, res);
+    if (!session) return;
     const id = String(req.params.id);
     const o = (shared.orders || []).find((x: any) => String(x.id) === id && x.customerNumber === session.customerNumber);
-    if (o) {
-      custSpots.delete(id);
-      broadcastRealtimeSync({
-        type: 'tracking',
-        orderId: id,
-        targetCustomerNumbers: [String(session.customerNumber)]
-      });
-    }
+    if (!o) return res.status(404).json({ ok: false, error: 'Order not found.' });
+    custSpots.delete(id);
+    broadcastRealtimeSync({
+      type: 'tracking',
+      orderId: id,
+      targetCustomerNumbers: [String(session.customerNumber)]
+    });
     return res.json({ ok: true });
   });
   // The customer sees the rider of THEIR order only, only while it is out for delivery.
   app.get('/api/orders/:id/track', (req: any, res: any) => {
     res.setHeader('Cache-Control', 'no-store');
-    const session = getSessionFromRequest(req);
-    if (!session || session.role !== 'customer') return res.status(401).json({ ok: false, error: 'Sign in to follow your delivery.' });
+    const session = requireCustomerAccountSession(req, res, 'Sign in to follow your delivery.');
+    if (!session) return;
     const o = (shared.orders || []).find((x: any) => String(x.id) === String(req.params.id) && x.customerNumber === session.customerNumber);
     if (!o) return res.status(404).json({ ok: false, error: 'Order not found.' });
     const l = liveFor(o);
@@ -1086,8 +1120,8 @@ export function registerIntegrationRoutes(app: any, deps: IntegrationRoutesDeps)
   };
   app.get('/api/orders/:id/tracking', (req: any, res: any) => {
     res.setHeader('Cache-Control', 'no-store');
-    const session = getSessionFromRequest(req);
-    if (!session || session.role !== 'customer') return res.status(401).json({ ok: false, error: 'Sign in to follow your delivery.' });
+    const session = requireCustomerAccountSession(req, res, 'Sign in to follow your delivery.');
+    if (!session) return;
     const o = (shared.orders || []).find((x: any) => String(x.id) === String(req.params.id) && x.customerNumber === session.customerNumber);
     if (!o) return res.status(404).json({ ok: false, error: 'Order not found.' });
     return res.json(trackingFor(o, 'customer'));
@@ -1143,9 +1177,10 @@ export function registerIntegrationRoutes(app: any, deps: IntegrationRoutesDeps)
   // The customer's order box asks whether the delivery person is waiting for their location (only their own order).
   app.get('/api/orders/:id/location-ask', (req: any, res: any) => {
     res.setHeader('Cache-Control', 'no-store');
-    const session = getSessionFromRequest(req);
-    if (!session || session.role !== 'customer') return res.status(401).json({ ok: false });
+    const session = requireCustomerAccountSession(req, res);
+    if (!session) return;
     const o: any = (shared.orders || []).find((x: any) => String(x.id) === String(req.params.id) && x.customerNumber === session.customerNumber);
+    if (!o) return res.status(404).json({ ok: false, error: 'Order not found.' });
     const a = locAskFor(o);
     return res.json({ ok: true, asked: !!a, by: a?.by || '' });
   });

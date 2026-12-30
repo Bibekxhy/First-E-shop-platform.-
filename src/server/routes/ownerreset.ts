@@ -28,6 +28,9 @@ export function registerOwnerResetRoutes(app: any, deps: OwnerResetRoutesDeps): 
       if (purpose === 'change_email') {
         return res.status(410).json({ ok: false, error: 'This way of changing the Reset Email was removed. Use Owner profile > Reset Email (Gmail + App Password).' });
       }
+      if (purpose !== 'forgot_password' && purpose !== 'change_owner_credentials' && purpose !== 'change_manager_credentials') {
+        return res.status(400).json({ ok: false, error: 'Invalid verification purpose.' });
+      }
 
       // Auto-resolve store recovery email for credential changes
       if (!email || purpose === 'change_owner_credentials' || purpose === 'change_manager_credentials') {
@@ -158,6 +161,12 @@ export function registerOwnerResetRoutes(app: any, deps: OwnerResetRoutesDeps): 
 
       if (purpose === 'change_email') {
         return res.status(410).json({ ok: false, error: 'This way of changing the Reset Email was removed. Use Owner profile > Reset Email (Gmail + App Password).' });
+      }
+      if (purpose !== 'forgot_password' && purpose !== 'change_owner_credentials' && purpose !== 'change_manager_credentials') {
+        return res.status(400).json({ ok: false, error: 'Invalid verification purpose.' });
+      }
+      if (purpose !== 'forgot_password' && getSessionFromRequest(req)?.role !== 'owner') {
+        return res.status(403).json({ ok: false, error: 'Owner sign-in required.' });
       }
 
       if (!email || purpose === 'change_owner_credentials' || purpose === 'change_manager_credentials') {

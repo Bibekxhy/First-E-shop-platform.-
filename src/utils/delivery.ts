@@ -7,6 +7,8 @@
 // - order.totalPrice stays the PRODUCTS total only, so sales reports, repricing and the old data checks keep their meaning.
 //   What the customer pays / the rider collects is orderToPay(order) = products + delivery.
 
+import { getProvinceForDistrict, NEPAL_DISTRICTS } from '../data/nepalLocations';
+
 export const DEFAULT_DELIVERY_FEE = 100;
 export const MAX_DELIVERY_FEE = 10000;
 
@@ -38,3 +40,153 @@ export const orderToPay = (o: { totalPrice?: unknown; deliveryCharge?: unknown; 
 
 /** One short sentence for the customer, e.g. in the chatbot and at checkout. */
 export const deliveryFeeText = (fee: number): string => (fee > 0 ? `Delivery charge: Rs. ${fee} per order` : 'Free delivery');
+
+export interface DeliveryEstimate {
+  district: string;
+  province: string;
+  minDays: number;
+  maxDays: number;
+  daysLabel: string;
+  dateRangeLabel: string;
+  zoneLabel: string;
+  isExpress: boolean;
+  startDate: Date;
+  endDate: Date;
+}
+
+const VALLEY_EXPRESS_DISTRICTS = new Set([
+  'kathmandu',
+  'lalitpur',
+  'bhaktapur'
+]);
+
+const MAJOR_HUB_DISTRICTS = new Set([
+  'kavrepalanchok',
+  'dhading',
+  'nuwakot',
+  'makwanpur',
+  'chitwan',
+  'sindhupalchok',
+  'sindhuli',
+  'kaski',
+  'tanahun',
+  'nawalpur (nawalparasi east)',
+  'parasi (nawalparasi west)',
+  'rupandehi',
+  'dang',
+  'banke',
+  'morang',
+  'sunsari',
+  'jhapa',
+  'parsa',
+  'bara',
+  'dhanusha',
+  'kailali',
+  'surkhet'
+]);
+
+const REMOTE_MOUNTAIN_DISTRICTS = new Set([
+  'dolpa',
+  'humla',
+  'mugu',
+  'jumla',
+  'kalikot',
+  'manang',
+  'mustang',
+  'solukhumbu',
+  'taplejung',
+  'sankhuwasabha',
+  'bajura',
+  'bajhang',
+  'darchula',
+  'rasuwa',
+  'rukum east',
+  'jajarkot'
+]);
+
+const CANONICAL_DISTRICT_BY_KEY = new Map<string, string>(
+  NEPAL_DISTRICTS.map((d) => [d.district.toLowerCase(), d.district])
+);
+
+/** Adds delivery business days in Nepal (skips Saturday, Nepal's weekly off day). */
+function addNepalDeliveryDays(base: Date, days: number): Date {
+  const result = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+  let remaining = Math.max(0, Math.round(days));
+  while (remaining > 0) {
+    result.setDate(result.getDate() + 1);
+    if (result.getDay() !== 6) {
+      remaining -= 1;
+    }
+  }
+  return result;
+}
+
+function formatShortDate(d: Date): string {
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+function formatDeliveryRange(start: Date, end: Date): string {
+  const sameYear = start.getFullYear() === end.getFullYear();
+  const sameMonth = sameYear && start.getMonth() === end.getMonth();
+  if (sameMonth && start.getDate() === end.getDate()) {
+    return formatShortDate(start);
+  }
+  if (sameMonth) {
+    const month = start.toLocaleDateString('en-US', { month: 'short' });
+    return `${month} ${start.getDate()} – ${end.getDate()}`;
+  }
+  return `${formatShortDate(start)} – ${formatShortDate(end)}`;
+}
+
+/**
+ * Calculates an estimated delivery date range for any of Nepal's 77 districts
+ * dispatching from Kathmandu (skipping Saturday courier off-days).
+ */
+export function estimateDeliveryForDistrict(
+  rawDistrict: string | null | undefined,
+  now: Date = new Date()
+): DeliveryEstimate | null {
+  const trimmed = (rawDistrict || '').trim();
+  if (!trimmed) return null;
+
+  const key = trimmed.toLowerCase();
+  const district = CANONICAL_DISTRICT_BY_KEY.get(key) || trimmed;
+  const province = getProvinceForDistrict(district);
+
+  let minDays = 3;
+  let maxDays = 5;
+  let zoneLabel = 'Nationwide Courier';
+  let isExpress = false;
+
+  if (VALLEY_EXPRESS_DISTRICTS.has(key)) {
+    minDays = 1;
+    maxDays = 2;
+    zoneLabel = 'Kathmandu Valley Express';
+    isExpress = true;
+  } else if (MAJOR_HUB_DISTRICTS.has(key)) {
+    minDays = 2;
+    maxDays = 4;
+    zoneLabel = 'Major City Courier';
+  } else if (REMOTE_MOUNTAIN_DISTRICTS.has(key)) {
+    minDays = 5;
+    maxDays = 8;
+    zoneLabel = 'Mountain & Remote Courier';
+  }
+
+  const startDate = addNepalDeliveryDays(now, minDays);
+  const endDate = addNepalDeliveryDays(now, maxDays);
+
+  return {
+    district,
+    province,
+    minDays,
+    maxDays,
+    daysLabel: `${minDays}–${maxDays} days`,
+    dateRangeLabel: formatDeliveryRange(startDate, endDate),
+    zoneLabel,
+    isExpress,
+    startDate,
+    endDate
+  };
+}
+

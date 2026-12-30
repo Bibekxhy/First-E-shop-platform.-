@@ -105,7 +105,25 @@ export const MobileStickyBagBar: React.FC<MobileStickyBagBarProps> = ({
     prevUnitsRef.current = summary.totalUnits;
   }, [summary.totalUnits]);
 
-  if (!isCustomerStore || summary.totalUnits <= 0 || hidden || blastRunning || fullViewOpen) {
+  const isBarVisible = Boolean(
+    isCustomerStore && summary.totalUnits > 0 && !hidden && !blastRunning && !fullViewOpen
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    document.body.dataset.npStickyBagVisible = isBarVisible ? 'true' : 'false';
+    try {
+      window.dispatchEvent(new CustomEvent('np-sticky-bag-visible', { detail: isBarVisible }));
+    } catch { /* ignore */ }
+    return () => {
+      document.body.dataset.npStickyBagVisible = 'false';
+      try {
+        window.dispatchEvent(new CustomEvent('np-sticky-bag-visible', { detail: false }));
+      } catch { /* ignore */ }
+    };
+  }, [isBarVisible]);
+
+  if (!isBarVisible) {
     return null;
   }
 

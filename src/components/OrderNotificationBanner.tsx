@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useStore } from '../context/StoreContext';
 import {
   InAppNotification,
@@ -10,7 +11,8 @@ import {
   registerNotificationWorker,
   isInsideFrame
 } from '../utils/orderNotifications';
-import { Truck, CheckCircle2, Bell, X, ChevronRight } from 'lucide-react';
+import { useHeaderToastOffset } from '../hooks/useHeaderToastOffset';
+import { Truck, CheckCircle2, Bell, X, ChevronRight, AlertTriangle } from 'lucide-react';
 
 // We ask only ONCE per device/session. After the shopper has answered (or closed our question) we never show it again.
 const ASKED_KEY = 'np_notif_asked_v1';
@@ -128,61 +130,58 @@ export const OrderNotificationBanner: React.FC = () => {
     }, 9000);
   };
 
-  return (
-    <div className="fixed top-3 inset-x-0 z-[100] flex flex-col items-center pointer-events-none px-3 gap-2">
+  const hasAnyBanner = Boolean(notification || askNote || showPromptBanner);
+  const headerTopPx = useHeaderToastOffset(hasAnyBanner);
+
+  if (!hasAnyBanner || typeof document === 'undefined') return null;
+
+  return createPortal(
+    <div
+      style={{ top: `${headerTopPx}px` }}
+      className="fixed inset-x-3 sm:inset-x-0 z-[100] flex flex-col items-center pointer-events-none sm:px-3 gap-2"
+    >
       {/* 1. Live Order Lifecycle Toast (Dispatch or Completed) */}
       {notification && (
         <div
           role="alert"
           aria-live="assertive"
-          className="pointer-events-auto max-w-md w-full bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border-2 border-emerald-500/80 dark:border-emerald-500/60 p-3.5 sm:p-4 animate-in slide-in-from-top-4 fade-in duration-300 flex items-start justify-between gap-3"
+          className="pointer-events-auto max-w-md w-full bg-white/95 dark:bg-slate-900/95 text-slate-900 dark:text-slate-100 rounded-2xl shadow-[0_14px_34px_-10px_rgba(15,23,42,0.24)] dark:shadow-[0_18px_40px_-10px_rgba(0,0,0,0.65)] border border-slate-200/90 dark:border-slate-700/80 backdrop-blur-md p-3.5 animate-in slide-in-from-top-2 fade-in duration-150 flex items-start gap-3"
         >
-          {/* Left Icon Badge */}
+          {/* Left Icon Tile */}
           <div
-            className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 shadow-sm ${
+            aria-hidden="true"
+            className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
               notification.type === 'dispatch'
-                ? 'bg-sky-100 dark:bg-sky-950/80 text-sky-600 dark:text-sky-300'
-                : 'bg-emerald-100 dark:bg-emerald-950/80 text-emerald-600 dark:text-emerald-300'
+                ? 'bg-sky-50 dark:bg-sky-950/70 text-sky-600 dark:text-sky-400'
+                : 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400'
             }`}
           >
             {notification.type === 'dispatch' ? (
-              <Truck className="w-6 h-6" />
+              <Truck className="w-5 h-5" strokeWidth={2.1} />
             ) : (
-              <CheckCircle2 className="w-6 h-6" />
+              <CheckCircle2 className="w-5 h-5" strokeWidth={2.1} />
             )}
           </div>
 
           {/* Center Message */}
           <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <h4 className="text-sm font-black text-slate-900 dark:text-white tracking-tight">
-                {notification.title}
-              </h4>
-              <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 uppercase">
-                Live Update
-              </span>
-            </div>
+            <h4 className="text-sm font-semibold text-slate-900 dark:text-white leading-snug">
+              {notification.title}
+            </h4>
             <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 leading-snug">
               {notification.body}
             </p>
-            <div className="mt-2 flex items-center gap-2">
+            <div className="mt-2.5 flex items-center">
               <button
                 type="button"
                 onClick={() => {
                   setNotification(null);
                   setIsCustomerOrdersOpen(true);
                 }}
-                className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-colors flex items-center gap-1 cursor-pointer shadow-xs active:scale-95"
+                className="min-h-8 px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition-all inline-flex items-center gap-1 cursor-pointer active:scale-[0.98] whitespace-nowrap"
               >
                 <span>View Orders</span>
                 <ChevronRight size={13} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setNotification(null)}
-                className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer px-1 py-0.5"
-              >
-                Dismiss
               </button>
             </div>
           </div>
@@ -191,24 +190,34 @@ export const OrderNotificationBanner: React.FC = () => {
           <button
             type="button"
             onClick={() => setNotification(null)}
-            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-md cursor-pointer"
+            className="min-w-8 min-h-8 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer shrink-0 transition-colors"
             aria-label="Close notification"
           >
-            <X size={16} />
+            <X size={15} />
           </button>
         </div>
       )}
 
+      {/* 2. Permission Blocked / Browser Hint Note */}
       {askNote && !notification && (
-        <div role="alert" className="pointer-events-auto max-w-md w-full bg-amber-50 text-amber-900 border border-amber-300 rounded-2xl shadow-lg p-3 text-[11px] font-semibold leading-snug flex items-start gap-2">
-          <span className="flex-1">{askNote}</span>
+        <div
+          role="alert"
+          className="pointer-events-auto max-w-md w-full bg-amber-50/98 dark:bg-amber-950/95 text-amber-900 dark:text-amber-100 border border-amber-200 dark:border-amber-800/80 backdrop-blur-md rounded-2xl shadow-[0_14px_34px_-10px_rgba(15,23,42,0.2)] p-3 text-xs font-medium leading-snug flex items-start gap-2.5 animate-in slide-in-from-top-2 fade-in duration-150"
+        >
+          <div
+            aria-hidden="true"
+            className="w-8 h-8 rounded-xl bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0"
+          >
+            <AlertTriangle size={15} strokeWidth={2.2} />
+          </div>
+          <span className="flex-1 min-w-0 pt-0.5">{askNote}</span>
           <button
             type="button"
             onClick={() => {
               if (askNoteTimerRef.current) { clearTimeout(askNoteTimerRef.current); askNoteTimerRef.current = null; }
               setAskNote('');
             }}
-            className="text-amber-700 hover:text-amber-950 p-0.5 rounded cursor-pointer shrink-0"
+            className="min-w-8 min-h-8 inline-flex items-center justify-center text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/60 rounded-lg cursor-pointer shrink-0 transition-colors"
             aria-label="Dismiss notification note"
           >
             <X size={14} />
@@ -216,50 +225,54 @@ export const OrderNotificationBanner: React.FC = () => {
         </div>
       )}
 
-      {/* 2. Site Notification Permission Request Banner (Allow only) */}
+      {/* 3. Site Notification Permission Request Banner */}
       {showPromptBanner && !notification && (
         <div
           role="status"
-          className="pointer-events-auto max-w-md w-full bg-slate-900/95 dark:bg-slate-950/95 text-white backdrop-blur-md rounded-2xl shadow-xl border border-slate-700/80 p-3 sm:p-3.5 animate-in slide-in-from-top-2 fade-in duration-200 flex items-center justify-between gap-3"
+          className="pointer-events-auto max-w-md w-full bg-white/95 dark:bg-slate-900/95 text-slate-900 dark:text-slate-100 backdrop-blur-md rounded-2xl shadow-[0_14px_34px_-10px_rgba(15,23,42,0.24)] dark:shadow-[0_18px_40px_-10px_rgba(0,0,0,0.65)] border border-slate-200/90 dark:border-slate-700/80 px-3.5 py-2.5 animate-in slide-in-from-top-2 fade-in duration-150 flex items-center gap-3"
         >
-          <div className="w-9 h-9 rounded-xl bg-rose-500/20 text-rose-400 flex items-center justify-center shrink-0">
-            <Bell className="w-5 h-5" />
+          <div
+            aria-hidden="true"
+            className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-950/70 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0"
+          >
+            <Bell className="w-4 h-4" strokeWidth={2.2} />
           </div>
 
           <div className="flex-1 min-w-0">
-            <p className="text-xs font-bold text-white tracking-tight">
-              Allow notifications?
+            <p className="text-sm font-semibold text-slate-900 dark:text-white leading-tight">
+              Order alerts
             </p>
-            <p className="text-[11px] text-slate-300 leading-tight">
-              We will tell you when your order is accepted and when it is completed.
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
+              Get notified when your order is accepted or delivered.
             </p>
             {isIOS && !isStandalone && (
-              <p className="text-[11px] text-amber-300 mt-1 font-medium leading-tight">
-                To get notifications on iPhone, add this shop to your Home Screen
+              <p className="text-[11px] text-amber-700 dark:text-amber-300 mt-1 font-medium leading-tight">
+                On iPhone, add this shop to your Home Screen first.
               </p>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={handleRequestPermission}
-              className="px-3 py-1.5 bg-rose-500 hover:bg-rose-600 text-white rounded-xl text-xs font-extrabold cursor-pointer transition-all shadow-xs active:scale-95"
+              className="min-h-9 px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-semibold cursor-pointer transition-all active:scale-[0.98] whitespace-nowrap"
             >
               Allow
             </button>
             <button
               type="button"
               onClick={() => { markAsked(); setShowPromptBanner(false); }}
-              className="p-1.5 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+              className="min-w-8 min-h-8 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer transition-colors"
               aria-label="Not now"
               title="Not now"
             >
-              <X size={14} />
+              <X size={15} />
             </button>
           </div>
         </div>
       )}
-    </div>
+    </div>,
+    document.body
   );
 };

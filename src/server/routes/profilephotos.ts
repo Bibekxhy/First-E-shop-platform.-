@@ -40,6 +40,7 @@ export function registerProfilePhotoRoutes(app: any, deps: Record<string, any>):
   };
 
   app.get('/api/customers/:num/photo', async (req: any, res: any) => {
+    if (deps.rejectIfBlacklistedSession?.(req, res)) return;
     if (!PROFILE_PHOTOS_ENABLED) return res.status(404).end(); // feature off: everyone shows the default avatar
     const n = numberFor(req, getSessionFromRequest(req));
     if (!n) return res.status(404).end();

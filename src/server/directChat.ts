@@ -15,6 +15,26 @@ export const cleanDirectChatText = (raw: unknown): string =>
     .trim()
     .slice(0, DIRECT_CHAT_MAX_TEXT);
 
+/** Clamp persisted unread counters to actual unread messages so empty or read threads can never show phantom mail badges. */
+export const reconcileThreadUnread = (t: DirectChatThread): DirectChatThread => {
+  const msgs = Array.isArray(t.messages) ? t.messages : [];
+  if (msgs.length === 0) {
+    if (t.unreadForCustomer === 0 && t.unreadForManager === 0) return t;
+    return { ...t, unreadForCustomer: 0, unreadForManager: 0 };
+  }
+  let actualUnreadForMgr = 0;
+  let actualUnreadForCust = 0;
+  for (const m of msgs) {
+    if (!m || m.readAt) continue;
+    if (m.senderRole === 'customer') actualUnreadForMgr++;
+    else if (m.senderRole === 'manager' || m.senderRole === 'owner') actualUnreadForCust++;
+  }
+  const safeMgr = Math.min(Math.max(0, Number(t.unreadForManager) || 0), actualUnreadForMgr);
+  const safeCust = Math.min(Math.max(0, Number(t.unreadForCustomer) || 0), actualUnreadForCust);
+  if (safeMgr === t.unreadForManager && safeCust === t.unreadForCustomer) return t;
+  return { ...t, unreadForManager: safeMgr, unreadForCustomer: safeCust };
+};
+
 export const pruneExpiredDirectChats = (
   threads: DirectChatThread[] | undefined | null,
   nowMs = Date.now()
@@ -32,7 +52,7 @@ export const pruneExpiredDirectChats = (
       removed++;
       continue;
     }
-    kept.push({ ...t, channel: normalizeDirectChatChannel(t.channel) });
+    kept.push(reconcileThreadUnread({ ...t, channel: normalizeDirectChatChannel(t.channel) }));
   }
   kept.sort((a, b) => new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime());
   return { threads: kept, removed };

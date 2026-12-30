@@ -1035,6 +1035,35 @@ function createSession(
   return session;
 }
 
+// Revokes any active session token already presented by the caller (via Bearer header or session cookie)
+// before issuing a new session on login/registration, preventing cross-role or cross-account session persistence.
+function revokeCallerSession(req: express.Request): void {
+  const toRevoke = new Set<string>();
+  const authHeader = typeof req.header === 'function' ? req.header('authorization') : (req.headers?.authorization as string | undefined);
+  if (typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('bearer ')) {
+    const b = authHeader.slice(7).trim();
+    if (b && !b.startsWith('int_') && sessions.has(b)) toRevoke.add(b);
+  }
+  const cookieTok =
+    typeof req.cookies?.[SESSION_COOKIE_NAME] === 'string'
+      ? req.cookies[SESSION_COOKIE_NAME].trim()
+      : '';
+  if (cookieTok && sessions.has(cookieTok)) toRevoke.add(cookieTok);
+
+  if (toRevoke.size === 0) return;
+  const revoked: string[] = [];
+  for (const tok of toRevoke) {
+    if (sessions.delete(tok)) revoked.push(tok);
+  }
+  if (revoked.length > 0) {
+    persistSessions();
+    if (isSupabaseConfigured()) {
+      const batch = [...revoked];
+      enqueueSupabaseWrite(`session_switch_revoke:${Date.now()}`, () => deleteAuthSessionsInSupabase(batch), { label: 'revokeCallerSession' });
+    }
+  }
+}
+
 // Request token, replaced/blacklisted status, and cookie helpers come from createSessionPersistence()
 const {
   sseClients,
@@ -1055,7 +1084,7 @@ const {
 });
 
 const photoStore = createProfilePhotoStore(DATA_DIR);
-registerIntegrationRoutes(app, { photoStore: PROFILE_PHOTOS_ENABLED ? photoStore : null, profilePhotoVersionMap: supabaseProfilePhotoVersions, setIntegrationHydrator: (fn: (hyd: any) => void) => { integrationHydrator = fn; }, getSessionFromRequest, shared, requireRole, DATA_DIR, flushShared, broadcastRealtimeSync, DATA_IMG, IMG_EXT, IMG_DIR, storeCustomerMessage, late: () => ({ purgeExpiredOrders, prunePresence, presence, registeredCustomerCount, integrationRouter, setProductStock, findProduct, productExists, repriceOpenOrders, postOrdersHandler, putSettingsHandler, trash }) });
+registerIntegrationRoutes(app, { photoStore: PROFILE_PHOTOS_ENABLED ? photoStore : null, profilePhotoVersionMap: supabaseProfilePhotoVersions, setIntegrationHydrator: (fn: (hyd: any) => void) => { integrationHydrator = fn; }, getSessionFromRequest, rejectIfBlacklistedSession, findCustomerByNumber, shared, requireRole, DATA_DIR, flushShared, broadcastRealtimeSync, DATA_IMG, IMG_EXT, IMG_DIR, storeCustomerMessage, late: () => ({ purgeExpiredOrders, prunePresence, presence, registeredCustomerCount, integrationRouter, setProductStock, findProduct, productExists, repriceOpenOrders, postOrdersHandler, putSettingsHandler, trash }) });
 
 // ---- Integration keys on the shop's own routes ----
 // A valid key (scope 'shop', not revoked, not expired) acts as a session with the key's role (owner or manager), so an
@@ -1241,8 +1270,8 @@ function requireRole(...allowedRoles: Array<'owner' | 'service' | 'customer'>) {
     if (!session) {
       return res.status(401).json({ ok: false, error: 'Authentication required. Please sign in.' });
     }
-    // Owner role automatically possesses manager privileges
-    const effectiveRoles = session.role === 'owner' ? ['owner', 'service', 'customer'] : [session.role];
+    // Owner role possesses manager privileges, but never inherits customer-only session privileges
+    const effectiveRoles = session.role === 'owner' ? ['owner', 'service'] : [session.role];
     const isPermitted = allowedRoles.some((r) => effectiveRoles.includes(r));
     if (!isPermitted) {
       return res.status(403).json({ ok: false, error: 'Access denied: insufficient permissions.' });
@@ -1474,7 +1503,7 @@ setInterval(() => {
 }, 60 * 1000);
 
 const nudgeSentinelNow = () => nudgeSentinel(); // (nudgeSentinel is set further down, once the cloud copy system exists)
-const authRouteDeps: Record<string, any> = { digitsOf, guardIds, loginGuard, lockedReply, getCredentials, shared, samePhone, nudgeSentinelNow, noteHubSignIn, createSession, setSessionCookie, getSessionFromRequest, sessions, persistSessions, clearSessionCookie, wasReplaced, wasBlacklistedReason, publicCustomer, emailVerificationCodes, codeCheckBlocked, noteWrongCode, requireRole, saveCredentials, persistShared, isCustomerBlacklisted, getBlacklistInfo, blacklistedTokenInfo, persistBlacklistedTokens, BLACKLIST_BLOCK_MSG, requireNotBlacklisted, findCustomerByNumber, ownerApprovals, ownerBackupCodes, knownDevices, ownerApprovalEnabled, deviceInfoOf, originOf, enqueueOwnerMail, cleanShopName, describeDevice };
+const authRouteDeps: Record<string, any> = { digitsOf, guardIds, loginGuard, lockedReply, getCredentials, shared, samePhone, nudgeSentinelNow, noteHubSignIn, createSession, revokeCallerSession, setSessionCookie, getSessionFromRequest, sessions, persistSessions, clearSessionCookie, wasReplaced, wasBlacklistedReason, publicCustomer, emailVerificationCodes, codeCheckBlocked, noteWrongCode, requireRole, saveCredentials, persistShared, isCustomerBlacklisted, getBlacklistInfo, blacklistedTokenInfo, persistBlacklistedTokens, BLACKLIST_BLOCK_MSG, requireNotBlacklisted, findCustomerByNumber, ownerApprovals, ownerBackupCodes, knownDevices, ownerApprovalEnabled, deviceInfoOf, originOf, enqueueOwnerMail, cleanShopName, describeDevice };
 registerAuthRoutes(app, authRouteDeps);
 registerOwnerApprovalRoutes(app, authRouteDeps);
 
@@ -1725,9 +1754,9 @@ Object.assign(authRouteDeps, {
   findCustomerByPhone,
   findCustomerByEmail
 });
-registerCustomerAccountRoutes(app, { noteCustomerSignIn, guardIds, loginGuard, accountPinGuard, lockedReply, isNepalMobile, customerCodes, codeProblem, shared, samePhone, flushShared, flushSharedAsync, pushCustomerNow, createSession, setSessionCookie, clearSessionCookie, publicCustomer, digitsOf, nudgeSentinelNow, customerAcctOfSession, ipMayAskForCode, mailCustomerCode, getSessionFromRequest, isPhoneBlacklisted, isEmailBlacklisted, isCustomerBlacklisted, getBlacklistInfo, BLACKLIST_BLOCK_MSG, findCustomerByNumber, findCustomerByPhone, findCustomerByEmail, invalidateCustomerIndex, broadcastRealtimeSync, sessions, persistSessions });
+registerCustomerAccountRoutes(app, { noteCustomerSignIn, guardIds, loginGuard, accountPinGuard, lockedReply, isNepalMobile, customerCodes, codeProblem, shared, samePhone, flushShared, flushSharedAsync, persistShared, pushCustomerNow, createSession, revokeCallerSession, setSessionCookie, clearSessionCookie, publicCustomer, digitsOf, nudgeSentinelNow, customerAcctOfSession, ipMayAskForCode, mailCustomerCode, getSessionFromRequest, isPhoneBlacklisted, isEmailBlacklisted, isCustomerBlacklisted, getBlacklistInfo, BLACKLIST_BLOCK_MSG, findCustomerByNumber, findCustomerByPhone, findCustomerByEmail, invalidateCustomerIndex, broadcastRealtimeSync, sessions, persistSessions });
 
-registerPushRoutes(app, { requireRole, getSessionFromRequest, shared });
+registerPushRoutes(app, { requireRole, getSessionFromRequest, rejectIfBlacklistedSession, findCustomerByNumber, shared });
 registerProfilePhotoRoutes(app, { getSessionFromRequest, rejectIfBlacklistedSession, photoStore, profilePhotoVersionMap: supabaseProfilePhotoVersions, shared, broadcastRealtimeSync, cloudPhotos: () => (durableRef as any)?.profilePhotos || null });
 // ─────────────────────────────────────────────────────────────────────────────
 // Protected Store Data & Catalog Endpoints (Phase 4)
@@ -1743,17 +1772,33 @@ const categoryOfProduct = (pid: string): string => {
 const purgeExpiredOrders = () => {
   const now = Date.now();
   const before = shared.orders.length;
-  // A delivered order leaves the manager's list after 24 hours but stays for the customer: its sale is saved to the sales record at that moment
+  // A delivered order leaves the manager's list after 24 hours (and expires later): always record its sale before removal
   let ledgerChanged = false;
   const resetAt = shared.settings?.salesResetAt;
-  for (const o of shared.orders) if (o.status === 'completed' && isHiddenFromStaff(o, now) && addSale(shared.salesLedger, o, categoryOfProduct, resetAt)) ledgerChanged = true;
+  let catMap: Map<string, string> | null = null;
+  const fastCategoryOf = (pid: string): string => {
+    if (!catMap) {
+      catMap = new Map<string, string>();
+      for (const g of shared.groups || []) {
+        const cat = String((g as any)?.category || '');
+        for (const it of (g as any)?.items || []) {
+          if (it?.id) catMap.set(String(it.id), cat);
+        }
+      }
+    }
+    return catMap.get(pid) || '';
+  };
+  for (const o of shared.orders) {
+    if (o.status === 'completed' && (isHiddenFromStaff(o, now) || isExpired(o, now)) && addSale(shared.salesLedger, o, fastCategoryOf, resetAt)) {
+      ledgerChanged = true;
+    }
+  }
   if (pruneSalesLedgerBeforeReset(shared.salesLedger, resetAt)) ledgerChanged = true;
   if (dropReturnedSales(shared.salesLedger, shared.orders)) ledgerChanged = true;
   const expiredIds = shared.orders.filter((o) => isExpired(o, now)).map((o) => String(o?.id || '')).filter(Boolean);
   shared.orders = shared.orders.filter((o) => !isExpired(o, now)); // finished orders only; see src/server/orderExpiry.ts
-  if (ledgerChanged) persistShared();
-  if (shared.orders.length !== before) {
-    shared.ov++;
+  if (ledgerChanged || shared.orders.length !== before) {
+    if (shared.orders.length !== before) shared.ov++;
     persistShared();
   }
   if (isSupabaseConfigured() && (ledgerChanged || expiredIds.length > 0)) {
@@ -1839,6 +1884,12 @@ app.post('/api/sync/ticket', requireNotBlacklisted, (req, res) => {
   if (!sess) {
     return res.status(401).json({ ok: false, error: 'Authentication required' });
   }
+  if (sess.role === 'customer') {
+    const acct = sess.customerNumber ? findCustomerByNumber(sess.customerNumber) : null;
+    if (!acct || !acct.loginPinHash) {
+      return res.status(403).json({ ok: false, error: 'Please set your login password / PIN first.' });
+    }
+  }
   const ticket = issueSseTicket(sess);
   res.setHeader('Cache-Control', 'no-store');
   return res.json({ ok: true, ticket, expiresInMs: SSE_TICKET_TTL_MS });
@@ -1864,9 +1915,14 @@ app.get('/api/sync/stream', (req, res) => {
   } else {
     const sess = getSessionFromRequest(req);
     if (sess) {
-      role = sess.role;
-      customerNumber = sess.role === 'customer' ? String(sess.customerNumber || '') : '';
-      boundSessionToken = sess.token;
+      const custPinReady =
+        sess.role !== 'customer' ||
+        Boolean(sess.customerNumber && findCustomerByNumber(sess.customerNumber)?.loginPinHash);
+      if (custPinReady) {
+        role = sess.role;
+        customerNumber = sess.role === 'customer' ? String(sess.customerNumber || '') : '';
+        boundSessionToken = sess.token;
+      }
     }
   }
 
@@ -3024,7 +3080,7 @@ async function startServer() {
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Content-Length', String(chunkSize));
     res.setHeader('Content-Type', 'video/mp4');
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
     if (req.method === 'HEAD') return res.end();
 
     const stream = fs.createReadStream(candidate, { start, end });
@@ -3044,7 +3100,7 @@ async function startServer() {
     app.use('/assets', express.static(path.join(publicDir, 'assets'), { maxAge: '1d', immutable: false }));
     app.use('/assets', express.static(distAssetsDir, { maxAge: '1y', immutable: true }));
     app.use('/guide', createGuideVideoRangeMiddleware(path.join(publicDir, 'guide')));
-    app.use('/guide', express.static(path.join(publicDir, 'guide'), { maxAge: '1d', immutable: false }));
+    app.use('/guide', express.static(path.join(publicDir, 'guide'), { maxAge: 0, etag: true, lastModified: true }));
     app.get('/theme-init.js', (_req, res) => res.sendFile(path.join(publicDir, 'theme-init.js'), { maxAge: '1d' }));
     app.use(express.static(distDir, { maxAge: '1h', index: false }));
 

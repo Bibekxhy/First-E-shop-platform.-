@@ -67,7 +67,8 @@ export function registerOwnerCustomerRoutes(app: any, deps: OwnerCustomerRoutesD
     // sendBeacon cannot set headers, so the session may arrive in the body
     const token = tokenOfRequest(req) || String(req.body?.token || '');
     const sess: any = token ? sessions.get(token) : null;
-    const num = sess?.role === 'customer' ? String(sess.customerNumber || '') : '';
+    const activeSess = sess && (!sess.expiresAt || Number(sess.expiresAt) > Date.now()) ? sess : null;
+    const num = activeSess?.role === 'customer' ? String(activeSess.customerNumber || '') : '';
     const p = num ? presence.get(num) : undefined;
     if (p) {
       p.tabs.delete(cleanCid(req.body?.cid));

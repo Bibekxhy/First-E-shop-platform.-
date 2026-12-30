@@ -6,6 +6,7 @@ import { ManagerProductLookup } from './ManagerProductLookup';
 import { ShopName } from './ShopName';
 import React, { useEffect, useRef, useState } from 'react';
 import { useStore } from '../context/StoreContext';
+import { isOpenOrderStatus } from '../utils/orderStatus';
 import { BAG_LANDED_EVENT } from '../utils/flyToBag';
 import { isAnimationClassDisabled } from '../utils/animations';
 import { resolvePageDecor } from '../data/pageDecorThemes';
@@ -195,7 +196,7 @@ export const StoreHeader: React.FC = () => {
   const bagCount = getBagTotalCount(bagEntries);
 
   const activeCartCount = customerOrders.reduce((sum, o) => {
-    if (o.status !== 'pending' && o.status !== 'accepted' && o.status !== 'out_for_delivery') return sum;
+    if (!isOpenOrderStatus(o.status)) return sum;
     const items = Array.isArray(o.items) ? o.items : [];
     return sum + items.reduce((s, it) => (it.outOfStock ? s : s + Math.max(1, Number(it.quantity) || 1)), 0);
   }, 0);

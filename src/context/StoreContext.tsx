@@ -9,6 +9,7 @@ import { setShoppingBagScope } from '../utils/shoppingBag';
 import {
   ApparelCategory,
   CustomerOrder,
+  CustomerPreferences,
   CustomerProfile,
   GenderMode,
   OrderItem,
@@ -368,12 +369,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   });
   const [authChecked, setAuthChecked] = useState(false); // true once the server has answered "who is signed in" (or could not be reached)
   const authNetworkFailed = useRef(false);
-  useEffect(() => {
-    try {
-      if (currentScreen === 'store') localStorage.setItem('np_screen_v1', 'store');
-      else if (authChecked && !authNetworkFailed.current) { localStorage.removeItem('np_screen_v1'); clearViewState(); } // left on purpose (logout) or the login is gone
-    } catch { /* ignore */ }
-  }, [currentScreen, authChecked]);
   const [gender, setGender] = usePersistedState<GenderMode>('shop_gender', 'men', (v) => ['men', 'women', 'unisex'].includes(String(v)));
   const [selectedCategory, setSelectedCategoryState] = usePersistedState<ApparelCategory | 'all'>('shop_cat', 'all', (v) => typeof v === 'string');
   const [selectedSubcategory, setSelectedSubcategory] = usePersistedState<string | 'all'>('shop_sub', 'all', (v) => typeof v === 'string');
@@ -385,31 +380,113 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const [searchQuery, setSearchQuery] = usePersistedState<string>('shop_q', '', (v) => typeof v === 'string');
 
-  // Product Grid View Layout (1, 2, 3, 4 columns, remembered on this device)
+  useEffect(() => {
+    try {
+      if (currentScreen === 'store') {
+        localStorage.setItem('np_screen_v1', 'store');
+      } else if (authChecked && !authNetworkFailed.current) {
+        localStorage.removeItem('np_screen_v1');
+        clearViewState(); // left on purpose (logout) or the login is gone
+        setGender('men');
+        setSelectedCategoryState('all');
+        setSelectedSubcategory('all');
+        setSearchQuery('');
+      }
+    } catch { /* ignore */ }
+  }, [currentScreen, authChecked, setGender, setSelectedCategoryState, setSelectedSubcategory, setSearchQuery]);
+
+  // Product Grid View Layout (1, 2, 3, 4 columns) — strictly scoped per signed-in customer account.
+  // Never written to global shared keys and never applied to the public Home Page (WelcomeScreen / guestMode).
+  const readCustomerScopedGridCols = (customerNumber: string | null | undefined): 1 | 2 | 3 | 4 | null => {
+    const cleanNum = String(customerNumber || '').trim();
+    if (!cleanNum) return null;
+    try {
+      const saved = parseInt(localStorage.getItem(`np_cust_cols_v1:${cleanNum}`) || '', 10);
+      if (saved === 1 || saved === 2 || saved === 3 || saved === 4) return saved;
+    } catch {}
+    return null;
+  };
+
   const [productGridColumns, setProductGridColumnsState] = useState<number>(() => {
     try {
-      const savedCommon = parseInt(localStorage.getItem('np_cols_view_v1') || '', 10);
-      const savedMobile = parseInt(localStorage.getItem('np_cols_mobile_v1') || '', 10);
-      const v = [1, 2, 3, 4].includes(savedCommon)
-        ? savedCommon
-        : [1, 2, 3, 4].includes(savedMobile)
-        ? savedMobile
-        : 4;
-      return v;
-    } catch {
-      return 4;
-    }
+      if (localStorage.getItem('np_screen_v1') !== 'store') return 4;
+      const savedCustRaw = localStorage.getItem(STORAGE_KEYS.CURRENT_CUSTOMER);
+      if (savedCustRaw) {
+        const parsed = JSON.parse(savedCustRaw);
+        const prefCols = Number(parsed?.preferences?.gridColumns);
+        if (prefCols === 1 || prefCols === 2 || prefCols === 3 || prefCols === 4) return prefCols;
+        const scoped = readCustomerScopedGridCols(parsed?.customerNumber);
+        if (scoped) return scoped;
+      }
+    } catch {}
+    return 4;
   });
 
-  const setProductGridColumns = (cols: number) => {
-    const valid = [1, 2, 3, 4].includes(cols) ? cols : 2;
+  const gridColsSyncRef = useRef<{
+    customerNumber: string;
+    cols: 1 | 2 | 3 | 4;
+    timer: number | null;
+    inFlight: boolean;
+  } | null>(null);
+  const updateCustomerPrefsRef = useRef<
+    ((prefs: Partial<CustomerPreferences>) => Promise<{ ok: boolean; error?: string }>) | null
+  >(null);
+
+  const setProductGridColumns = useCallback((cols: number) => {
+    const valid: 1 | 2 | 3 | 4 =
+      cols === 1 || cols === 2 || cols === 3 || cols === 4 ? cols : 4;
+    const L = liveRef.current;
+    // Public Home Page (welcome screen) has its own independent guest grid state and must never mutate account grid state
+    if (!L || L.currentScreen !== 'store') return;
+
+    const isStaff = Boolean(L.isOwnerLoggedIn || L.isServiceLoggedIn);
+    if (isStaff) {
+      setProductGridColumnsState(valid);
+      try {
+        localStorage.setItem('np_staff_cols_v1', String(valid));
+      } catch {}
+      return;
+    }
+
+    const custNum =
+      L.customerSessionOk && L.currentCustomer?.customerNumber
+        ? String(L.currentCustomer.customerNumber)
+        : '';
+    if (!custNum) return;
+
     setProductGridColumnsState(valid);
     try {
-      localStorage.setItem('np_cols_view_v1', String(valid));
-      localStorage.setItem('np_cols_mobile_v1', String(valid));
-      localStorage.setItem('np_cols_desktop_v1', String(valid));
+      localStorage.setItem(`np_cust_cols_v1:${custNum}`, String(valid));
     } catch {}
-  };
+
+    // Debounce server persistence so rapid taps or continuous pinch gestures send one clean per-account update
+    if (gridColsSyncRef.current?.timer != null) {
+      window.clearTimeout(gridColsSyncRef.current.timer);
+    }
+    const timer = window.setTimeout(() => {
+      const pending = gridColsSyncRef.current;
+      if (!pending || pending.customerNumber !== custNum || pending.cols !== valid) return;
+      pending.timer = null;
+      pending.inFlight = true;
+      void updateCustomerPrefsRef.current?.({ gridColumns: valid }).finally(() => {
+        if (
+          gridColsSyncRef.current &&
+          gridColsSyncRef.current.customerNumber === custNum &&
+          gridColsSyncRef.current.cols === valid &&
+          gridColsSyncRef.current.timer === null
+        ) {
+          gridColsSyncRef.current = null;
+        }
+      });
+    }, 220);
+
+    gridColsSyncRef.current = {
+      customerNumber: custNum,
+      cols: valid,
+      timer,
+      inFlight: false
+    };
+  }, []);
 
   // Manager Hub Order Grid Columns (1..4, persisted on this device)
   const [managerGridColumns, setManagerGridColumnsState] = useState<GridColumnCount>(() => {
@@ -1661,6 +1738,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         shouldRetryLater = true;
         s.pushOrdersPending = false;
         s.ov = -1;
+      } else if (res.status === 403) {
+        changed.forEach((o) => s.ordersSnap.set(o.id, pushedJsonById.get(o.id)!));
+        s.pushOrdersPending = false;
+        s.ov = -1;
+        try {
+          const d = await res.clone().json();
+          const msg = String(d?.refused?.[0]?.message || d?.error || 'This action is not allowed for your account.');
+          window.dispatchEvent(new CustomEvent('np-order-refused', { detail: { id: d?.refused?.[0]?.id ? String(d.refused[0].id) : undefined, message: msg } }));
+        } catch { /* ignore */ }
       } else {
         // Server busy / rate-limited: back off with jitter instead of hammering simultaneously
         const rlMs = res.status === 429 ? noteRateLimit(res) : 0;
@@ -2335,6 +2421,85 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     updateSetting
   });
 
+  updateCustomerPrefsRef.current = updateCustomerPreferences;
+
+  // Hydrate or reset productGridColumns strictly when the active signed-in identity changes.
+  // Ensures Home Page, Customer A, Customer B, and Staff never leak grid layouts into one another.
+  const activeGridScopeKey =
+    currentScreen !== 'store'
+      ? 'guest'
+      : isOwnerLoggedIn
+      ? 'staff:owner'
+      : isServiceLoggedIn
+      ? 'staff:service'
+      : customerSessionOk && currentCustomer?.customerNumber
+      ? `customer:${currentCustomer.customerNumber}`
+      : 'guest';
+
+  const customerServerGridCols: 1 | 2 | 3 | 4 | null =
+    activeGridScopeKey.startsWith('customer:') &&
+    (currentCustomer?.preferences?.gridColumns === 1 ||
+      currentCustomer?.preferences?.gridColumns === 2 ||
+      currentCustomer?.preferences?.gridColumns === 3 ||
+      currentCustomer?.preferences?.gridColumns === 4)
+      ? currentCustomer.preferences.gridColumns
+      : null;
+
+  useEffect(() => {
+    if (activeGridScopeKey === 'guest') {
+      if (gridColsSyncRef.current?.timer != null) {
+        window.clearTimeout(gridColsSyncRef.current.timer);
+      }
+      gridColsSyncRef.current = null;
+      setProductGridColumnsState(4);
+      return;
+    }
+
+    if (activeGridScopeKey.startsWith('staff:')) {
+      if (gridColsSyncRef.current?.timer != null) {
+        window.clearTimeout(gridColsSyncRef.current.timer);
+      }
+      gridColsSyncRef.current = null;
+      let staffCols = 4;
+      try {
+        const saved = parseInt(localStorage.getItem('np_staff_cols_v1') || '', 10);
+        if (saved === 1 || saved === 2 || saved === 3 || saved === 4) staffCols = saved;
+      } catch {}
+      setProductGridColumnsState(staffCols);
+      return;
+    }
+
+    const custNum = activeGridScopeKey.slice('customer:'.length);
+    if (gridColsSyncRef.current && gridColsSyncRef.current.customerNumber !== custNum) {
+      if (gridColsSyncRef.current.timer != null) {
+        window.clearTimeout(gridColsSyncRef.current.timer);
+      }
+      gridColsSyncRef.current = null;
+    }
+
+    // Do not clobber an active local change while its debounced save is pending/in-flight for this account
+    if (gridColsSyncRef.current && gridColsSyncRef.current.customerNumber === custNum) {
+      return;
+    }
+
+    const scopedLocal = readCustomerScopedGridCols(custNum);
+    const resolved = customerServerGridCols ?? scopedLocal ?? 4;
+    setProductGridColumnsState(resolved);
+    if (customerServerGridCols !== null) {
+      try {
+        localStorage.setItem(`np_cust_cols_v1:${custNum}`, String(customerServerGridCols));
+      } catch {}
+    }
+  }, [activeGridScopeKey, customerServerGridCols]);
+
+  useEffect(() => {
+    return () => {
+      if (gridColsSyncRef.current?.timer != null) {
+        window.clearTimeout(gridColsSyncRef.current.timer);
+      }
+    };
+  }, []);
+
   // Orders, promo validation, inbox reads, and stock cascade actions (extracted to storeOrderActions.ts)
   const {
     checkPromoCode,
@@ -2441,11 +2606,29 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const chatUnreadCount = useMemo(() => {
+    const nowMs = Date.now();
+    const countValidUnread = (threads: DirectChatThread[], role: 'staff' | 'customer'): number =>
+      threads.reduce((sum, t) => {
+        if (!t || !Array.isArray(t.messages) || t.messages.length === 0) return sum;
+        const exp = new Date(t.expiresAt).getTime();
+        if (Number.isFinite(exp) && exp <= nowMs) return sum;
+        const declared = Math.max(0, Number(role === 'staff' ? t.unreadForManager : t.unreadForCustomer) || 0);
+        if (declared === 0) return sum;
+        const actual = t.messages.reduce((n, m) => {
+          if (!m || m.readAt) return n;
+          const fromCounterparty = role === 'staff'
+            ? m.senderRole === 'customer'
+            : m.senderRole === 'manager' || m.senderRole === 'owner';
+          return fromCounterparty ? n + 1 : n;
+        }, 0);
+        return sum + Math.min(declared, actual);
+      }, 0);
+
     if (isOwnerLoggedIn || isServiceLoggedIn) {
-      return directChatThreads.reduce((sum, t) => sum + (Number(t.unreadForManager) || 0), 0);
+      return countValidUnread(directChatThreads, 'staff');
     }
     if (currentCustomer?.customerNumber && customerSessionOk) {
-      return customerChatThreads.reduce((sum, t) => sum + (Number(t.unreadForCustomer) || 0), 0);
+      return countValidUnread(customerChatThreads, 'customer');
     }
     return 0;
   }, [isOwnerLoggedIn, isServiceLoggedIn, directChatThreads, currentCustomer?.customerNumber, customerSessionOk, customerChatThreads]);

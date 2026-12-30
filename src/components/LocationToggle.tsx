@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LocateFixed } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { LocateFixed, X } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { LOCATION_NEEDED_EVENT } from '../utils/locationNeeded';
+import { useHeaderToastOffset, useTopBannerBusy } from '../hooks/useHeaderToastOffset';
 
 // The header location button asks the browser for permission and saves the customer's pin (the same pin the checkout button and the delivery apps use).
 // Once location is allowed it HIDES: turning location off is done in the browser's site settings. It comes back when the browser blocks location
@@ -17,6 +19,8 @@ export default function LocationToggle() {
   const on = Boolean(currentCustomer?.pin);
   const [perm, setPerm] = useState<'granted' | 'denied' | 'prompt' | 'unknown'>('unknown');
   const [needed, setNeeded] = useState(false);
+  const headerTopPx = useHeaderToastOffset(Boolean(note));
+  const topBusy = useTopBannerBusy();
 
   // follow the browser's own location setting (also when the customer changes it in the site settings)
   useEffect(() => {
@@ -108,11 +112,41 @@ export default function LocationToggle() {
         <LocateFixed size={15} strokeWidth={2.1} className={busy ? 'animate-pulse' : ''} />
         {(!on || perm === 'denied') && <span aria-hidden="true" className="absolute w-4 sm:w-[18px] h-[1.5px] bg-current rotate-45 rounded" />}
       </button>
-      {note && (
-        <div role="status" data-testid="location-note" className="absolute left-0 md:left-auto md:right-0 top-full mt-2 w-56 z-50 rounded-lg bg-slate-900 text-white text-xs px-3 py-2 shadow-lg">
-          {note}
-        </div>
-      )}
+      {note &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="location-note"
+            style={{ top: `${topBusy ? headerTopPx + 104 : headerTopPx}px` }}
+            className="fixed inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-full sm:max-w-sm z-[115] px-3.5 py-2.5 rounded-2xl bg-white/95 dark:bg-slate-900/95 text-slate-900 dark:text-slate-100 border border-slate-200/90 dark:border-slate-700/80 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.24)] dark:shadow-[0_18px_40px_-10px_rgba(0,0,0,0.65)] backdrop-blur-md flex items-center gap-3 animate-in fade-in slide-in-from-top-2 duration-150"
+          >
+            <div
+              aria-hidden="true"
+              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                blocked || perm === 'denied'
+                  ? 'bg-rose-50 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400'
+                  : 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400'
+              }`}
+            >
+              <LocateFixed size={15} strokeWidth={2.2} />
+            </div>
+            <span className="flex-1 min-w-0 text-xs font-medium leading-snug">{note}</span>
+            <button
+              type="button"
+              onClick={() => {
+                window.clearTimeout(timer.current);
+                setNote('');
+              }}
+              aria-label="Dismiss location message"
+              className="min-w-8 min-h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+            >
+              <X size={14} />
+            </button>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

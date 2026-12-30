@@ -59,8 +59,9 @@ import { getCategoryById, itemCategoryId, itemMatchesCategory, itemMatchesSubcat
 import { ProductCardImageGallery } from './ProductCardImageGallery';
 import { ComboCardMedia } from './ComboCardShowcase';
 import { normalizeGender, getGenderLabel } from '../utils/gender';
+import { isOpenOrderStatus } from '../utils/orderStatus';
 import { comboTotal, isCombo } from '../utils/combo';
-import { totalSales, vanishedSales, isAfterSalesReset, type SalesRange, type SaleLine } from '../utils/sales';
+import { totalSales, vanishedSales, isAfterSalesReset, shopDay, type SalesRange, type SaleLine } from '../utils/sales';
 import { effectiveLowStockCount } from '../utils/pricing';
 import { isAnimationClassDisabled } from '../utils/animations';
 import { matchesProductCode, normalizeCodeQuery } from '../utils/productCode';
@@ -136,7 +137,7 @@ export const OwnerHubPortal: React.FC = () => {
   }, [isOwnerLoggedIn]);
 
   const pendingOrdersCount = useMemo(
-    () => orders.filter((o) => o.status !== 'completed' && o.status !== 'cancelled').length,
+    () => orders.filter((o) => isOpenOrderStatus(o.status)).length,
     [orders]
   );
 
@@ -191,10 +192,24 @@ export const OwnerHubPortal: React.FC = () => {
   const [salesResetOpen, setSalesResetOpen] = useState(false);
   const [salesResetNotice, setSalesResetNotice] = useState('');
   const [trendsOpen, setTrendsOpen] = useState(false);
+  const [shopDayKey, setShopDayKey] = useState(() => shopDay(new Date()));
   const salesResetAt = settings?.salesResetAt;
-  const completedNow = orders.filter((o) => o.status === 'completed').length;
+  const completedNow = useMemo(() => orders.reduce((n, o) => (o?.status === 'completed' ? n + 1 : n), 0), [orders]);
   const loadLedger = useRef<() => void>(() => {});
   useEffect(() => {
+    const syncDay = () => {
+      const next = shopDay(new Date());
+      setShopDayKey((prev) => (prev === next ? prev : next));
+    };
+    const dayTimer = window.setInterval(syncDay, 60_000);
+    document.addEventListener('visibilitychange', syncDay);
+    return () => {
+      window.clearInterval(dayTimer);
+      document.removeEventListener('visibilitychange', syncDay);
+    };
+  }, []);
+  useEffect(() => {
+    if (!isOwnerLoggedIn) return;
     let live = true;
     let retry = 0;
     let lastLedgerAt = 0;
@@ -222,15 +237,19 @@ export const OwnerHubPortal: React.FC = () => {
     document.addEventListener('visibilitychange', onVisible);
     const timer = window.setInterval(onVisible, 60_000);
     return () => { live = false; window.clearTimeout(startTimer); document.removeEventListener('visibilitychange', onVisible); window.clearInterval(timer); };
-  }, [orders.length, completedNow, salesResetAt]);
+  }, [isOwnerLoggedIn, orders.length, completedNow, salesResetAt]);
   // completed orders the 24 hour rule just removed: counted from memory until the ledger above has been fetched again
   const seenSales = useRef<Map<string, SaleLine>>(new Map());
   const bridgedLines = useMemo(() => vanishedSales(seenSales.current, orders, salesResetAt), [orders, salesResetAt]);
   const allSaleLines = useMemo(() => {
     const filteredLedger = saleLines.filter((l) => l && isAfterSalesReset(l.at, salesResetAt));
-    const have = new Set(filteredLedger.map((l) => l.id));
-    return [...filteredLedger, ...bridgedLines.filter((l) => !have.has(l.id))]; // the server's line (with product details) wins once it has arrived
+    const have = new Set(filteredLedger.map((l) => String(l.id)));
+    return [...filteredLedger, ...bridgedLines.filter((l) => !have.has(String(l.id)))]; // the server's line (with product details) wins once it has arrived
   }, [saleLines, bridgedLines, salesResetAt]);
+  const salesSummary = useMemo(
+    () => totalSales(orders, salesRange, new Date(), allSaleLines, salesResetAt),
+    [orders, salesRange, allSaleLines, salesResetAt, shopDayKey]
+  );
   const [isComboUploadOpen, setIsComboUploadOpen] = useState(false);
   const [isRemoveAnimOpen, setIsRemoveAnimOpen] = useState(false);
   const [isAnimDebugOpen, setIsAnimDebugOpen] = useState(false);
@@ -906,8 +925,9 @@ export const OwnerHubPortal: React.FC = () => {
           {/* Tier 1: Unified KPI Strip (Total Sales + 4 Live Store Metrics separated by crisp hairlines) */}
           {(() => {
             const range = salesRange === 'today' ? 'Today' : salesRange === 'month' ? 'This month' : 'All time';
-            const rawAmount = totalSales(orders, salesRange, new Date(), allSaleLines, salesResetAt).amount;
+            const rawAmount = Math.round(salesSummary.amount);
             const amount = rawAmount.toLocaleString('en-IN');
+            const orderCountLabel = `${salesSummary.count.toLocaleString('en-IN')} ${salesSummary.count === 1 ? 'order' : 'orders'}`;
             const size = amount.length <= 8 ? 'text-2xl sm:text-[26px]' : amount.length <= 11 ? 'text-xl sm:text-2xl' : 'text-lg sm:text-xl';
             return (
               <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80 dark:divide-slate-800">
@@ -918,11 +938,13 @@ export const OwnerHubPortal: React.FC = () => {
                     onClick={() => setSalesRange((r) => (r === 'all' ? 'today' : r === 'today' ? 'month' : 'all'))}
                     className="flex-1 min-w-0 text-left hover:opacity-90 cursor-pointer active:scale-[0.99] transition flex flex-col justify-between rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
                     title="Completed orders only. Tap to switch Today / This month / All time"
-                    aria-label={`Total sales, ${range}: Rs. ${amount}. Tap to change the period`}
+                    aria-label={`Total sales, ${range}: Rs. ${amount} across ${orderCountLabel}. Tap to change the period`}
                     data-testid="total-sales"
                   >
                     <span className="flex items-center justify-between gap-2 w-full">
-                      <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">Total sales</span>
+                      <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-300 truncate">
+                        Total sales <span className="font-mono font-normal text-emerald-700/80 dark:text-emerald-400/80 tabular-nums">· {orderCountLabel}</span>
+                      </span>
                       <span className="shrink-0 px-2 py-0.5 rounded-lg bg-white/95 dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800/80 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
                         {range} ⇄
                       </span>
@@ -1108,7 +1130,7 @@ export const OwnerHubPortal: React.FC = () => {
             <Suspense fallback={<ModalLoadingSkeleton label="Loading sales reset" />}>
               <SalesResetModal
                 isOpen={salesResetOpen}
-                currentTotal={totalSales(orders, salesRange, new Date(), allSaleLines, salesResetAt).amount.toLocaleString('en-IN')}
+                currentTotal={Math.round(salesSummary.amount).toLocaleString('en-IN')}
                 currentRangeLabel={salesRange === 'today' ? 'Today' : salesRange === 'month' ? 'This month' : 'All time'}
                 onClose={() => setSalesResetOpen(false)}
                 onConfirmReset={async () => {

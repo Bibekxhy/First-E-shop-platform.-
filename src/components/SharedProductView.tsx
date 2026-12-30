@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   ChevronLeft,
@@ -12,7 +13,8 @@ import {
   Star,
   Truck,
   ShieldCheck,
-  MapPin
+  MapPin,
+  X
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import type { ProductGroup, ProductItem } from '../types/store';
@@ -450,15 +452,34 @@ export const SharedProductView: React.FC = () => {
         </div>
       </header>
 
-      {shareNote && (
-        <div
-          role="status"
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[90] px-4 py-2 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold shadow-xl flex items-center gap-1.5"
-        >
-          <Check size={14} />
-          <span>{shareNote}</span>
-        </div>
-      )}
+      {shareNote &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="status"
+            aria-live="polite"
+            className={`fixed left-1/2 -translate-x-1/2 ${
+              waPhotoToast ? 'bottom-24 sm:bottom-24' : 'bottom-6'
+            } z-[96] max-w-[calc(100vw-1.5rem)] px-3 py-2 rounded-2xl bg-white/95 dark:bg-slate-900/95 text-slate-900 dark:text-slate-100 border border-slate-200/90 dark:border-slate-700/80 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.24)] dark:shadow-[0_18px_40px_-10px_rgba(0,0,0,0.65)] backdrop-blur-md flex items-center gap-2.5 animate-in fade-in slide-in-from-bottom-2 duration-150`}
+          >
+            <span
+              aria-hidden="true"
+              className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0"
+            >
+              <Check size={14} strokeWidth={2.4} />
+            </span>
+            <span className="text-xs font-semibold leading-tight truncate">{shareNote}</span>
+            <button
+              type="button"
+              onClick={() => setShareNote(null)}
+              aria-label="Dismiss notification"
+              className="min-w-7 min-h-7 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+            >
+              <X size={13} />
+            </button>
+          </div>,
+          document.body
+        )}
 
       <main className="flex-1 max-w-5xl w-full mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-5">
         {product && (() => {

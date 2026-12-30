@@ -235,7 +235,7 @@ export function createRealtimeHub(deps: RealtimeHubDeps) {
       if (!liveSess || liveSess.expiresAt <= Date.now()) return null;
       if (liveSess.role === 'customer') {
         const acct = liveSess.customerNumber ? deps.findCustomerByNumber(liveSess.customerNumber) : null;
-        if (!acct || deps.isCustomerBlacklisted(acct)) return null;
+        if (!acct || deps.isCustomerBlacklisted(acct) || !acct.loginPinHash) return null;
       }
     }
     return {

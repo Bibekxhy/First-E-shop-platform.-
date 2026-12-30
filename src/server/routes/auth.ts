@@ -17,7 +17,7 @@ const safeHashEqual = (a: string, b: string): boolean => {
 };
 
 export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
-  const { digitsOf, guardIds, loginGuard, lockedReply, getCredentials, shared, samePhone, nudgeSentinelNow, noteHubSignIn, createSession, setSessionCookie, getSessionFromRequest, sessions, persistSessions, clearSessionCookie, wasReplaced, wasBlacklistedReason, publicCustomer, emailVerificationCodes, codeCheckBlocked, noteWrongCode, requireRole, saveCredentials, persistShared, isCustomerBlacklisted, getBlacklistInfo, blacklistedTokenInfo, persistBlacklistedTokens, BLACKLIST_BLOCK_MSG, requireNotBlacklisted, findCustomerByNumber } = deps;
+  const { digitsOf, guardIds, loginGuard, lockedReply, getCredentials, shared, samePhone, nudgeSentinelNow, noteHubSignIn, createSession, revokeCallerSession, setSessionCookie, getSessionFromRequest, sessions, persistSessions, clearSessionCookie, wasReplaced, wasBlacklistedReason, publicCustomer, emailVerificationCodes, codeCheckBlocked, noteWrongCode, requireRole, saveCredentials, persistShared, isCustomerBlacklisted, getBlacklistInfo, blacklistedTokenInfo, persistBlacklistedTokens, BLACKLIST_BLOCK_MSG, requireNotBlacklisted, findCustomerByNumber } = deps;
   const sessionBlacklistGuard = typeof requireNotBlacklisted === 'function' ? requireNotBlacklisted : (_req: any, _res: any, next: any) => next();
   const lookupCustomerByNumber = typeof findCustomerByNumber === 'function'
     ? findCustomerByNumber
@@ -69,6 +69,7 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
 
       loginGuard.success('owner', gidsOwner);
       noteHubSignIn(req, 'owner');
+      revokeCallerSession?.(req);
       const session = createSession('owner', configuredOwnerId);
       setSessionCookie(res, session.token);
       return res.json({
@@ -128,6 +129,7 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
       if (serviceHash && secret && secret.length <= 72 && await bcryptCompare(secret, serviceHash)) {
         loginGuard.success('manager', gidsMgr);
         noteHubSignIn(req, 'manager');
+        revokeCallerSession?.(req);
         const session = createSession('service', configuredServiceId);
         setSessionCookie(res, session.token);
         return res.json({
@@ -144,6 +146,7 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
       if (loginGuard.check('manager', gidsMgr) === 0 && await bcryptCompare(secret, serviceHash)) {
         loginGuard.success('manager', gidsMgr);
         noteHubSignIn(req, 'manager');
+        revokeCallerSession?.(req);
         const session = createSession('service', configuredServiceId);
         setSessionCookie(res, session.token);
         return res.json({
@@ -259,6 +262,7 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
     }
 
     loginGuard.success('customer', gidsCust);
+    revokeCallerSession?.(req);
     const session = createSession('customer', acct.customerNumber, {
       username: acct.username,
       customerNumber: acct.customerNumber
@@ -351,6 +355,7 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
 
       loginGuard.success(kind, gids);
       noteHubSignIn(req, 'owner');
+      revokeCallerSession?.(req);
       const session = createSession('owner', configuredOwnerId);
       setSessionCookie(res, session.token);
       return res.json({
@@ -390,6 +395,7 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
 
       loginGuard.success(kind, gids);
       noteHubSignIn(req, 'manager');
+      revokeCallerSession?.(req);
       const session = createSession('service', configuredServiceId);
       setSessionCookie(res, session.token);
       return res.json({
@@ -512,8 +518,8 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
     return res.status(403).json({ ok: false, error: 'Owner setup over the web is switched off. Set OWNER_PASSWORD in your server environment settings.' });
   });
 
-  // Update Owner Credentials (Requires active Owner session OR valid email verification code)
-  app.post('/api/auth/credentials/owner', (req: any, res: any, next: any) => {
+  // Update Owner Credentials (Strictly requires active Owner session; optionally verifies email code)
+  app.post('/api/auth/credentials/owner', requireRole('owner'), (req: any, res: any, next: any) => {
     const code = String(req.body?.code || '').trim();
     const ownerEmail = (shared.settings?.recoveryEmail || shared.settings?.email || '').trim().toLowerCase();
     if (code) {
@@ -541,9 +547,8 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
         return res.status(400).json({ ok: false, error: 'Incorrect verification code. Please check your email.' });
       }
       (req as any).__codeKey = key; // the code is used up only when the change is really saved (a typo in the new ID must not waste it)
-      return next();
     }
-    return requireRole('owner')(req, res, next);
+    return next();
   }, async (req: any, res: any) => {
     const activeSession = getSessionFromRequest(req);
     if (!((req as any).__codeKey) && activeSession && (String(activeSession.token || '').startsWith('api:') || String(activeSession.token || '').startsWith('driver:'))) {
@@ -629,8 +634,8 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
     return res.json({ ok: true, message: 'Owner credentials updated successfully.' });
   });
 
-  // Update Manager Credentials (Requires active Owner/Service session OR valid email verification code)
-  app.post('/api/auth/credentials/service', (req: any, res: any, next: any) => {
+  // Update Manager Credentials (Strictly requires active Owner/Service session; optionally verifies email code)
+  app.post('/api/auth/credentials/service', requireRole('owner', 'service'), (req: any, res: any, next: any) => {
     const code = String(req.body?.code || '').trim();
     const ownerEmail = (shared.settings?.recoveryEmail || shared.settings?.email || '').trim().toLowerCase();
     if (code) {
@@ -658,9 +663,8 @@ export function registerAuthRoutes(app: any, deps: AuthRoutesDeps): void {
         return res.status(400).json({ ok: false, error: 'Incorrect verification code. Please check your email.' });
       }
       (req as any).__codeKey = key;
-      return next();
     }
-    return requireRole('owner', 'service')(req, res, next);
+    return next();
   }, async (req: any, res: any) => {
     const activeSession = getSessionFromRequest(req);
     if (!((req as any).__codeKey) && activeSession && (String(activeSession.token || '').startsWith('api:') || String(activeSession.token || '').startsWith('driver:'))) {

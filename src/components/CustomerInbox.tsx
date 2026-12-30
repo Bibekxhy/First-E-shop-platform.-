@@ -4,7 +4,8 @@ import { useStore, type InboxMessage } from '../context/StoreContext';
 import { queuePendingFeedbackOpen } from '../utils/authSessionToken';
 import type { ProductItem } from '../types/store';
 import { getNotifiedMap, markOrdersNotified } from '../utils/orderNotifications';
-import { Bell, X, Truck, CheckCircle2, AlertTriangle, RotateCcw, Star } from 'lucide-react';
+import { Bell, X, Truck, CheckCircle2, AlertTriangle, RotateCcw, Star, Clock } from 'lucide-react';
+import { useHeaderToastOffset, useTopBannerBusy } from '../hooks/useHeaderToastOffset';
 import { useSheetSwipeGesture } from '../hooks/useSheetSwipeGesture';
 import { SheetGrabHandle, SheetFullScreenButton } from './SheetGrabHandle';
 
@@ -325,13 +326,15 @@ export const InboxToaster: React.FC = () => {
   }, []);
 
   const current = queue[0];
+  const isToastVisible = Boolean(current && !chatOpen && !bannerOpen);
+  const headerTopPx = useHeaderToastOffset(isToastVisible);
+
   useEffect(() => {
-    const visible = Boolean(current && !chatOpen && !bannerOpen);
-    try { window.dispatchEvent(new CustomEvent('np-inbox-toast-open', { detail: visible })); } catch { /* ignore */ }
+    try { window.dispatchEvent(new CustomEvent('np-inbox-toast-open', { detail: isToastVisible })); } catch { /* ignore */ }
     return () => {
       try { window.dispatchEvent(new CustomEvent('np-inbox-toast-open', { detail: false })); } catch { /* ignore */ }
     };
-  }, [current?.id, chatOpen, bannerOpen]);
+  }, [isToastVisible]);
 
   useEffect(() => {
     if (!current || chatOpen || bannerOpen) return;
@@ -339,26 +342,47 @@ export const InboxToaster: React.FC = () => {
     return () => clearTimeout(t);
   }, [current?.id, chatOpen, bannerOpen]);
 
-  if (!current || chatOpen || bannerOpen) return null;
+  if (!isToastVisible || !current || typeof document === 'undefined') return null;
   const k = KIND[current.kind] || KIND.accepted;
   const dismiss = () => {
     markInboxRead([current.id]);
     setQueue((q) => q.filter((x) => x.id !== current.id));
   };
-  return (
-    <div className="fixed top-3 inset-x-0 z-[110] flex justify-center pointer-events-none px-3">
-      <div role="alert" aria-live="assertive" className={`pointer-events-auto max-w-md w-full bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border-2 ${k.ring} p-3.5 flex gap-3`}>
-        <span className={`w-11 h-11 shrink-0 rounded-2xl flex items-center justify-center ${k.tile}`}>{k.icon}</span>
+  return createPortal(
+    <div
+      style={{ top: `${headerTopPx}px` }}
+      className="fixed inset-x-3 sm:inset-x-0 z-[105] flex justify-center pointer-events-none sm:px-3"
+    >
+      <div
+        role="alert"
+        aria-live="assertive"
+        className="pointer-events-auto max-w-md w-full bg-white/95 dark:bg-slate-900/95 text-slate-900 dark:text-slate-100 backdrop-blur-md rounded-2xl shadow-[0_14px_34px_-10px_rgba(15,23,42,0.24)] dark:shadow-[0_18px_40px_-10px_rgba(0,0,0,0.65)] border border-slate-200/90 dark:border-slate-700/80 p-3.5 flex items-start gap-3 animate-in slide-in-from-top-2 fade-in duration-150"
+      >
+        <span aria-hidden="true" className={`w-10 h-10 shrink-0 rounded-xl flex items-center justify-center ${k.tile}`}>
+          {k.icon}
+        </span>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-black text-slate-900 dark:text-white leading-snug">{current.title}</p>
-          <p className="mt-0.5 text-[13px] text-slate-700 dark:text-slate-200 leading-snug break-words">{current.text}</p>
+          <p className="text-sm font-semibold text-slate-900 dark:text-white leading-snug">{current.title}</p>
+          <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300 leading-snug break-words">{current.text}</p>
           <RateButton m={current} after={dismiss} />
           <RestockProduct m={current} after={dismiss} />
-          {queue.length > 1 && <p className="mt-1 text-[11px] font-bold text-slate-400">+{queue.length - 1} more in your messages</p>}
+          {queue.length > 1 && (
+            <p className="mt-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              +{queue.length - 1} more in Messages
+            </p>
+          )}
         </div>
-        <button type="button" onClick={dismiss} aria-label="Dismiss" className="self-start w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center cursor-pointer shrink-0"><X size={15} /></button>
+        <button
+          type="button"
+          onClick={dismiss}
+          aria-label="Dismiss"
+          className="self-start min-w-8 min-h-8 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+        >
+          <X size={15} />
+        </button>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 
@@ -367,7 +391,8 @@ export const InboxToaster: React.FC = () => {
 export const OrderRefusedToast: React.FC = () => {
   const { currentCustomer } = useStore();
   const [msg, setMsg] = useState<string | null>(null);
-  const [topBusy, setTopBusy] = useState(false);
+  const topBusy = useTopBannerBusy();
+  const headerTopPx = useHeaderToastOffset(Boolean(msg));
   const activeCustomerKeyRef = useRef<string>(customerKeyOf(currentCustomer?.customerNumber));
   activeCustomerKeyRef.current = customerKeyOf(currentCustomer?.customerNumber);
   const shownRefusedRef = useRef<Set<string>>(readRefusedShown(activeCustomerKeyRef.current));
@@ -387,20 +412,6 @@ export const OrderRefusedToast: React.FC = () => {
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, [currentCustomer?.customerNumber]);
-
-  useEffect(() => {
-    let banner = false;
-    let inbox = false;
-    const sync = () => setTopBusy(banner || inbox);
-    const onBanner = (e: Event) => { banner = Boolean((e as CustomEvent).detail); sync(); };
-    const onInbox = (e: Event) => { inbox = Boolean((e as CustomEvent).detail); sync(); };
-    window.addEventListener('np-order-banner-open', onBanner);
-    window.addEventListener('np-inbox-toast-open', onInbox);
-    return () => {
-      window.removeEventListener('np-order-banner-open', onBanner);
-      window.removeEventListener('np-inbox-toast-open', onInbox);
-    };
-  }, []);
 
   useEffect(() => {
     let t: number | undefined;
@@ -451,18 +462,33 @@ export const OrderRefusedToast: React.FC = () => {
     return () => { window.removeEventListener('np-order-refused', on); window.clearTimeout(t); window.clearInterval(tick); };
   }, []);
 
-  if (!msg) return null;
+  if (!msg || typeof document === 'undefined') return null;
+  const isCooldown = msg.startsWith('Next order');
   return createPortal(
-    <div role="alert" className={`fixed left-3 right-3 ${topBusy ? 'top-24' : 'top-3'} z-[320] mx-auto max-w-sm rounded-2xl bg-slate-900 text-white shadow-2xl px-4 py-3 text-xs font-semibold flex items-start gap-2 transition-[top] duration-200 cursor-pointer`} onClick={() => setMsg(null)}>
-      <span aria-hidden="true">{msg.startsWith('Next order') ? '⏳' : '⚠️'}</span>
-      <span className="flex-1">{msg}</span>
+    <div
+      role="alert"
+      style={{ top: `${topBusy ? headerTopPx + 104 : headerTopPx}px` }}
+      className="fixed inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-full sm:max-w-sm z-[320] rounded-2xl bg-white/95 dark:bg-slate-900/95 text-slate-900 dark:text-slate-100 border border-slate-200/90 dark:border-slate-700/80 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.24)] dark:shadow-[0_18px_40px_-10px_rgba(0,0,0,0.65)] backdrop-blur-md px-3.5 py-2.5 flex items-center gap-3 cursor-pointer animate-in slide-in-from-top-2 fade-in duration-150"
+      onClick={() => setMsg(null)}
+    >
+      <div
+        aria-hidden="true"
+        className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+          isCooldown
+            ? 'bg-sky-50 dark:bg-sky-950/70 text-sky-600 dark:text-sky-400'
+            : 'bg-amber-50 dark:bg-amber-950/70 text-amber-600 dark:text-amber-400'
+        }`}
+      >
+        {isCooldown ? <Clock size={16} strokeWidth={2.2} /> : <AlertTriangle size={16} strokeWidth={2.2} />}
+      </div>
+      <span className="flex-1 min-w-0 text-xs font-semibold leading-snug tabular-nums">{msg}</span>
       <button
         type="button"
         aria-label="Dismiss notification"
         onClick={(e) => { e.stopPropagation(); setMsg(null); }}
-        className="w-5 h-5 rounded-full hover:bg-white/15 flex items-center justify-center shrink-0 opacity-75 hover:opacity-100 cursor-pointer"
+        className="min-w-8 min-h-8 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
       >
-        <X size={13} />
+        <X size={14} />
       </button>
     </div>,
     document.body

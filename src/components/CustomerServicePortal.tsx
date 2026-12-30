@@ -1,6 +1,8 @@
 import { SHOP } from '../shopConfig';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useSwipeNav } from '../hooks/useSwipeNav';
+import { useHeaderToastOffset } from '../hooks/useHeaderToastOffset';
 import { useGalleryPinchGrid, type GalleryPinchCommitMeta } from '../hooks/useGalleryPinchGrid';
 import {
   computeFocalAnchor,
@@ -37,7 +39,7 @@ import {
 } from 'lucide-react';
 import { CustomerOrder } from '../types/store';
 import { usePersistedState } from '../utils/viewState';
-import { orderStatusInfo } from '../utils/orderStatus';
+import { orderStatusInfo, isOpenOrderStatus } from '../utils/orderStatus';
 import { ordersAlsoDeclined } from '../utils/stockCascade';
 import { groupOrdersIntoBatches, type OrderBatch } from '../utils/orderBatch';
 import { StockPendingTools } from './StockPendingTools';
@@ -51,6 +53,7 @@ import { DeliveryProgressBar } from './DeliveryProgressBar';
 import { StaffAvatar } from './ProfilePhoto';
 import { OrdersGridSkeleton } from './SkeletonLoaders';
 import ManagerLiveTrackPanel from './ManagerLiveTrackPanel';
+import { ManagerDispatchSummary, formatOrderWaitTime } from './ManagerDispatchSummary';
 
 const OrderThumb: React.FC<{ src?: string; alt: string; iconSize?: number }> = ({ src, alt, iconSize = 18 }) => {
   const [failed, setFailed] = useState(false);
@@ -108,6 +111,27 @@ export const CustomerServicePortal: React.FC = () => {
     'all',
     (v) => ['all', 'pending', 'completed', 'cancelled', 'stock'].includes(String(v))
   );
+  const [acceptedSubStage, setAcceptedSubStage] = usePersistedState<'all' | 'to_pack' | 'packing' | 'on_way'>(
+    'mgr_substage',
+    'all',
+    (v) => ['all', 'to_pack', 'packing', 'on_way'].includes(String(v))
+  );
+  const [codSummaryOpen, setCodSummaryOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const opsToolbarRef = useRef<HTMLElement>(null);
+  const orderListAnchorRef = useRef<HTMLDivElement>(null);
+  const [scrollToListSeq, setScrollToListSeq] = useState(0);
+
+  const requestScrollToOrderList = useCallback(() => {
+    setScrollToListSeq((n) => n + 1);
+  }, []);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
   useEffect(() => {
     if (statusFilter !== 'stock') setStockSelecting(false);
   }, [statusFilter]);
@@ -209,6 +233,29 @@ export const CustomerServicePortal: React.FC = () => {
     onClose: () => setConfirm(null)
   });
 
+  // Desktop "/" shortcut to jump directly to order search
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (activeBatch || confirm) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeBatch, confirm]);
+
   const chooseCols = useCallback(
     (n: number) => {
       setManagerGridColumns(n);
@@ -237,6 +284,40 @@ export const CustomerServicePortal: React.FC = () => {
     const bottom = header.getBoundingClientRect().bottom;
     return Number.isFinite(bottom) ? Math.max(0, Math.min(180, bottom)) : 72;
   }, []);
+
+  // Auto-scroll smoothly down to the order list whenever a Manager Hub filter/tab is clicked
+  useEffect(() => {
+    if (scrollToListSeq <= 0 || typeof window === 'undefined') return;
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        const anchor = orderListAnchorRef.current;
+        if (!anchor) return;
+        const headerClearance = getStickyHeaderClearance();
+        const toolbar = opsToolbarRef.current;
+        const isToolbarSticky =
+          toolbar !== null && window.getComputedStyle(toolbar).position === 'sticky';
+        const toolbarClearance = isToolbarSticky
+          ? Math.min(200, toolbar.getBoundingClientRect().height)
+          : 0;
+        const topOffset = headerClearance + toolbarClearance + 10;
+        const targetY = Math.max(0, anchor.getBoundingClientRect().top + window.scrollY - topOffset);
+        const prefersReduced =
+          animationsDisabled ||
+          (typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        window.scrollTo({
+          top: targetY,
+          behavior: prefersReduced ? 'auto' : 'smooth'
+        });
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+    };
+  }, [scrollToListSeq, animationsDisabled, getStickyHeaderClearance]);
 
   const lockFocalCard = useCallback(
     (focalPoint: PinchFocalPoint, container: HTMLDivElement, meta?: GalleryPinchCommitMeta) => {
@@ -347,6 +428,8 @@ export const CustomerServicePortal: React.FC = () => {
   });
 
   const [btnHud, setBtnHud] = useState<{ visible: boolean; cols: GridColumnCount }>({ visible: false, cols });
+  const isMgrHudVisible = Boolean(hudVisible || btnHud.visible);
+  const mgrHudTopPx = useHeaderToastOffset(isMgrHudVisible);
   const btnHudTimerRef = useRef<number | null>(null);
   useEffect(() => {
     return () => {
@@ -476,8 +559,11 @@ export const CustomerServicePortal: React.FC = () => {
   const stockPendingCount = orders.filter(isStockPending).length;
   const cancelledCount = orders.filter((o) => NOT_ACCEPTED.includes(o.status) && !isStockPending(o)).length;
   const pendingCount = orders.filter((o) => o.status === 'accepted' || o.status === 'out_for_delivery').length;
+  const toPackCount = orders.filter((o) => o.status === 'accepted' && !o.packingAt).length;
+  const packingCount = orders.filter((o) => o.status === 'accepted' && Boolean(o.packingAt)).length;
+  const onWayCount = orders.filter((o) => o.status === 'out_for_delivery').length;
 
-  // Filter orders based on status & search query
+  // Filter orders based on status, accepted sub-stage & search query
   const baseFilteredOrders = orders.filter((order) => {
     const hasSearch = Boolean(searchQuery.trim());
     const q = searchQuery.toLowerCase().trim();
@@ -529,6 +615,9 @@ export const CustomerServicePortal: React.FC = () => {
     } else if (statusFilter === 'stock') {
       return isStockPending(order);
     } else if (statusFilter === 'pending') {
+      if (acceptedSubStage === 'to_pack') return order.status === 'accepted' && !order.packingAt;
+      if (acceptedSubStage === 'packing') return order.status === 'accepted' && Boolean(order.packingAt);
+      if (acceptedSubStage === 'on_way') return order.status === 'out_for_delivery';
       return order.status === 'accepted' || order.status === 'out_for_delivery';
     }
 
@@ -540,7 +629,7 @@ export const CustomerServicePortal: React.FC = () => {
     const map = new Map<string, number>();
     let total = 0;
     for (const o of orders) {
-      if (o.status !== 'pending' && o.status !== 'accepted' && o.status !== 'out_for_delivery') continue;
+      if (!isOpenOrderStatus(o.status)) continue;
       const d = (o.district || '').trim().toLowerCase();
       if (d) map.set(d, (map.get(d) || 0) + 1);
       total++;
@@ -841,8 +930,8 @@ export const CustomerServicePortal: React.FC = () => {
     const st = batch.status;
     if (st === 'completed') {
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/70 font-semibold text-xs whitespace-nowrap">
-          <CheckCircle2 size={13} strokeWidth={2.25} />
+        <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 font-semibold text-xs whitespace-nowrap">
+          <CheckCircle2 size={14} strokeWidth={2.25} className="shrink-0" />
           <span>{orderStatusInfo('completed').label}</span>
         </span>
       );
@@ -850,29 +939,33 @@ export const CustomerServicePortal: React.FC = () => {
     if (st === 'rejected' || st === 'returned') {
       return (
         <span
-          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border font-semibold text-xs whitespace-nowrap ${
+          className={`inline-flex items-center gap-1.5 font-semibold text-xs whitespace-nowrap ${
             st === 'rejected'
-              ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200/80 dark:border-rose-800/70'
-              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+              ? 'text-rose-700 dark:text-rose-300'
+              : 'text-slate-600 dark:text-slate-300'
           }`}
         >
-          {st === 'rejected' ? <XCircle size={13} strokeWidth={2.25} /> : <RotateCcw size={13} strokeWidth={2.25} />}
+          {st === 'rejected' ? (
+            <XCircle size={14} strokeWidth={2.25} className="shrink-0" />
+          ) : (
+            <RotateCcw size={14} strokeWidth={2.25} className="shrink-0" />
+          )}
           <span>{orderStatusInfo(st).label}</span>
         </span>
       );
     }
     if (st === 'cancelled') {
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200/80 dark:border-rose-800/70 font-semibold text-xs whitespace-nowrap">
-          <XCircle size={13} strokeWidth={2.25} />
+        <span className="inline-flex items-center gap-1.5 text-rose-700 dark:text-rose-300 font-semibold text-xs whitespace-nowrap">
+          <XCircle size={14} strokeWidth={2.25} className="shrink-0" />
           <span>{orderStatusInfo('cancelled').label}</span>
         </span>
       );
     }
     if (st === 'out_for_delivery') {
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800/70 font-semibold text-xs whitespace-nowrap">
-          <Truck size={13} strokeWidth={2.25} />
+        <span className="inline-flex items-center gap-1.5 text-sky-700 dark:text-sky-300 font-semibold text-xs whitespace-nowrap">
+          <Truck size={14} strokeWidth={2.25} className="shrink-0" />
           <span>{orderStatusInfo('out_for_delivery').short}</span>
         </span>
       );
@@ -881,9 +974,15 @@ export const CustomerServicePortal: React.FC = () => {
       return (
         <span
           data-testid="status-accepted"
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200/80 dark:border-teal-800/70 font-semibold text-xs whitespace-nowrap"
+          className={`inline-flex items-center gap-1.5 font-semibold text-xs whitespace-nowrap ${
+            batch.isPacking ? 'text-indigo-700 dark:text-indigo-300' : 'text-teal-700 dark:text-teal-300'
+          }`}
         >
-          <CheckCircle2 size={13} strokeWidth={2.25} />
+          {batch.isPacking ? (
+            <Package size={14} strokeWidth={2.25} className="shrink-0" />
+          ) : (
+            <CheckCircle2 size={14} strokeWidth={2.25} className="shrink-0" />
+          )}
           <span>{batch.isPacking ? 'Packing' : orderStatusInfo('accepted').label}</span>
         </span>
       );
@@ -892,9 +991,9 @@ export const CustomerServicePortal: React.FC = () => {
       return (
         <span
           data-testid="status-pending"
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/70 font-semibold text-xs whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-300 font-semibold text-xs whitespace-nowrap"
         >
-          <Clock size={13} strokeWidth={2.25} />
+          <Clock size={14} strokeWidth={2.25} className="shrink-0" />
           <span>{orderStatusInfo('pending').label}</span>
         </span>
       );
@@ -902,7 +1001,7 @@ export const CustomerServicePortal: React.FC = () => {
     return (
       <span
         data-testid="status-other"
-        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-semibold text-xs whitespace-nowrap"
+        className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 font-semibold text-xs whitespace-nowrap"
       >
         <span>{orderStatusInfo(st).label}</span>
       </span>
@@ -1019,7 +1118,10 @@ export const CustomerServicePortal: React.FC = () => {
                 key={tile.id}
                 type="button"
                 aria-pressed={active}
-                onClick={() => setStatusFilter(tile.id)}
+                onClick={() => {
+                  setStatusFilter(tile.id);
+                  requestScrollToOrderList();
+                }}
                 className={`min-h-9 rounded-lg px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-2 border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   active
                     ? tile.activeCls
@@ -1038,6 +1140,23 @@ export const CustomerServicePortal: React.FC = () => {
             );
           })}
         </div>
+
+        {/* Today's Dispatch & Rider COD Reconciliation Snapshot */}
+        <ManagerDispatchSummary
+          batches={allBatches}
+          nowMs={nowMs}
+          expanded={codSummaryOpen}
+          onToggle={() => setCodSummaryOpen((v) => !v)}
+          copiedField={copiedField}
+          onCopy={(key, text) => void handleStaffCopy(key, text)}
+          onFilterRider={(riderPhone) => {
+            setStatusFilter('pending');
+            setAcceptedSubStage('on_way');
+            setSearchQuery(riderPhone);
+            setCodSummaryOpen(false);
+            requestScrollToOrderList();
+          }}
+        />
       </section>
 
       {stockNote && (
@@ -1052,20 +1171,33 @@ export const CustomerServicePortal: React.FC = () => {
         </div>
       )}
 
-      {/* 2. Unified Toolbar: Search + Sort */}
-      <section className="space-y-2.5">
+      {/* 2. Unified Operations Toolbar (sticky on desktop, normal flow on mobile) */}
+      <section
+        ref={opsToolbarRef}
+        className="space-y-2.5 sm:sticky sm:top-16 z-20 sm:bg-slate-50/95 sm:dark:bg-[#090d16]/95 sm:backdrop-blur-xs sm:py-1.5 sm:-mx-1 sm:px-1 rounded-xl"
+      >
         <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
           {/* Search */}
           <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
+              ref={searchInputRef}
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search token, customer, phone, location, or product..."
-              className="w-full h-10 pl-10 pr-9 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-600"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  if (searchQuery) {
+                    setSearchQuery('');
+                  } else {
+                    searchInputRef.current?.blur();
+                  }
+                }
+              }}
+              placeholder="Search token, customer, phone, location, rider, or product..."
+              className="w-full h-10 pl-10 pr-12 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-600"
             />
-            {searchQuery && (
+            {searchQuery ? (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
@@ -1074,6 +1206,13 @@ export const CustomerServicePortal: React.FC = () => {
               >
                 <X size={15} />
               </button>
+            ) : (
+              <kbd
+                aria-hidden="true"
+                className="hidden sm:inline-flex items-center justify-center absolute right-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[11px] font-mono font-semibold text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-700 rounded bg-slate-50 dark:bg-slate-800 pointer-events-none"
+              >
+                /
+              </kbd>
             )}
           </div>
 
@@ -1102,6 +1241,7 @@ export const CustomerServicePortal: React.FC = () => {
                       setSelectedDistrict('');
                       setIsDistrictListOpen(false);
                       setDistrictSearch('');
+                      requestScrollToOrderList();
                     }
                   }}
                   className={`px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center justify-center ${
@@ -1116,6 +1256,84 @@ export const CustomerServicePortal: React.FC = () => {
             })}
           </div>
         </div>
+
+        {/* Accepted Sub-Stage Filter Bar (separates To Pack, Packing, and On the Way) */}
+        {statusFilter === 'pending' && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2"
+            data-testid="mgr-accepted-substages"
+          >
+            <div
+              role="group"
+              aria-label="Accepted workflow stage"
+              className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl"
+            >
+              {(
+                [
+                  { id: 'all', label: 'All Active', count: pendingCount },
+                  { id: 'to_pack', label: 'To Pack', count: toPackCount },
+                  { id: 'packing', label: 'Packing', count: packingCount },
+                  { id: 'on_way', label: 'On the Way', count: onWayCount }
+                ] as const
+              ).map((stage) => {
+                const active = acceptedSubStage === stage.id;
+                return (
+                  <button
+                    key={stage.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      setAcceptedSubStage(stage.id);
+                      requestScrollToOrderList();
+                    }}
+                    className={`min-h-8 px-2.5 sm:px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <span>{stage.label}</span>
+                    <span
+                      className={`font-mono text-[11px] font-bold tabular-nums ${
+                        active ? 'text-sky-700 dark:text-sky-300' : 'text-slate-400 dark:text-slate-500'
+                      }`}
+                    >
+                      {stage.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {acceptedSubStage === 'packing' && driverPhonesList.length > 0 && (
+              <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 overflow-x-auto max-w-full">
+                <span className="font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                  Active rider:
+                </span>
+                {driverPhonesList.slice(0, 4).map((ph) => {
+                  const selected = ph === chosenDriverPhone;
+                  return (
+                    <button
+                      key={ph}
+                      type="button"
+                      onClick={() => {
+                        setChosenDriverPhone(ph);
+                        updateSetting('defaultDeliveryPhone', ph);
+                      }}
+                      className={`min-h-8 px-2.5 rounded-lg font-mono text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        selected
+                          ? 'bg-sky-600 text-white border-sky-600'
+                          : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {ph}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Common District Filter */}
         {orderSort === 'common' && (
@@ -1195,6 +1413,7 @@ export const CustomerServicePortal: React.FC = () => {
                         setSelectedDistrict('');
                         setIsDistrictListOpen(false);
                         setDistrictSearch('');
+                        requestScrollToOrderList();
                       }}
                       className={`w-full flex items-center justify-between px-3.5 py-2.5 text-xs sm:text-sm text-left cursor-pointer transition-colors ${
                         !selectedDistrict
@@ -1218,6 +1437,7 @@ export const CustomerServicePortal: React.FC = () => {
                           setSelectedDistrict(district);
                           setIsDistrictListOpen(false);
                           setDistrictSearch('');
+                          requestScrollToOrderList();
                         }}
                         className={`w-full flex items-center justify-between px-3.5 py-2.5 text-xs sm:text-sm text-left cursor-pointer transition-colors ${
                           active
@@ -1248,7 +1468,7 @@ export const CustomerServicePortal: React.FC = () => {
 
       {/* 3. Order List */}
       <div ref={swipeRef} className="space-y-3 min-h-[50vh] touch-pan-y">
-        <div className="flex items-center justify-between gap-2 px-0.5">
+        <div ref={orderListAnchorRef} className="flex items-center justify-between gap-2 px-0.5 scroll-mt-24">
           <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
             <span className="text-slate-800 dark:text-slate-200 font-bold">{activeFilterLabel}</span>
             <span aria-hidden="true"> · </span>
@@ -1310,6 +1530,17 @@ export const CustomerServicePortal: React.FC = () => {
               const orderNum = order.orderNumber || orders.length - idx;
               const total = batch.toPay;
               const dateStr = formatOrderDate(batch.latestCreatedAt || order.createdAt);
+              const waitMeta = formatOrderWaitTime(
+                batch.earliestCreatedAt || order.createdAt,
+                nowMs,
+                batch.status === 'pending'
+              );
+              const waitCls =
+                waitMeta.urgency === 'overdue'
+                  ? 'text-rose-700 dark:text-rose-400 font-bold'
+                  : waitMeta.urgency === 'warn'
+                  ? 'text-amber-700 dark:text-amber-400 font-semibold'
+                  : 'text-slate-500 dark:text-slate-400';
               const activeLines = batch.items.filter((r) => !r.item.outOfStock);
               const displayLines = activeLines.length > 0 ? activeLines : batch.items;
               const activeItemQty = activeLines.reduce((n, r) => n + (r.item.quantity || 1), 0);
@@ -1406,9 +1637,14 @@ export const CustomerServicePortal: React.FC = () => {
                       </div>
 
                       <div className="pt-1 border-t border-slate-100 dark:border-slate-800/80 space-y-0.5 min-w-0">
-                        <span className={`block text-[10px] sm:text-[11px] font-semibold leading-tight truncate ${statusMeta.textCls}`}>
-                          {statusMeta.short}
-                        </span>
+                        <div className="flex items-center justify-between gap-1 text-[10px] sm:text-[11px] leading-tight min-w-0 tabular-nums">
+                          <span className={`font-semibold truncate ${statusMeta.textCls}`}>
+                            {statusMeta.short}
+                          </span>
+                          <span className={`font-mono shrink-0 ${waitCls}`}>
+                            {waitMeta.shortLabel}
+                          </span>
+                        </div>
                         <span className="block text-[10px] sm:text-xs font-mono font-extrabold tabular-nums text-slate-900 dark:text-white leading-tight truncate">
                           Rs.{total.toLocaleString()}
                         </span>
@@ -1471,6 +1707,10 @@ export const CustomerServicePortal: React.FC = () => {
                           <span className="text-slate-300 dark:text-slate-600 shrink-0" aria-hidden="true">·</span>
                           <span className="text-slate-500 dark:text-slate-400 shrink-0">
                             {activeItemQty} {activeItemQty === 1 ? 'pc' : 'pcs'}
+                          </span>
+                          <span className="text-slate-300 dark:text-slate-600 shrink-0" aria-hidden="true">·</span>
+                          <span className={`font-mono shrink-0 ${waitCls}`} title={`Placed ${waitMeta.label}`}>
+                            {waitMeta.shortLabel}
                           </span>
                         </div>
                         {tokHit && (
@@ -1561,7 +1801,11 @@ export const CustomerServicePortal: React.FC = () => {
                             {order.customerName}
                           </h3>
                           <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
-                            {order.district || dateStr}
+                            <span>{order.district || dateStr}</span>
+                            <span aria-hidden="true"> · </span>
+                            <span className={`font-mono ${waitCls}`}>
+                              {waitMeta.urgencyLabel ? `${waitMeta.urgencyLabel} ${waitMeta.shortLabel}` : waitMeta.label}
+                            </span>
                           </p>
                         </div>
                       </div>
@@ -1592,19 +1836,38 @@ export const CustomerServicePortal: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* Row 4: Quick phone + payment + matched token */}
+                      {/* Row 4: Quick phone + copy + payment + matched token */}
                       <div className="space-y-1.5 min-w-0">
-                        <a
-                          href={telHref(order.phone)}
-                          onClick={(e) => e.stopPropagation()}
-                          onKeyDown={(e) => e.stopPropagation()}
-                          title="Call this customer"
-                          data-testid="call-link"
-                          className="inline-flex items-center gap-1.5 max-w-full font-mono text-[11px] sm:text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline"
-                        >
-                          <Phone size={12} className="shrink-0" />
-                          <span className="truncate">{order.phone}</span>
-                        </a>
+                        <div className="flex items-center justify-between gap-1.5 min-w-0">
+                          <a
+                            href={telHref(order.phone)}
+                            onClick={(e) => e.stopPropagation()}
+                            onKeyDown={(e) => e.stopPropagation()}
+                            title="Call this customer"
+                            data-testid="call-link"
+                            className="inline-flex items-center gap-1.5 min-w-0 font-mono text-[11px] sm:text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline"
+                          >
+                            <Phone size={12} className="shrink-0" />
+                            <span className="truncate">{order.phone}</span>
+                          </a>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleStaffCopy(`card2-ph-${batch.key}`, order.phone);
+                            }}
+                            onKeyDown={(e) => e.stopPropagation()}
+                            aria-label="Copy customer phone"
+                            title="Copy phone"
+                            className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer shrink-0 transition-colors"
+                          >
+                            {copiedField === `card2-ph-${batch.key}` ? (
+                              <Check size={12} className="text-emerald-600" />
+                            ) : (
+                              <Copy size={12} />
+                            )}
+                          </button>
+                        </div>
 
                         <div className="flex flex-wrap items-center gap-1.5 empty:hidden">
                           <StaffPayBadge order={order} orders={batch.orders} compact /> {/* [payments] */}
@@ -1718,7 +1981,11 @@ export const CustomerServicePortal: React.FC = () => {
                             </>
                           )}
                           <span aria-hidden="true">·</span>
-                          <span>{dateStr}</span>
+                          <span className={`font-mono ${waitCls}`} title={`Placed ${dateStr}`}>
+                            {waitMeta.urgencyLabel ? `${waitMeta.urgencyLabel} · ${waitMeta.label}` : waitMeta.label}
+                          </span>
+                          <span aria-hidden="true" className="hidden sm:inline">·</span>
+                          <span className="hidden sm:inline">{dateStr}</span>
                         </div>
                       </div>
                     </div>
@@ -1732,35 +1999,100 @@ export const CustomerServicePortal: React.FC = () => {
                   {/* Contact, Address & Order Summary */}
                   <div className="grid gap-2.5 text-xs sm:text-[13px] grid-cols-1 md:grid-cols-2">
                     <div className="space-y-1.5 min-w-0">
-                      <a
-                        href={telHref(order.phone)}
-                        onClick={(e) => e.stopPropagation()}
-                        title="Call this customer"
-                        data-testid="call-link"
-                        className="inline-flex items-center gap-1.5 font-mono font-semibold text-sky-700 dark:text-sky-400 hover:underline w-fit"
-                      >
-                        <Phone size={13} className="shrink-0" />
-                        <span>{order.phone}</span>
-                      </a>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <a
+                          href={telHref(order.phone)}
+                          onClick={(e) => e.stopPropagation()}
+                          title="Call this customer"
+                          data-testid="call-link"
+                          className="inline-flex items-center gap-1.5 font-mono font-semibold text-sky-700 dark:text-sky-400 hover:underline w-fit"
+                        >
+                          <Phone size={13} className="shrink-0" />
+                          <span>{order.phone}</span>
+                        </a>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleStaffCopy(`card-ph-${batch.key}`, order.phone);
+                          }}
+                          aria-label="Copy customer phone"
+                          title="Copy customer phone"
+                          className="h-6 px-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1 cursor-pointer transition-colors"
+                        >
+                          {copiedField === `card-ph-${batch.key}` ? (
+                            <Check size={11} className="text-emerald-600" />
+                          ) : (
+                            <Copy size={11} />
+                          )}
+                          <span>{copiedField === `card-ph-${batch.key}` ? 'Copied' : 'Copy'}</span>
+                        </button>
+                      </div>
 
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openRoute(order);
-                        }}
-                        title="Show the way on the map"
-                        data-testid="map-link"
-                        className="flex items-start gap-1.5 min-w-0 max-w-full text-left text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-                      >
-                        <MapPin
-                          size={13}
-                          className={`${order.pin ? 'text-sky-600 dark:text-sky-400' : 'text-rose-500'} shrink-0 mt-0.5`}
-                        />
-                        <span className="line-clamp-1 min-w-0 break-words">
-                          {order.district}, {order.municipality} (Ward {order.wardNo})
-                        </span>
-                      </button>
+                      <div className="flex items-start gap-2 min-w-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openRoute(order);
+                          }}
+                          title="Show the way on the map"
+                          data-testid="map-link"
+                          className="flex items-start gap-1.5 min-w-0 flex-1 text-left text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                        >
+                          <MapPin
+                            size={13}
+                            className={`${order.pin ? 'text-sky-600 dark:text-sky-400' : 'text-rose-500'} shrink-0 mt-0.5`}
+                          />
+                          <span className="line-clamp-1 min-w-0 break-words">
+                            {order.district}, {order.municipality} (Ward {order.wardNo})
+                            {order.place ? ` · ${order.place}` : ''}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleStaffCopy(
+                              `card-addr-${batch.key}`,
+                              [
+                                order.place?.trim(),
+                                order.municipality,
+                                `Ward No. ${order.wardNo}`,
+                                order.district
+                              ]
+                                .filter(Boolean)
+                                .join(', ')
+                            );
+                          }}
+                          aria-label="Copy delivery address"
+                          title="Copy delivery address"
+                          className="h-6 px-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1 cursor-pointer shrink-0 transition-colors"
+                        >
+                          {copiedField === `card-addr-${batch.key}` ? (
+                            <Check size={11} className="text-emerald-600" />
+                          ) : (
+                            <Copy size={11} />
+                          )}
+                          <span className="hidden sm:inline">
+                            {copiedField === `card-addr-${batch.key}` ? 'Copied' : 'Copy'}
+                          </span>
+                        </button>
+                      </div>
+
+                      {batch.assignedRider && (
+                        <div className="flex items-center gap-1.5 text-xs text-sky-700 dark:text-sky-300 font-medium">
+                          <Truck size={12} className="shrink-0" />
+                          <span>Rider:</span>
+                          <a
+                            href={telHref(batch.assignedRider)}
+                            onClick={(e) => e.stopPropagation()}
+                            className="font-mono font-bold hover:underline tabular-nums"
+                          >
+                            {batch.assignedRider}
+                          </a>
+                        </div>
+                      )}
                     </div>
 
                     <div className="space-y-1.5 min-w-0">
@@ -2055,7 +2387,7 @@ export const CustomerServicePortal: React.FC = () => {
                   const itemsList = activeBatch.items;
                   const activeCount = activeBatch.activeItemsCount;
                   const oosCount = activeBatch.oosItemsCount;
-                  const isOpenOrder = ['pending', 'accepted', 'out_for_delivery'].includes(activeBatch.status);
+                  const isOpenOrder = isOpenOrderStatus(activeBatch.status);
                   const isMultiBatch = activeBatch.orders.length > 1;
                   return (
                     <>
@@ -2518,7 +2850,7 @@ export const CustomerServicePortal: React.FC = () => {
             </p>
 
             {confirm.kind === 'dispatch' && (
-              <div className="p-3 rounded-xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-900/60 space-y-2">
+              <div className="p-3 rounded-xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-900/60 space-y-2.5">
                 <div className="flex items-center justify-between text-xs font-bold text-sky-900 dark:text-sky-200">
                   <span className="flex items-center gap-1.5">
                     <Truck size={13} className="text-sky-600" />
@@ -2528,37 +2860,61 @@ export const CustomerServicePortal: React.FC = () => {
                     {driverPhonesList.length} saved
                   </span>
                 </div>
-                <div className="relative">
-                  <div className="flex items-center gap-1.5 flex-wrap">
+
+                {/* 1-tap saved driver selector */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {driverPhonesList.slice(0, 6).map((ph) => {
+                    const isSelected = ph === chosenDriverPhone;
+                    return (
+                      <button
+                        key={ph}
+                        type="button"
+                        onClick={() => {
+                          setChosenDriverPhone(ph);
+                          updateSetting('defaultDeliveryPhone', ph);
+                          setIsDriverSelectorOpen(false);
+                        }}
+                        className={`min-h-9 px-2.5 py-1.5 rounded-lg font-mono font-bold text-xs inline-flex items-center gap-1.5 border transition-colors cursor-pointer whitespace-nowrap ${
+                          isSelected
+                            ? 'bg-sky-600 text-white border-sky-600'
+                            : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <Phone size={11} className={isSelected ? 'text-white shrink-0' : 'text-sky-600 shrink-0'} />
+                        <span>{ph}</span>
+                        {isSelected && <Check size={11} strokeWidth={3} className="shrink-0" />}
+                      </button>
+                    );
+                  })}
+                  {driverPhonesList.length > 6 && (
                     <button
                       type="button"
                       onClick={() => setIsDriverSelectorOpen((v) => !v)}
-                      className="flex-1 min-h-9 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-mono font-bold text-xs text-slate-900 dark:text-white flex items-center justify-between gap-1.5 cursor-pointer"
+                      className="min-h-9 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer"
                     >
-                      <span className="flex items-center gap-1.5">
-                        <Phone size={12} className="text-sky-600 shrink-0" />
-                        <span>{chosenDriverPhone}</span>
-                      </span>
-                      <ChevronDown size={13} className={`text-slate-500 transition-transform ${isDriverSelectorOpen ? 'rotate-180' : ''}`} />
+                      <span>More</span>
+                      <ChevronDown size={13} className={`transition-transform ${isDriverSelectorOpen ? 'rotate-180' : ''}`} />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsCustomDriverOpen((v) => !v);
-                        setCustomDriverError('');
-                      }}
-                      className="w-9 h-9 rounded-lg bg-sky-600 hover:bg-sky-700 text-white flex items-center justify-center cursor-pointer shrink-0"
-                      title="Enter a new driver number"
-                      aria-label="Add new driver number"
-                      data-testid="custom-driver-plus"
-                    >
-                      <Plus size={14} strokeWidth={2.75} />
-                    </button>
-                  </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsCustomDriverOpen((v) => !v);
+                      setCustomDriverError('');
+                    }}
+                    className="w-9 h-9 rounded-lg bg-sky-600 hover:bg-sky-700 text-white flex items-center justify-center cursor-pointer shrink-0"
+                    title="Enter a new driver number"
+                    aria-label="Add new driver number"
+                    data-testid="custom-driver-plus"
+                  >
+                    <Plus size={14} strokeWidth={2.75} />
+                  </button>
+                </div>
 
-                  {isDriverSelectorOpen && (
-                    <div className="mt-1.5 bg-white dark:bg-slate-900 rounded-xl shadow-lg border border-slate-200 dark:border-slate-700 p-1.5 space-y-0.5 max-h-40 overflow-y-auto">
-                      {driverPhonesList.map((ph) => {
+                <div className="relative">
+                  {isDriverSelectorOpen && driverPhonesList.length > 6 && (
+                    <div className="mt-1 bg-white dark:bg-slate-900 rounded-xl shadow-lg border border-slate-200 dark:border-slate-700 p-1.5 space-y-0.5 max-h-40 overflow-y-auto">
+                      {driverPhonesList.slice(6).map((ph) => {
                         const isSelected = ph === chosenDriverPhone;
                         return (
                           <button
@@ -2666,28 +3022,32 @@ export const CustomerServicePortal: React.FC = () => {
           </div>
         </div>
       )}
-      {(hudVisible || btnHud.visible) && (() => {
-        const displayCols = hudVisible ? hudColumns : btnHud.cols;
-        return (
-          <div
-            role="status"
-            aria-live="polite"
-            data-testid="mgr-pinch-hud"
-            className={`fixed top-24 sm:top-20 left-1/2 -translate-x-1/2 z-40 pointer-events-none flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-slate-900/90 dark:bg-white/95 text-white dark:text-slate-900 shadow-lg border border-white/15 dark:border-slate-200 backdrop-blur-md select-none ${
-              animationsDisabled ? '' : 'animate-in fade-in zoom-in-95 duration-150'
-            }`}
-          >
-            <span className="inline-flex items-center gap-0.5" aria-hidden="true">
-              {Array.from({ length: displayCols }).map((_, i) => (
-                <span key={i} className="w-2 h-3 rounded-[2px] bg-sky-400 dark:bg-sky-600 inline-block" />
-              ))}
-            </span>
-            <span className="text-xs font-bold tracking-tight tabular-nums whitespace-nowrap">
-              {displayCols === 1 ? '1 Column' : `${displayCols} Columns`}
-            </span>
-          </div>
-        );
-      })()}
+      {isMgrHudVisible &&
+        typeof document !== 'undefined' &&
+        (() => {
+          const displayCols = hudVisible ? hudColumns : btnHud.cols;
+          return createPortal(
+            <div
+              role="status"
+              aria-live="polite"
+              data-testid="mgr-pinch-hud"
+              style={{ top: `${mgrHudTopPx}px` }}
+              className={`fixed left-1/2 -translate-x-1/2 z-[95] pointer-events-none flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-white/95 dark:bg-slate-900/95 text-slate-900 dark:text-slate-100 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.24)] dark:shadow-[0_18px_40px_-10px_rgba(0,0,0,0.65)] border border-slate-200/90 dark:border-slate-700/80 backdrop-blur-md select-none ${
+                animationsDisabled ? '' : 'animate-in fade-in zoom-in-95 duration-150'
+              }`}
+            >
+              <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+                {Array.from({ length: displayCols }).map((_, i) => (
+                  <span key={i} className="w-2 h-3 rounded-[2px] bg-sky-600 dark:bg-sky-400 inline-block" />
+                ))}
+              </span>
+              <span className="text-xs font-bold tracking-tight tabular-nums whitespace-nowrap">
+                {displayCols === 1 ? '1 Column' : `${displayCols} Columns`}
+              </span>
+            </div>,
+            document.body
+          );
+        })()}
     </div>
   );
 };

@@ -21,6 +21,16 @@ export const ORDER_STATUS_INFO: Record<OrderStatus, { label: string; short: stri
 export const isKnownOrderStatus = (s: unknown): s is OrderStatus =>
   typeof s === 'string' && Object.prototype.hasOwnProperty.call(ORDER_STATUS_INFO, s);
 
+/** Only orders actively awaiting fulfillment (placed, accepted/packing, or on the way). Closed, rejected, cancelled, and returned orders are never open. */
+export const OPEN_ORDER_STATUSES: ReadonlySet<OrderStatus> = new Set<OrderStatus>([
+  'pending',
+  'accepted',
+  'out_for_delivery'
+]);
+
+export const isOpenOrderStatus = (s: unknown): boolean =>
+  typeof s === 'string' && OPEN_ORDER_STATUSES.has(s as OrderStatus);
+
 /** Label for any status. A missing status is a brand new order (Pending); an unrecognised one shows its own name, never "Pending". */
 export const orderStatusInfo = (s: unknown): { label: string; short: string; tone: StatusTone } => {
   if (isKnownOrderStatus(s)) return ORDER_STATUS_INFO[s];

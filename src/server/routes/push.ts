@@ -17,7 +17,25 @@ import type { PushRoutesDeps } from '../routeTypes.ts';
 export type { PushRoutesDeps };
 
 export function registerPushRoutes(app: any, deps: PushRoutesDeps): void {
-  const { requireRole, getSessionFromRequest, shared } = deps;
+  const { requireRole, getSessionFromRequest, rejectIfBlacklistedSession, findCustomerByNumber, shared } = deps;
+  const lookupCustomerByNumber = (num: string): any | null =>
+    typeof findCustomerByNumber === 'function'
+      ? findCustomerByNumber(num)
+      : (shared?.customers || []).find((c: any) => String(c?.customerNumber) === String(num)) || null;
+  const requireCustomerPushSession = (req: any, res: any): any | null => {
+    if (rejectIfBlacklistedSession?.(req, res)) return null;
+    const session = getSessionFromRequest(req);
+    if (!session || session.role !== 'customer' || !session.customerNumber) {
+      res.status(401).json({ ok: false, error: 'Customer sign-in required.' });
+      return null;
+    }
+    const acct = lookupCustomerByNumber(String(session.customerNumber));
+    if (acct && !acct.loginPinHash) {
+      res.status(403).json({ ok: false, code: 'pin_setup_required', error: 'Please set your 6-digit login PIN first.' });
+      return null;
+    }
+    return session;
+  };
   // ─────────────────────────────────────────────────────────────────────────────
   // Real Web Push Notification Routes
   // ─────────────────────────────────────────────────────────────────────────────
@@ -95,10 +113,8 @@ export function registerPushRoutes(app: any, deps: PushRoutesDeps): void {
 
   // Register or update push subscription for authenticated customer
   app.post('/api/push/subscribe', async (req: any, res: any) => {
-    const session = getSessionFromRequest(req);
-    if (!session || session.role !== 'customer' || !session.customerNumber) {
-      return res.status(401).json({ ok: false, error: 'Customer sign-in required.' });
-    }
+    const session = requireCustomerPushSession(req, res);
+    if (!session) return;
     const subscription = req.body?.subscription;
     if (!subscription || !isSafePushEndpoint(subscription.endpoint) || !isValidPushKeys(subscription.keys)) {
       return res.status(400).json({ ok: false, error: 'Valid public HTTPS push subscription required.' });
@@ -117,10 +133,8 @@ export function registerPushRoutes(app: any, deps: PushRoutesDeps): void {
 
   // Unsubscribe a device
   app.post('/api/push/unsubscribe', (req: any, res: any) => {
-    const session = getSessionFromRequest(req);
-    if (!session || session.role !== 'customer' || !session.customerNumber) {
-      return res.status(401).json({ ok: false, error: 'Customer sign-in required.' });
-    }
+    const session = requireCustomerPushSession(req, res);
+    if (!session) return;
     const endpoint = String(req.body?.endpoint || '').trim();
     if (!endpoint) {
       return res.status(400).json({ ok: false, error: 'Endpoint is required.' });

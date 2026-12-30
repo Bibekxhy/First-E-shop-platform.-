@@ -1,9 +1,10 @@
 /**
- * Customer Guide V5 — Studio Asset & Voice-Priority SFX Preparation
- *  - Prepares crisp 1920x1080 studio backdrop & proper 16:9 Nepali Dhaka filigree frame (non-stretched!)
- *  - Resizes uploaded transparent PNGs cleanly for motion-graphics compositing & live DOM pointer injection
- *  - Synthesizes ultra-clean 48kHz studio UI SFX (tap, swoosh, swipe, heart) + prepares real shop order chime
- *  - Synthesizes ultra-gentle Himalayan acoustic music bed (will be sidechain-ducked under voice)
+ * Customer Guide V6 (1080p60 Studio Edition) — Studio Asset & Voice-Priority SFX Preparation
+ *  - Prepares crisp 1920x1080 studio backdrop & razor-sharp procedural 16:9 Nepali Dhaka filigree frame (zero distortion!)
+ *  - Resizes extracted RGBA studio PNGs cleanly for motion-graphics compositing & live DOM pointer injection
+ *  - Synthesizes ultra-clean 48kHz studio UI SFX (tap, swoosh, swipe, heart) + prepares permanent shop order chime
+ *  - Synthesizes ultra-gentle Himalayan acoustic music bed (sidechain-ducked under voice)
+ *  - Masters uploaded ElevenLabs Kaanchi voiceover at -16 LUFS 48kHz stereo
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,67 +21,62 @@ import {
 } from './timeline.ts';
 
 async function build16x9DhakaOverlay(outPng: string): Promise<void> {
-  // Source Dhaka frame is 1024x1024 square with rich filigree along outer ~130px border.
-  // Extract 4 corners (240x240 each) + thin top/bottom/left/right edge strips so it frames 1920x1080 with ZERO aspect distortion!
-  const src = UPLOADED.dhakaFrame;
-  const cornerSize = 230;
-  const edgeThick = 92;
+  // Crisp procedural 1920x1080 Nepali Dhaka geometric diamond filigree border in brushed gold & emerald-teal (34% alpha)
+  const gold = '#f5d08a';
+  const emerald = '#34d399';
+  const pad = 16;
+  const innerPad = 32;
 
-  const [tl, tr, bl, br, topMid, botMid, leftMid, rightMid] = await Promise.all([
-    sharp(src).extract({ left: 0, top: 0, width: cornerSize, height: cornerSize }).png().toBuffer(),
-    sharp(src).extract({ left: 1024 - cornerSize, top: 0, width: cornerSize, height: cornerSize }).png().toBuffer(),
-    sharp(src).extract({ left: 0, top: 1024 - cornerSize, width: cornerSize, height: cornerSize }).png().toBuffer(),
-    sharp(src).extract({ left: 1024 - cornerSize, top: 1024 - cornerSize, width: cornerSize, height: cornerSize }).png().toBuffer(),
-    sharp(src)
-      .extract({ left: cornerSize, top: 0, width: 1024 - cornerSize * 2, height: edgeThick })
-      .resize(VIDEO_W - cornerSize * 2, edgeThick, { fit: 'fill' })
-      .png()
-      .toBuffer(),
-    sharp(src)
-      .extract({ left: cornerSize, top: 1024 - edgeThick, width: 1024 - cornerSize * 2, height: edgeThick })
-      .resize(VIDEO_W - cornerSize * 2, edgeThick, { fit: 'fill' })
-      .png()
-      .toBuffer(),
-    sharp(src)
-      .extract({ left: 0, top: cornerSize, width: edgeThick, height: 1024 - cornerSize * 2 })
-      .resize(edgeThick, VIDEO_H - cornerSize * 2, { fit: 'fill' })
-      .png()
-      .toBuffer(),
-    sharp(src)
-      .extract({ left: 1024 - edgeThick, top: cornerSize, width: edgeThick, height: 1024 - cornerSize * 2 })
-      .resize(edgeThick, VIDEO_H - cornerSize * 2, { fit: 'fill' })
-      .png()
-      .toBuffer()
-  ]);
-
-  const rawFrame = await sharp({
-    create: { width: VIDEO_W, height: VIDEO_H, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } }
-  })
-    .composite([
-      { input: topMid, left: cornerSize, top: 0 },
-      { input: botMid, left: cornerSize, top: VIDEO_H - edgeThick },
-      { input: leftMid, left: 0, top: cornerSize },
-      { input: rightMid, left: VIDEO_W - edgeThick, top: cornerSize },
-      { input: tl, left: 0, top: 0 },
-      { input: tr, left: VIDEO_W - cornerSize, top: 0 },
-      { input: bl, left: 0, top: VIDEO_H - cornerSize },
-      { input: br, left: VIDEO_W - cornerSize, top: VIDEO_H - cornerSize }
-    ])
-    .ensureAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-
-  // Softly dial alpha to ~32% so the gold/emerald filigree elevates the dark luxury studio backdrop subtly
-  const buf = Buffer.from(rawFrame.data);
-  for (let i = 3; i < buf.length; i += 4) {
-    buf[i] = Math.round(buf[i] * 0.34);
+  // Build repeating Dhaka diamond motifs along top, bottom, left, and right edges (keeping center 100% transparent!)
+  let motifs = '';
+  for (let x = 140; x <= VIDEO_W - 140; x += 48) {
+    // Top edge repeating diamond weave
+    motifs += `<polygon points="${x},14 ${x + 12},22 ${x},30 ${x - 12},22" fill="none" stroke="${gold}" stroke-width="1.4" opacity="0.85"/>`;
+    motifs += `<polygon points="${x},18 ${x + 5},22 ${x},26 ${x - 5},22" fill="${emerald}" opacity="0.72"/>`;
+    // Bottom edge repeating diamond weave
+    const by = VIDEO_H - 22;
+    motifs += `<polygon points="${x},${by - 8} ${x + 12},${by} ${x},${by + 8} ${x - 12},${by}" fill="none" stroke="${gold}" stroke-width="1.4" opacity="0.85"/>`;
+    motifs += `<polygon points="${x},${by - 4} ${x + 5},${by} ${x},${by + 4} ${x - 5},${by}" fill="${emerald}" opacity="0.72"/>`;
+  }
+  for (let y = 140; y <= VIDEO_H - 140; y += 48) {
+    // Left edge repeating diamond weave
+    motifs += `<polygon points="22,${y - 12} 30,${y} 22,${y + 12} 14,${y}" fill="none" stroke="${gold}" stroke-width="1.4" opacity="0.85"/>`;
+    motifs += `<polygon points="22,${y - 5} 26,${y} 22,${y + 5} 18,${y}" fill="${emerald}" opacity="0.72"/>`;
+    // Right edge repeating diamond weave
+    const rx = VIDEO_W - 22;
+    motifs += `<polygon points="${rx},${y - 12} ${rx + 8},${y} ${rx},${y + 12} ${rx - 8},${y}" fill="none" stroke="${gold}" stroke-width="1.4" opacity="0.85"/>`;
+    motifs += `<polygon points="${rx},${y - 5} ${rx + 4},${y} ${rx},${y + 5} ${rx - 4},${y}" fill="${emerald}" opacity="0.72"/>`;
   }
 
-  await sharp(buf, { raw: { width: VIDEO_W, height: VIDEO_H, channels: 4 } }).png().toFile(outPng);
+  const cornerOrnament = (tx: number, ty: number, sx: number, sy: number) => `
+    <g transform="translate(${tx},${ty}) scale(${sx},${sy})">
+      <path d="M 10,120 L 10,10 L 120,10" fill="none" stroke="${gold}" stroke-width="2.4"/>
+      <path d="M 24,104 L 24,24 L 104,24" fill="none" stroke="${emerald}" stroke-width="1.6" opacity="0.85"/>
+      <polygon points="44,44 68,26 92,44 68,62" fill="none" stroke="${gold}" stroke-width="1.8"/>
+      <polygon points="44,44 26,68 44,92 62,68" fill="none" stroke="${gold}" stroke-width="1.8"/>
+      <polygon points="34,34 52,34 34,52" fill="${gold}" opacity="0.75"/>
+      <circle cx="44" cy="44" r="4.5" fill="${emerald}"/>
+    </g>`;
+
+  const svg = Buffer.from(
+    `<svg width="${VIDEO_W}" height="${VIDEO_H}" xmlns="http://www.w3.org/2000/svg">
+      <g opacity="0.34">
+        <rect x="${pad}" y="${pad}" width="${VIDEO_W - pad * 2}" height="${VIDEO_H - pad * 2}" rx="8" fill="none" stroke="${gold}" stroke-width="1.4" opacity="0.65"/>
+        <rect x="${innerPad}" y="${innerPad}" width="${VIDEO_W - innerPad * 2}" height="${VIDEO_H - innerPad * 2}" rx="6" fill="none" stroke="${emerald}" stroke-width="1.1" opacity="0.5"/>
+        ${motifs}
+        ${cornerOrnament(0, 0, 1, 1)}
+        ${cornerOrnament(VIDEO_W, 0, -1, 1)}
+        ${cornerOrnament(0, VIDEO_H, 1, -1)}
+        ${cornerOrnament(VIDEO_W, VIDEO_H, -1, -1)}
+      </g>
+    </svg>`
+  );
+
+  await sharp(svg).png().toFile(outPng);
 }
 
 async function buildHostCornerBadge(outPng: string): Promise<void> {
-  // Circular emerald-gold framed host portrait badge (136x136) for unobtrusive bottom-left corner hosting
+  // Circular emerald-gold framed host portrait badge (148x148) for unobtrusive bottom-left corner hosting
   const size = 148;
   const inner = 126;
   const circleMask = Buffer.from(
@@ -90,7 +86,7 @@ async function buildHostCornerBadge(outPng: string): Promise<void> {
   );
   // Crop portrait upper chest & smiling face tightly
   const avatarCrop = await sharp(UPLOADED.hostAvatar)
-    .extract({ left: 170, top: 55, width: 684, height: 684 })
+    .extract({ left: 200, top: 60, width: 620, height: 620 })
     .resize(inner, inner, { fit: 'cover' })
     .composite([{ input: circleMask, blend: 'dest-in' }])
     .png()
@@ -179,12 +175,12 @@ function buildStudioSfx(): void {
     { stdio: 'pipe' }
   );
 
-  // 5. Real Shop Order Confirmation Chime (trimmed cleanly from the shop's own mixkit notification WAV!)
+  // 5. Real Shop Order Confirmation Chime (trimmed cleanly from permanent public/assets/audio/order-placed.mp3!)
   execFileSync(
     'ffmpeg',
     [
       '-y', '-loglevel', 'error',
-      '-i', UPLOADED.orderChimeWav,
+      '-i', UPLOADED.orderChimeAudio,
       '-af', 'aresample=48000,aformat=channel_layouts=stereo,atrim=0:1.6,afade=t=out:st=1.25:d=0.35,volume=0.58',
       path.join(SFX_DIR, 'order_chime.wav')
     ],
@@ -230,9 +226,9 @@ async function run(): Promise<void> {
     `<svg width="${VIDEO_W}" height="${VIDEO_H}" xmlns="http://www.w3.org/2000/svg">
       <defs>
         <radialGradient id="vig" cx="50%" cy="52%" r="68%">
-          <stop offset="0%" stop-color="rgba(4,10,16,0.18)"/>
-          <stop offset="72%" stop-color="rgba(4,10,16,0.34)"/>
-          <stop offset="100%" stop-color="rgba(2,6,12,0.72)"/>
+          <stop offset="0%" stop-color="rgba(4,10,16,0.20)"/>
+          <stop offset="72%" stop-color="rgba(4,10,16,0.38)"/>
+          <stop offset="100%" stop-color="rgba(2,6,12,0.75)"/>
         </radialGradient>
       </defs>
       <rect width="${VIDEO_W}" height="${VIDEO_H}" fill="url(#vig)"/>
@@ -244,7 +240,7 @@ async function run(): Promise<void> {
     .png()
     .toFile(path.join(ASSETS_DIR, 'studio_bg_1080p.png'));
 
-  // 2. 16:9 Dhaka filigree overlay (non-stretched!)
+  // 2. Crisp procedural 16:9 Dhaka filigree overlay (non-stretched!)
   await build16x9DhakaOverlay(path.join(ASSETS_DIR, 'dhaka_overlay_1080p.png'));
 
   // 3. Resized crisp motion-graphics PNG stickers
@@ -261,20 +257,20 @@ async function run(): Promise<void> {
   // 4. Studio SFX & Himalayan ambient bed
   buildStudioSfx();
 
-  // 5. Master user's ElevenLabs voiceover to clean 48kHz stereo WAV (delayed by LEAD_IN_SEC)
+  // 5. Master user's ElevenLabs Kaanchi voiceover at -16 LUFS 48kHz stereo WAV (delayed by LEAD_IN_SEC)
   execFileSync(
     'ffmpeg',
     [
       '-y', '-loglevel', 'error',
       '-i', UPLOADED.voiceMp3,
-      '-af', 'aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=-15:TP=-1.2:LRA=9,adelay=250|250,apad=whole_dur=' + TOTAL_VIDEO_DUR_SEC.toFixed(3),
+      '-af', 'aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=-16:TP=-1.5:LRA=11,adelay=250|250,apad=whole_dur=' + TOTAL_VIDEO_DUR_SEC.toFixed(3),
       '-t', TOTAL_VIDEO_DUR_SEC.toFixed(3),
       path.join(SFX_DIR, 'voice_master.wav')
     ],
     { stdio: 'pipe' }
   );
 
-  console.log('[v5-assets] Prepared 1080p studio backdrop, 16:9 Dhaka frame, PNG stickers, mastered voice & studio SFX!');
+  console.log('[v5-assets] Prepared 1080p studio backdrop, 16:9 Dhaka filigree frame, PNG stickers, mastered Kaanchi voice & studio SFX!');
 }
 
 run().catch((err) => {

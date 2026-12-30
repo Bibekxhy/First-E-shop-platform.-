@@ -55,7 +55,7 @@ const page = (title: string, body: string) => `<!doctype html><html lang="en"><h
 <style>body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#f3f4f6;margin:0;padding:24px 16px;color:#111827}.card{max-width:440px;margin:24px auto;background:#fff;border-radius:18px;padding:24px;box-shadow:0 4px 24px rgba(0,0,0,.08)}h1{font-size:21px;margin:0 0 10px}p{font-size:15px;line-height:1.5;color:#374151;margin:0 0 14px}.banner{padding:10px 14px;border-radius:10px;font-size:13.5px;font-weight:600;margin-bottom:14px}.banner-yes{background:#dcfce7;color:#166534;border:1px solid #86efac}.banner-no{background:#fee2e2;color:#991b1b;border:1px solid #fca5a5}dl{font-size:14px;margin:0 0 18px}dt{color:#6b7280;float:left;clear:left;width:96px;padding:3px 0}dd{margin:0 0 6px 96px;padding:3px 0}button{display:block;width:100%;font-size:16px;font-weight:700;border:0;border-radius:12px;padding:15px;margin-top:10px;cursor:pointer}.yes{background:#16a34a;color:#fff}.no-primary{background:#dc2626;color:#fff}.no{background:#fee2e2;color:#991b1b}.secondary{background:#f3f4f6;color:#374151;font-weight:600}</style></head><body><div class="card">${body}</div></body></html>`;
 
 export function registerOwnerApprovalRoutes(app: any, deps: OwnerApprovalDeps): void {
-  const { shared, getCredentials, createSession, setSessionCookie, requireRole, deviceInfoOf, knownDevices, ownerApprovals, ownerBackupCodes, enqueueOwnerMail, cleanShopName, guardIds, loginGuard, lockedReply, originOf } = deps;
+  const { shared, getCredentials, createSession, revokeCallerSession, setSessionCookie, requireRole, deviceInfoOf, knownDevices, ownerApprovals, ownerBackupCodes, enqueueOwnerMail, cleanShopName, guardIds, loginGuard, lockedReply, originOf } = deps;
   const lookupIpLocation = typeof deps.resolveIpLocation === 'function' ? deps.resolveIpLocation : resolveIpLocation;
 
   const ownerEmail = () => String(shared.settings?.recoveryEmail || shared.settings?.email || '').trim();
@@ -127,6 +127,7 @@ export function registerOwnerApprovalRoutes(app: any, deps: OwnerApprovalDeps): 
     if (st === 'approved') {
       knownDevices.note('owner', info); // from now on this device is a known one: no e-mail needed next time
       const oid = ownerIdNow();
+      revokeCallerSession?.(req);
       const session = createSession('owner', oid);
       setSessionCookie(res, session.token);
       return res.json({ ok: true, status: 'approved', token: session.token, role: 'owner', user: { id: oid } });

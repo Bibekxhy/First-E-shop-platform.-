@@ -14,6 +14,7 @@ export function expiryClock(o: any): string | null {
     if (o.stockHold && !o.stockHold.restockedAt) return null; // Stock pending: waits for the restock
     return o.stockHold?.restockedAt || o.rejectedAt || o.updatedAt || o.createdAt || null;
   }
+  if (o.status === 'returned') return o.returnedAt || o.updatedAt || o.createdAt || null;
   return null;
 }
 

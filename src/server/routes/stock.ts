@@ -537,14 +537,20 @@ export function registerStockAndReviewRoutes(app: any, deps: StockAndReviewRoute
   // every signed-in person reads; the owner (or the writer) can delete.
   let feedbackVersion = 0;
   const feedbackSession = (req: express.Request) => getSessionFromRequest(req) as any;
+  const verifiedFeedbackCustomerNumber = (session: any): string | undefined => {
+    if (session?.role !== 'customer' || !session?.customerNumber) return undefined;
+    const acct = lookupCustomerByNumber(String(session.customerNumber));
+    return acct && acct.loginPinHash ? String(session.customerNumber) : undefined;
+  };
   app.get('/api/feedback/summary', (req: any, res: any) => {
     const session = feedbackSession(req);
     const list = shared.feedback || [];
+    const viewerCustomerNumber = verifiedFeedbackCustomerNumber(session);
     let myRatings: Record<string, number> | undefined;
-    if (session?.role === 'customer' && session?.customerNumber) {
+    if (viewerCustomerNumber) {
       myRatings = {};
       for (const f of list) {
-        if (f.customerNumber === session.customerNumber) myRatings[f.productId] = f.rating;
+        if (f.customerNumber === viewerCustomerNumber) myRatings[f.productId] = f.rating;
       }
     }
     res.setHeader('Cache-Control', 'no-store');
@@ -554,7 +560,7 @@ export function registerStockAndReviewRoutes(app: any, deps: StockAndReviewRoute
     const session = feedbackSession(req);
     const pid = String(req.params.productId || '').slice(0, 120);
     const list = shared.feedback || [];
-    const viewerCustomerNumber = session?.role === 'customer' && session?.customerNumber ? session.customerNumber : undefined;
+    const viewerCustomerNumber = verifiedFeedbackCustomerNumber(session);
     const canReview = Boolean(
       viewerCustomerNumber &&
       (isVerifiedBuyer(shared.orders, viewerCustomerNumber, pid) ||

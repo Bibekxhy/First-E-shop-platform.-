@@ -1,7 +1,7 @@
 import { CustomerAvatar } from './ProfilePhoto';
 import React, { useEffect, useMemo, useState } from 'react';
 import { groupOrdersIntoBatches, summarizeBatchPayment } from '../utils/orderBatch';
-import { orderStatusInfo } from '../utils/orderStatus';
+import { orderStatusInfo, isOpenOrderStatus } from '../utils/orderStatus';
 import { useCenteredCategoryNav } from '../hooks/useCenteredCategoryNav';
 import { useStore } from '../context/StoreContext';
 import { queuePendingFeedbackOpen } from '../utils/authSessionToken';
@@ -73,8 +73,7 @@ const formatOrderDate = (iso?: string): string => {
   return `${datePart} · ${timePart}`;
 };
 
-const isActiveStatus = (status: string): boolean =>
-  status === 'pending' || status === 'accepted' || status === 'out_for_delivery';
+const isActiveStatus = (status: string): boolean => isOpenOrderStatus(status);
 
 export const CustomerOrdersModal: React.FC = () => {
   const {

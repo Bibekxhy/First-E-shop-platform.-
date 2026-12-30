@@ -37,6 +37,7 @@ import type { SfxEvent } from './record_live_60fps.ts';
 const SPLIT_DESK = { x: 84, y: 184, w: 1184, h: 666 };
 const SPLIT_MOB = { x: 1384, y: 108, w: 420, h: 908 };
 const SPOT_MOB = { x: 248, y: 100, w: 432, h: 934 };
+const MGR_SPOT = { x: 224, y: 146, w: 1472, h: 828 };
 
 const STAGES = ['01 Welcome', '02 Browse', '03 Inspect', '04 Order', '05 Track'];
 
@@ -125,6 +126,25 @@ async function buildSceneBackdropPng(scene: SceneSpecV5, outPath: string): Promi
       <rect x="${mbx}" y="${mby}" width="${mbw}" height="${mbh}" rx="42" fill="#0f1824" stroke="rgba(245,208,138,0.34)" stroke-width="2"/>
       <rect x="${mbx + mbw / 2 - 42}" y="${mby + 7}" width="84" height="6" rx="3" fill="rgba(255,255,255,0.24)"/>
       <text x="${SPLIT_MOB.x + SPLIT_MOB.w / 2}" y="${SPLIT_MOB.y + SPLIT_MOB.h + 44}" text-anchor="middle" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="16" font-weight="600" fill="#cbd5e1">Mobile Shop</text>
+    `;
+  } else if (scene.layout === 'manager_spotlight') {
+    const dp = 12;
+    const dt = 38;
+    const dbx = MGR_SPOT.x - dp;
+    const dby = MGR_SPOT.y - dp - dt;
+    const dbw = MGR_SPOT.w + dp * 2;
+    const dbh = MGR_SPOT.h + dp * 2 + dt;
+
+    bezelsSvg = `
+      <!-- Solo Manager Orders Hub Full-Width Glass Browser Bezel -->
+      <rect x="${dbx + 10}" y="${dby + 20}" width="${dbw}" height="${dbh}" rx="22" fill="rgba(0,0,0,0.62)" filter="url(#sh)"/>
+      <rect x="${dbx}" y="${dby}" width="${dbw}" height="${dbh}" rx="22" fill="#101a27" stroke="rgba(251,191,36,0.42)" stroke-width="2.5"/>
+      <circle cx="${dbx + 26}" cy="${dby + 22}" r="6" fill="#ef4444" opacity="0.9"/>
+      <circle cx="${dbx + 48}" cy="${dby + 22}" r="6" fill="#f59e0b" opacity="0.9"/>
+      <circle cx="${dbx + 70}" cy="${dby + 22}" r="6" fill="#10b981" opacity="0.9"/>
+      <rect x="${dbx + 106}" y="${dby + 12}" width="380" height="20" rx="10" fill="rgba(255,255,255,0.07)"/>
+      <text x="${dbx + 510}" y="${dby + 28}" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="16" font-weight="700" fill="#fbbf24">Manager Orders Hub · Live Order #209 Confirmation</text>
+      <text x="${MGR_SPOT.x + MGR_SPOT.w / 2}" y="${MGR_SPOT.y + MGR_SPOT.h + 52}" text-anchor="middle" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="18" font-weight="600" fill="#e2e8f0">Instant Order Sync — Verified &amp; Accepted Live</text>
     `;
   } else {
     const mp = 14;
@@ -287,9 +307,11 @@ async function renderScene1080p60(scene: SceneSpecV5, sceneIdx: number): Promise
   const deskMask = path.join(RENDER_DIR, 'mask_desk.png');
   const mobMask = path.join(RENDER_DIR, 'mask_mob.png');
   const spotMask = path.join(RENDER_DIR, 'mask_spot.png');
+  const mgrMask = path.join(RENDER_DIR, 'mask_mgr.png');
   if (!fs.existsSync(deskMask)) await createRoundedMask(deskMask, SPLIT_DESK.w, SPLIT_DESK.h, 14);
   if (!fs.existsSync(mobMask)) await createRoundedMask(mobMask, SPLIT_MOB.w, SPLIT_MOB.h, 30);
   if (!fs.existsSync(spotMask)) await createRoundedMask(spotMask, SPOT_MOB.w, SPOT_MOB.h, 32);
+  if (!fs.existsSync(mgrMask)) await createRoundedMask(mgrMask, MGR_SPOT.w, MGR_SPOT.h, 16);
 
   // Continuous global timeline progress bar along the very top (0 -> 1920px smoothly over 265.85s!)
   const progDraw = `drawbox=x=0:y=0:w='max(4,1920*(${scene.startSec.toFixed(3)}+t)/${TOTAL_VIDEO_DUR_SEC.toFixed(3)})':h=5:color=#34d399@0.95:t=fill`;
@@ -322,26 +344,26 @@ async function renderScene1080p60(scene: SceneSpecV5, sceneIdx: number): Promise
 
     let lastLabel = 't3';
 
-    // Scene 01: Smooth Host Intro Card gliding in 0.0s -> 4.65s and exiting gracefully!
+    // Scene 01: Smooth Host Intro Card gliding in 0.0s -> 3.05s ("नमस्ते! ट्रेन्ड वेयर नेपालमा स्वागत छ।") and exiting gracefully!
     if (sceneIdx === 0) {
       const introCard = path.join(RENDER_DIR, 'host_intro_card.png');
       await buildHostIntroCardPng(introCard);
       inputs.push('-loop', '1', '-t', clipDur.toFixed(3), '-i', introCard);
-      const introIn = easeOutSlideExpr(0.05, 2000, 280, 0.55);
-      const introOut = easeOutSlideExpr(4.25, 280, -1500, 0.55);
+      const introIn = easeOutSlideExpr(0.05, 2000, 280, 0.48);
+      const introOut = easeOutSlideExpr(2.75, 280, -1500, 0.48);
       fc +=
         `[6:v]fps=${VIDEO_FPS},format=rgba[intro];` +
-        `[${lastLabel}][intro]overlay=x='if(lt(t,4.25),${introIn},${introOut})':y=260:enable='between(t,0,4.85)':shortest=1[t4];`;
+        `[${lastLabel}][intro]overlay=x='if(lt(t,2.75),${introIn},${introOut})':y=260:enable='between(t,0,3.25)':shortest=1[t4];`;
       lastLabel = 't4';
     }
 
-    // Scene 07: Warm Happy Shopping Studio Outro gliding in smoothly on final beat!
+    // Scene 07: Warm Happy Shopping Studio Outro gliding in smoothly on final "ट्रेन्ड वेयर नेपालमा खुसी सपिङ!" line!
     if (sceneIdx === 6) {
       const outroCard = path.join(RENDER_DIR, 'host_outro_card.png');
       await buildOutroCardPng(outroCard);
       inputs.push('-loop', '1', '-t', clipDur.toFixed(3), '-i', outroCard);
-      const outroRelStart = Math.max(1, scene.beats[2].startSec - scene.startSec - 0.15);
-      const outroX = easeOutSlideExpr(outroRelStart, 1980, 300, 0.6);
+      const outroRelStart = Math.max(1, clipDur - 4.15);
+      const outroX = easeOutSlideExpr(outroRelStart, 1980, 300, 0.58);
       fc +=
         `[6:v]fps=${VIDEO_FPS},format=rgba[outro];` +
         `[${lastLabel}][outro]overlay=x='${outroX}':y=270:enable='gte(t,${outroRelStart.toFixed(2)})':shortest=1[t4];`;
@@ -369,8 +391,48 @@ async function renderScene1080p60(scene: SceneSpecV5, sceneIdx: number): Promise
       ],
       { stdio: 'pipe' }
     );
+  } else if (scene.layout === 'manager_spotlight') {
+    // SOLO MANAGER ORDERS HUB SPOTLIGHT LAYOUT (Scene 05)
+    const mgrClip = path.join(CLIPS_DIR, `${scene.id}_manager.mp4`);
+    const hostBadge = path.join(ASSETS_DIR, 'host_corner_badge.png');
+
+    const inputs: string[] = [
+      '-loop', '1', '-t', clipDur.toFixed(3), '-i', bgPath,
+      '-i', mgrClip,
+      '-loop', '1', '-t', clipDur.toFixed(3), '-i', mgrMask,
+      '-loop', '1', '-t', clipDur.toFixed(3), '-i', hostBadge
+    ];
+
+    const fc =
+      `[0:v]fps=${VIDEO_FPS},format=rgba[bg];` +
+      `[1:v]fps=${VIDEO_FPS},scale=${MGR_SPOT.w}:${MGR_SPOT.h}:flags=lanczos:force_original_aspect_ratio=increase,crop=${MGR_SPOT.w}:${MGR_SPOT.h}:(in_w-${MGR_SPOT.w})/2:0,format=rgba[m_raw];` +
+      `[2:v]format=gray[mm];[m_raw][mm]alphamerge[m_vid];` +
+      `[3:v]fps=${VIDEO_FPS},format=rgba[badge];` +
+      `[bg][m_vid]overlay=x=${MGR_SPOT.x}:y=${MGR_SPOT.y}:shortest=1[t1];` +
+      `[t1][badge]overlay=x=46:y='890+5*sin(1.9*t)':shortest=1[t2];` +
+      `[t2]${progDraw},format=yuv420p[vout]`;
+
+    execFileSync(
+      'ffmpeg',
+      [
+        '-y', '-loglevel', 'error',
+        ...inputs,
+        '-filter_complex', fc,
+        '-map', '[vout]',
+        '-vsync', 'cfr',
+        '-r', String(VIDEO_FPS),
+        '-t', clipDur.toFixed(3),
+        '-c:v', 'libx264',
+        '-preset', 'veryfast',
+        '-crf', '18',
+        '-pix_fmt', 'yuv420p',
+        '-an',
+        sceneOut
+      ],
+      { stdio: 'pipe' }
+    );
   } else {
-    // MOBILE SPOTLIGHT LAYOUT (Scene 02 & Scene 05) — Enlarged Phone + 3 Kinetic Slide-In Feature Cards + PNG Stickers!
+    // MOBILE SPOTLIGHT LAYOUT (Scene 04 Checkout) — Enlarged Phone + 3 Kinetic Slide-In Feature Cards + COD Shield & Parcel Box!
     const mobClip = path.join(CLIPS_DIR, `${scene.id}_mobile.mp4`);
     const hostBadge = path.join(ASSETS_DIR, 'host_corner_badge.png');
     const codShield = path.join(ASSETS_DIR, 'cod_shield.png');
@@ -402,7 +464,7 @@ async function renderScene1080p60(scene: SceneSpecV5, sceneIdx: number): Promise
       `[2:v]format=gray[mm];[m_raw][mm]alphamerge[m_vid];` +
       `[3:v]fps=${VIDEO_FPS},format=rgba[badge];` +
       `[4:v]fps=${VIDEO_FPS},format=rgba[shield];` +
-      (sceneIdx === 4 ? `[5:v]fps=${VIDEO_FPS},format=rgba[parcel];` : '') +
+      `[5:v]fps=${VIDEO_FPS},format=rgba[parcel];` +
       `[bg][m_vid]overlay=x=${SPOT_MOB.x}:y=${SPOT_MOB.y}:shortest=1[s0];` +
       `[s0][badge]overlay=x=46:y='890+5*sin(1.9*t)':shortest=1[s1];`;
 
@@ -418,21 +480,13 @@ async function renderScene1080p60(scene: SceneSpecV5, sceneIdx: number): Promise
       last = next;
     }
 
-    // Animate COD Shield & Parcel Sticker at exact spoken moments!
-    if (sceneIdx === 1) {
-      // Scene 02: COD Shield glides smoothly at bottom-right when 77-district COD is spoken (~t=6.2s rel)
-      const shY = easeOutSlideExpr(6.2, 1140, 824, 0.62);
-      fc += `[${last}][shield]overlay=x=1590:y='${shY}+5*sin(2.1*t)':enable='gte(t,6.2)':shortest=1[st_end];`;
-      last = 'st_end';
-    } else if (sceneIdx === 4) {
-      // Scene 05: COD Shield slides in on COD Total (t=31.0s rel), Parcel Box bounces in on Confirm Order (t=33.8s rel)!
-      const shY = easeOutSlideExpr(30.8, 1140, 824, 0.55);
-      const prY = easeOutSlideExpr(33.8, 1140, 814, 0.58);
-      fc +=
-        `[${last}][shield]overlay=x=1310:y='${shY}+5*sin(2.1*t)':enable='gte(t,30.8)':shortest=1[st1];` +
-        `[st1][parcel]overlay=x=1565:y='${prY}+6*sin(2.4*t+1)':enable='gte(t,33.8)':shortest=1[st_end];`;
-      last = 'st_end';
-    }
+    // COD Shield glides in as address/total is verified (t=10.2s rel), Parcel Box bounces in on Confirm Order #209 (t=14.0s rel)!
+    const shY = easeOutSlideExpr(10.2, 1140, 824, 0.55);
+    const prY = easeOutSlideExpr(14.0, 1140, 814, 0.58);
+    fc +=
+      `[${last}][shield]overlay=x=1310:y='${shY}+5*sin(2.1*t)':enable='gte(t,10.2)':shortest=1[st1];` +
+      `[st1][parcel]overlay=x=1565:y='${prY}+6*sin(2.4*t+1)':enable='gte(t,14.0)':shortest=1[st_end];`;
+    last = 'st_end';
 
     fc += `[${last}]${progDraw},format=yuv420p[vout]`;
 
@@ -475,9 +529,9 @@ function buildVoicePriorityAudioMix(outM4a: string): void {
     filtered.push(ev);
   }
 
-  // Ensure the real shop Order Confirmation Chime fires cleanly on Scene 05 Confirm Order even if click logged slightly early
+  // Ensure the real shop Order Confirmation Chime fires cleanly on Scene 04 Confirm Order even if click logged slightly early
   if (!filtered.some((e) => e.kind === 'order_chime')) {
-    filtered.push({ tSec: 193.5, kind: 'order_chime', sceneId: '05_checkout_confirm_order' });
+    filtered.push({ tSec: 77.6, kind: 'order_chime', sceneId: '04_customer_places_order' });
   }
   filtered.sort((a, b) => a.tSec - b.tSec);
 
@@ -564,10 +618,10 @@ async function build1080pPoster(): Promise<void> {
   const deskImg = path.join(SHOTS_DIR, 'poster_desktop.jpg');
   const mobImg = path.join(SHOTS_DIR, 'poster_mobile.jpg');
   if (!fs.existsSync(deskImg)) {
-    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-ss', '2.0', '-i', path.join(CLIPS_DIR, '03_storefront_search_filters_desktop.mp4'), '-vframes', '1', deskImg]);
+    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-ss', '2.0', '-i', path.join(CLIPS_DIR, '02_storefront_search_grid_desktop.mp4'), '-vframes', '1', deskImg]);
   }
   if (!fs.existsSync(mobImg)) {
-    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-ss', '2.0', '-i', path.join(CLIPS_DIR, '03_storefront_search_filters_mobile.mp4'), '-vframes', '1', mobImg]);
+    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-ss', '2.0', '-i', path.join(CLIPS_DIR, '02_storefront_search_grid_mobile.mp4'), '-vframes', '1', mobImg]);
   }
 
   const dRect = { x: 76, y: 242, w: 1020, h: 574 };
@@ -623,8 +677,10 @@ async function run(): Promise<void> {
   const fromArg = process.argv.find((a) => a.startsWith('--from='));
   const toArg = process.argv.find((a) => a.startsWith('--to='));
   const stitchOnly = process.argv.includes('--stitch');
+  const stitchVideoOnly = process.argv.includes('--stitch-video');
+  const muxOnly = process.argv.includes('--mux');
 
-  if (!stitchOnly) {
+  if (!stitchOnly && !stitchVideoOnly && !muxOnly) {
     const startScene = fromArg ? Math.max(0, Number(fromArg.split('=')[1])) : 0;
     const endScene = toArg ? Math.min(SCENES_V5.length - 1, Number(toArg.split('=')[1])) : SCENES_V5.length - 1;
     for (let i = startScene; i <= endScene; i++) {
@@ -633,51 +689,60 @@ async function run(): Promise<void> {
     if (fromArg || toArg) return;
   }
 
-  await build1080pPoster();
+  const stitchedVideo = path.join(RENDER_DIR, 'stitched_1080p60.mp4');
 
-  // Stitch all 7 1080p60 scenes with smooth 60fps xfade transitions!
-  const sceneFiles = SCENES_V5.map((s) => path.join(RENDER_DIR, `${s.id}_1080p60.mp4`));
-  const clipDurs = SCENES_V5.map((s, idx) => (idx === SCENES_V5.length - 1 ? s.endSec - s.startSec : s.endSec - s.startSec + XFADE_SEC));
+  if (!muxOnly) {
+    await build1080pPoster();
 
-  const vInputs = sceneFiles.flatMap((p) => ['-i', p]);
-  const transitions = ['smoothleft', 'fade', 'smoothleft', 'fade', 'smoothleft', 'fade'];
-  const xParts: string[] = [];
-  let prev = '0:v';
-  let offset = 0;
-  for (let i = 1; i < sceneFiles.length; i++) {
-    offset += clipDurs[i - 1] - XFADE_SEC;
-    const out = i === sceneFiles.length - 1 ? 'vout' : `vx${i}`;
-    const tr = transitions[(i - 1) % transitions.length];
-    xParts.push(`[${prev}][${i}:v]xfade=transition=${tr}:duration=${XFADE_SEC}:offset=${offset.toFixed(3)}[${out}]`);
-    prev = out;
+    // Stitch all 7 1080p60 scenes with smooth 60fps xfade transitions!
+    const sceneFiles = SCENES_V5.map((s) => path.join(RENDER_DIR, `${s.id}_1080p60.mp4`));
+    const clipDurs = SCENES_V5.map((s, idx) => (idx === SCENES_V5.length - 1 ? s.endSec - s.startSec : s.endSec - s.startSec + XFADE_SEC));
+
+    const vInputs = sceneFiles.flatMap((p) => ['-i', p]);
+    const transitions = ['smoothleft', 'fade', 'smoothleft', 'fade', 'smoothleft', 'fade'];
+    const xParts: string[] = [];
+    let prev = '0:v';
+    let offset = 0;
+    for (let i = 1; i < sceneFiles.length; i++) {
+      offset += clipDurs[i - 1] - XFADE_SEC;
+      const out = i === sceneFiles.length - 1 ? 'vout' : `vx${i}`;
+      const tr = transitions[(i - 1) % transitions.length];
+      xParts.push(`[${prev}][${i}:v]xfade=transition=${tr}:duration=${XFADE_SEC}:offset=${offset.toFixed(3)}[${out}]`);
+      prev = out;
+    }
+
+    console.log('[v5-comp] Crossfading all 7 1080p60 studio scenes...');
+    execFileSync(
+      'ffmpeg',
+      [
+        '-y', '-loglevel', 'error',
+        ...vInputs,
+        '-filter_complex', xParts.join(';'),
+        '-map', '[vout]',
+        '-c:v', 'libx264',
+        '-profile:v', 'high',
+        '-level', '4.2',
+        '-preset', 'veryfast',
+        '-crf', '23',
+        '-maxrate', '920k',
+        '-bufsize', '1840k',
+        '-g', '120',
+        '-keyint_min', '60',
+        '-bf', '2',
+        '-vsync', 'cfr',
+        '-r', String(VIDEO_FPS),
+        '-pix_fmt', 'yuv420p',
+        stitchedVideo
+      ],
+      { stdio: 'pipe' }
+    );
+    console.log('[v5-comp] Stitched 1080p60 video complete!');
+    if (stitchVideoOnly) return;
   }
 
-  const stitchedVideo = path.join(RENDER_DIR, 'stitched_1080p60.mp4');
-  console.log('[v5-comp] Crossfading all 7 1080p60 studio scenes...');
-  execFileSync(
-    'ffmpeg',
-    [
-      '-y', '-loglevel', 'error',
-      ...vInputs,
-      '-filter_complex', xParts.join(';'),
-      '-map', '[vout]',
-      '-c:v', 'libx264',
-      '-profile:v', 'high',
-      '-level', '4.2',
-      '-preset', 'veryfast',
-      '-crf', '21',
-      '-maxrate', '2000k',
-      '-bufsize', '4000k',
-      '-g', '120',
-      '-keyint_min', '60',
-      '-bf', '2',
-      '-vsync', 'cfr',
-      '-r', String(VIDEO_FPS),
-      '-pix_fmt', 'yuv420p',
-      stitchedVideo
-    ],
-    { stdio: 'pipe' }
-  );
+  if (!fs.existsSync(path.join(OUT_DIR, 'customer-guide-poster.jpg'))) {
+    await build1080pPoster();
+  }
 
   const audioM4a = path.join(RENDER_DIR, 'voice_priority_mix.m4a');
   buildVoicePriorityAudioMix(audioM4a);

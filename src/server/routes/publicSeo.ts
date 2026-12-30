@@ -33,6 +33,11 @@ import {
   uploadOgImage,
   downloadOgImage
 } from '../../db/supabaseStorage.ts';
+import {
+  PublicResponseCache,
+  computePublicStoreVersion,
+  sendCachedPublicResponse
+} from '../publicResponseCache.ts';
 
 export interface PublicSeoRouteDeps {
   shared: any;
@@ -56,6 +61,10 @@ export function registerPublicSeoRoutes(app: express.Express, deps: PublicSeoRou
   } = deps;
 
   const OG_CACHE_DIR = path.join(DATA_DIR, 'og-cache');
+  const productPublicCache = new PublicResponseCache(256);
+  const catalogPublicCache = new PublicResponseCache(64);
+  const categoryPublicCache = new PublicResponseCache(64);
+  const seoDocPublicCache = new PublicResponseCache(24);
 
   // Public optimized OpenGraph / social preview image for any shared product (no auth required, never falls back to shop logo)
   app.get('/api/og/product-image/:key', async (req, res) => {
@@ -122,7 +131,26 @@ export function registerPublicSeoRoutes(app: express.Express, deps: PublicSeoRou
   // Public single-product lookup by clean slug, historical slug, or legacy ID (no auth required, excludes internal codes)
   app.get('/api/public/products/:key', async (req, res) => {
     await ensureSupabaseHydrated();
-    const hit = resolveSharedProductFromGroups(shared.groups as any[], String(req.params.key || ''));
+    const rawKey = String(req.params.key || '').trim();
+    const cacheKey = rawKey.toLowerCase().slice(0, 160);
+    const ver = computePublicStoreVersion(shared);
+    if (cacheKey) {
+      const cached = productPublicCache.get(ver, cacheKey);
+      if (cached) {
+        return sendCachedPublicResponse({
+          req,
+          res,
+          cache: productPublicCache,
+          payload: cached,
+          isHit: true,
+          browserMaxAgeSec: 30,
+          cdnMaxAgeSec: 120,
+          staleWhileRevalidateSec: 300
+        });
+      }
+    }
+
+    const hit = resolveSharedProductFromGroups(shared.groups as any[], rawKey);
     if (!hit) {
       return res.status(404).set('Cache-Control', 'no-store').json({ ok: false, error: 'Product not found' });
     }
@@ -143,7 +171,7 @@ export function registerPublicSeoRoutes(app: express.Express, deps: PublicSeoRou
       comment: r.comment,
       createdAt: r.updatedAt || r.createdAt
     }));
-    return res.set('Cache-Control', 'no-cache').json({
+    const body = JSON.stringify({
       ok: true,
       canonicalSlug: hit.canonicalSlug,
       redirected: hit.needsRedirect,
@@ -169,6 +197,22 @@ export function registerPublicSeoRoutes(app: express.Express, deps: PublicSeoRou
       deliveryMaxDays: typeof shared.settings?.seo?.deliveryMaxDays === 'number' ? shared.settings.seo.deliveryMaxDays : 4,
       returnDays: typeof shared.settings?.seo?.returnDays === 'number' ? shared.settings.seo.returnDays : 7
     });
+    const payload = productPublicCache.set(
+      ver,
+      cacheKey || hit.canonicalSlug.toLowerCase(),
+      body,
+      'application/json; charset=utf-8'
+    );
+    return sendCachedPublicResponse({
+      req,
+      res,
+      cache: productPublicCache,
+      payload,
+      isHit: false,
+      browserMaxAgeSec: 30,
+      cdnMaxAgeSec: 120,
+      staleWhileRevalidateSec: 300
+    });
   });
 
   // Public homepage/search catalog summary (no auth required, excludes internal codes & customer data)
@@ -176,6 +220,22 @@ export function registerPublicSeoRoutes(app: express.Express, deps: PublicSeoRou
     await ensureSupabaseHydrated();
     const qRaw = String(req.query.q || '').trim().slice(0, 80);
     const qLower = qRaw.toLowerCase();
+    const ver = computePublicStoreVersion(shared);
+    const cacheKey = `q:${qLower}`;
+    const cached = catalogPublicCache.get(ver, cacheKey);
+    if (cached) {
+      return sendCachedPublicResponse({
+        req,
+        res,
+        cache: catalogPublicCache,
+        payload: cached,
+        isHit: true,
+        browserMaxAgeSec: 30,
+        cdnMaxAgeSec: 120,
+        staleWhileRevalidateSec: 300
+      });
+    }
+
     const resolvedCats = resolveCategories(shared.settings || {}).filter((c) => !c.hidden && !c.deleted);
     const visiblePublicGroups = ((shared.groups as any[]) || []).filter((g) => g && !g.hidden && Array.isArray(g.items));
     const allProducts = visiblePublicGroups.flatMap((g) => g.items.filter((it: any) => it && !it.hidden));
@@ -233,7 +293,7 @@ export function registerPublicSeoRoutes(app: express.Express, deps: PublicSeoRou
       };
     });
 
-    return res.set('Cache-Control', 'no-cache').json({
+    const body = JSON.stringify({
       ok: true,
       query: qRaw,
       totalProducts: entries.length,
@@ -250,6 +310,17 @@ export function registerPublicSeoRoutes(app: express.Express, deps: PublicSeoRou
       deliveryMaxDays: typeof shared.settings?.seo?.deliveryMaxDays === 'number' ? shared.settings.seo.deliveryMaxDays : 4,
       returnDays: typeof shared.settings?.seo?.returnDays === 'number' ? shared.settings.seo.returnDays : 7
     });
+    const payload = catalogPublicCache.set(ver, cacheKey, body, 'application/json; charset=utf-8');
+    return sendCachedPublicResponse({
+      req,
+      res,
+      cache: catalogPublicCache,
+      payload,
+      isHit: false,
+      browserMaxAgeSec: 30,
+      cdnMaxAgeSec: 120,
+      staleWhileRevalidateSec: 300
+    });
   });
 
   // ─────────────────────────────────────────────────────────────────────────────
@@ -258,27 +329,65 @@ export function registerPublicSeoRoutes(app: express.Express, deps: PublicSeoRou
   app.get('/robots.txt', (req, res) => {
     const origin = resolvePublicOrigin(req);
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600');
     return res.send(buildRobotsTxt(origin));
   });
 
   app.get('/llms.txt', async (req, res) => {
     await ensureSupabaseHydrated();
     const origin = resolvePublicOrigin(req);
+    const ver = computePublicStoreVersion(shared);
+    const cacheKey = `llms:${origin}`;
+    const cached = seoDocPublicCache.get(ver, cacheKey);
+    if (cached) {
+      return sendCachedPublicResponse({
+        req,
+        res,
+        cache: seoDocPublicCache,
+        payload: cached,
+        isHit: true,
+        browserMaxAgeSec: 300,
+        cdnMaxAgeSec: 600,
+        staleWhileRevalidateSec: 1800
+      });
+    }
     const md = buildLlmsTxt({
       origin,
       groups: (shared.groups as any[]) || [],
       settings: shared.settings,
       feedback: shared.feedback || []
     });
-    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=600');
-    return res.send(md);
+    const payload = seoDocPublicCache.set(ver, cacheKey, md, 'text/markdown; charset=utf-8');
+    return sendCachedPublicResponse({
+      req,
+      res,
+      cache: seoDocPublicCache,
+      payload,
+      isHit: false,
+      browserMaxAgeSec: 300,
+      cdnMaxAgeSec: 600,
+      staleWhileRevalidateSec: 1800
+    });
   });
 
   app.get('/sitemap.xml', async (req, res) => {
     await ensureSupabaseHydrated();
     const origin = resolvePublicOrigin(req);
+    const ver = computePublicStoreVersion(shared);
+    const cacheKey = `sitemap:${origin}`;
+    const cached = seoDocPublicCache.get(ver, cacheKey);
+    if (cached) {
+      return sendCachedPublicResponse({
+        req,
+        res,
+        cache: seoDocPublicCache,
+        payload: cached,
+        isHit: true,
+        browserMaxAgeSec: 300,
+        cdnMaxAgeSec: 600,
+        staleWhileRevalidateSec: 1800
+      });
+    }
     const xml = buildSitemapXml({
       origin,
       groups: (shared.groups as any[]) || [],
@@ -286,14 +395,37 @@ export function registerPublicSeoRoutes(app: express.Express, deps: PublicSeoRou
       imgDir: IMG_DIR,
       publicDir: PUBLIC_ASSETS_ROOT
     });
-    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=600');
-    return res.send(xml);
+    const payload = seoDocPublicCache.set(ver, cacheKey, xml, 'application/xml; charset=utf-8');
+    return sendCachedPublicResponse({
+      req,
+      res,
+      cache: seoDocPublicCache,
+      payload,
+      isHit: false,
+      browserMaxAgeSec: 300,
+      cdnMaxAgeSec: 600,
+      staleWhileRevalidateSec: 1800
+    });
   });
 
   app.get('/feeds/google-shopping.xml', async (req, res) => {
     await ensureSupabaseHydrated();
     const origin = resolvePublicOrigin(req);
+    const ver = computePublicStoreVersion(shared);
+    const cacheKey = `shopping:${origin}`;
+    const cached = seoDocPublicCache.get(ver, cacheKey);
+    if (cached) {
+      return sendCachedPublicResponse({
+        req,
+        res,
+        cache: seoDocPublicCache,
+        payload: cached,
+        isHit: true,
+        browserMaxAgeSec: 300,
+        cdnMaxAgeSec: 600,
+        staleWhileRevalidateSec: 1800
+      });
+    }
     const xml = buildGoogleShoppingFeedXml({
       origin,
       groups: (shared.groups as any[]) || [],
@@ -301,9 +433,17 @@ export function registerPublicSeoRoutes(app: express.Express, deps: PublicSeoRou
       imgDir: IMG_DIR,
       publicDir: PUBLIC_ASSETS_ROOT
     });
-    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=600');
-    return res.send(xml);
+    const payload = seoDocPublicCache.set(ver, cacheKey, xml, 'application/xml; charset=utf-8');
+    return sendCachedPublicResponse({
+      req,
+      res,
+      cache: seoDocPublicCache,
+      payload,
+      isHit: false,
+      browserMaxAgeSec: 300,
+      cdnMaxAgeSec: 600,
+      staleWhileRevalidateSec: 1800
+    });
   });
 
   let cachedStorefrontBanner: { key: string; buffer: Buffer } | null = null;
@@ -368,8 +508,27 @@ export function registerPublicSeoRoutes(app: express.Express, deps: PublicSeoRou
   // Public category catalog payload for `/category/:slug` landing pages (no auth required, excludes internal codes)
   app.get('/api/public/categories/:slug', async (req, res) => {
     await ensureSupabaseHydrated();
+    const rawSlug = String(req.params.slug || '').trim();
+    const cacheKey = rawSlug.toLowerCase().slice(0, 120);
+    const ver = computePublicStoreVersion(shared);
+    if (cacheKey) {
+      const cached = categoryPublicCache.get(ver, cacheKey);
+      if (cached) {
+        return sendCachedPublicResponse({
+          req,
+          res,
+          cache: categoryPublicCache,
+          payload: cached,
+          isHit: true,
+          browserMaxAgeSec: 30,
+          cdnMaxAgeSec: 120,
+          staleWhileRevalidateSec: 300
+        });
+      }
+    }
+
     const categories = resolveCategories(shared.settings || {});
-    const hit = findCategoryBySlug(categories, String(req.params.slug || ''));
+    const hit = findCategoryBySlug(categories, rawSlug);
     if (!hit) {
       return res.status(404).set('Cache-Control', 'no-store').json({ ok: false, error: 'Category not found' });
     }
@@ -407,7 +566,7 @@ export function registerPublicSeoRoutes(app: express.Express, deps: PublicSeoRou
       (p) => Boolean(p.isOutOfStock)
     );
 
-    return res.set('Cache-Control', 'no-cache').json({
+    const body = JSON.stringify({
       ok: true,
       canonicalSlug: hit.canonicalSlug,
       redirected: hit.needsRedirect,
@@ -431,6 +590,22 @@ export function registerPublicSeoRoutes(app: express.Express, deps: PublicSeoRou
       deliveryMinDays: typeof shared.settings?.seo?.deliveryMinDays === 'number' ? shared.settings.seo.deliveryMinDays : 1,
       deliveryMaxDays: typeof shared.settings?.seo?.deliveryMaxDays === 'number' ? shared.settings.seo.deliveryMaxDays : 4,
       returnDays: typeof shared.settings?.seo?.returnDays === 'number' ? shared.settings.seo.returnDays : 7
+    });
+    const payload = categoryPublicCache.set(
+      ver,
+      cacheKey || hit.canonicalSlug.toLowerCase(),
+      body,
+      'application/json; charset=utf-8'
+    );
+    return sendCachedPublicResponse({
+      req,
+      res,
+      cache: categoryPublicCache,
+      payload,
+      isHit: false,
+      browserMaxAgeSec: 30,
+      cdnMaxAgeSec: 120,
+      staleWhileRevalidateSec: 300
     });
   });
 

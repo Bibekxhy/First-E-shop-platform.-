@@ -2,7 +2,7 @@ import { SHOP } from '../shopConfig';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../context/StoreContext';
 import { groupOrdersIntoBatches, type OrderBatch } from '../utils/orderBatch';
-import { orderStatusInfo } from '../utils/orderStatus';
+import { orderStatusInfo, isOpenOrderStatus } from '../utils/orderStatus';
 import { StaffPayBadge } from '../payments/StaffPayBadge'; // [payments]
 import { DeliveryProgressBar } from './DeliveryProgressBar';
 import { StaffAvatar } from './ProfilePhoto';
@@ -169,10 +169,7 @@ export const OrderManagementModal: React.FC = () => {
 
   // All open active orders across Placed -> Accepted -> Packing -> On the Way
   const activeOrders = useMemo(
-    () =>
-      orders.filter(
-        (o) => o.status === 'pending' || o.status === 'accepted' || o.status === 'out_for_delivery'
-      ),
+    () => orders.filter((o) => isOpenOrderStatus(o.status)),
     [orders]
   );
 

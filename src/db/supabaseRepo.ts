@@ -405,12 +405,16 @@ export function reconstructStateFromRows(rows: Partial<SupabaseTableSnapshot>, n
       rawPref && typeof rawPref === 'object' && typeof rawPref.closeGridPopup === 'boolean'
         ? rawPref.closeGridPopup
         : true;
+    const rawCols = Number(rawPref?.gridColumns);
+    const gc: 1 | 2 | 3 | 4 =
+      rawCols === 1 || rawCols === 2 || rawCols === 3 || rawCols === 4 ? rawCols : 4;
     const preferences =
       rawPref && typeof rawPref === 'object'
         ? {
             closeGridPopup: cp,
             gridAnimations: cp ? false : Boolean(rawPref.gridAnimations),
-            gridMusic: cp ? false : Boolean(rawPref.gridMusic)
+            gridMusic: cp ? false : Boolean(rawPref.gridMusic),
+            gridColumns: gc
           }
         : undefined;
     return {

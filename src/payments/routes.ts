@@ -8,6 +8,8 @@ import { applyOutcome, canPay, enabledMethods, esewaForm, esewaStatus, khaltiIni
 
 export interface PaymentsDeps {
   getSession: (req: Request) => { role: string; customerNumber?: string } | null;
+  /** Optional server-side guard enforcing blacklist & PIN-ready checks on customer sessions (returns true if response was already sent). */
+  guardCustomerSession?: (req: Request, res: Response) => boolean;
   orders: () => any[];
   /** bump the orders version, save to database/disk, tell open screens. Returns false if saving failed. */
   commit: (changedOrders?: any[], isSettledPaid?: boolean) => boolean | Promise<boolean>;
@@ -165,8 +167,9 @@ export const registerPayments = (app: Express, deps: PaymentsDeps) => {
 
   // Customer taps "Pay with eSewa / Khalti" on an ACCEPTED order or batch.
   app.post('/api/pay/start', async (req, res) => {
+    if (deps.guardCustomerSession?.(req, res)) return;
     const s = deps.getSession(req);
-    if (!s || s.role !== 'customer') return res.status(401).json({ ok: false, error: 'Please sign in to pay.' });
+    if (!s || s.role !== 'customer' || !s.customerNumber) return res.status(401).json({ ok: false, error: 'Please sign in to pay.' });
     const method = String(req.body?.method || '') as PayMethod;
     if (!enabledMethods(cfg).includes(method)) return res.status(400).json({ ok: false, error: 'This payment method is not available.' });
 
@@ -251,10 +254,14 @@ export const registerPayments = (app: Express, deps: PaymentsDeps) => {
 
   // "Check payment": the customer (their own order) or staff can ask the gateway again.
   app.post('/api/pay/verify', async (req, res) => {
+    if (deps.guardCustomerSession?.(req, res)) return;
     const s = deps.getSession(req);
     if (!s) return res.status(401).json({ ok: false, error: 'Please sign in.' });
+    const isStaff = s.role === 'owner' || s.role === 'service';
+    const isCustomer = s.role === 'customer' && Boolean(s.customerNumber);
+    if (!isStaff && !isCustomer) return res.status(403).json({ ok: false, error: 'Access denied.' });
     const order = deps.orders().find((o) => o.id === String(req.body?.orderId || ''));
-    if (!order || (s.role === 'customer' && order.customerNumber !== s.customerNumber)) return res.status(404).json({ ok: false, error: 'Order not found.' });
+    if (!order || (isCustomer && order.customerNumber !== s.customerNumber)) return res.status(404).json({ ok: false, error: 'Order not found.' });
     const p = await recheck(order);
     res.json({ ok: true, payment: p });
   });
@@ -264,11 +271,27 @@ export const registerPayments = (app: Express, deps: PaymentsDeps) => {
     const env = deps.env || process.env;
     return env.NODE_ENV === 'production' && String(env.PAYMENTS_ALLOW_PRODUCTION_MOCK || '').toLowerCase() !== 'true';
   };
+  const checkMockSessionOwnership = (req: Request, res: Response, order: any): boolean => {
+    if (!deps.guardCustomerSession) return true;
+    if (deps.guardCustomerSession(req, res)) return false;
+    const s = deps.getSession(req);
+    if (!s) {
+      res.status(401).json({ ok: false, error: 'Sign in required.' });
+      return false;
+    }
+    const allowed = s.role === 'owner' || (s.role === 'customer' && Boolean(s.customerNumber) && order.customerNumber === s.customerNumber);
+    if (!allowed) {
+      res.status(403).json({ ok: false, error: 'You can only complete payment for your own order.' });
+      return false;
+    }
+    return true;
+  };
   app.get('/api/pay/mock/:ref', (req, res) => {
     if (cfg.mode !== 'mock' || isProdMockBlocked()) return res.status(404).end();
     const matching = findAllByRef(String(req.params.ref));
     const order = matching[0];
     if (!order?.payment?.mock) return res.status(404).send('Unknown test payment.');
+    if (!checkMockSessionOwnership(req, res, order)) return;
     const ref = encodeURIComponent(order.payment.ref);
     const label = matching.length > 1
       ? `Orders #${matching.map((o) => o.orderNumber).join(', #')}`
@@ -284,6 +307,7 @@ export const registerPayments = (app: Express, deps: PaymentsDeps) => {
     const matching = findAllByRef(String(req.params.ref));
     const order = matching[0];
     if (!order?.payment?.mock) return res.status(404).end();
+    if (!checkMockSessionOwnership(req, res, order)) return;
     const ok = req.params.action === 'pay';
     const p = await settle(matching, ok ? { status: 'paid', amount: order.payment.amount, providerRef: 'MOCK-' + order.payment.ref } : { status: 'failed' });
     back(res, p.status === 'paid' ? 'ok' : 'failed', order.id);

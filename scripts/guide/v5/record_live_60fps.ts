@@ -188,12 +188,10 @@ function buildDemoOrders(store: SanitizedStore, includeConfirmed209: boolean) {
       municipality: DEMO_CUSTOMER.municipality,
       wardNo: DEMO_CUSTOMER.wardNo,
       place: DEMO_CUSTOMER.place,
-      status: 'out_for_delivery',
-      createdAt: new Date(now - 35 * 60_000).toISOString(),
-      acceptedAt: new Date(now - 25 * 60_000).toISOString(),
-      packingAt: new Date(now - 15 * 60_000).toISOString(),
-      outForDeliveryAt: new Date(now - 5 * 60_000).toISOString(),
-      updatedAt: new Date(now - 2 * 60_000).toISOString(),
+      status: 'accepted',
+      createdAt: new Date(now - 12 * 60_000).toISOString(),
+      acceptedAt: new Date(now - 1 * 60_000).toISOString(),
+      updatedAt: new Date(now - 30_000).toISOString(),
       subtotalPrice: Number(first.price) || 888,
       totalPrice: Number(first.price) || 888,
       deliveryCharge: fee,
@@ -356,9 +354,9 @@ async function connectCDP(wsUrl: string): Promise<CDPClient> {
 function buildMotionPointerScript(pointerDataUri: string, swipeDataUri: string, isMobile: boolean): string {
   const handSize = isMobile ? 48 : 56;
   const swipeSize = isMobile ? 64 : 74;
-  // Measured exact fingertip of pointer_hand PNG: tipX=244/1024, tipY=218/1024
-  const tipOffX = Math.round((244 / 1024) * handSize);
-  const tipOffY = Math.round((218 / 1024) * handSize);
+  // Measured exact fingertip of pointer_hand PNG: tipX=220/1024, tipY=211/1024
+  const tipOffX = Math.round((220 / 1024) * handSize);
+  const tipOffY = Math.round((211 / 1024) * handSize);
 
   return `
 (() => {
@@ -1101,6 +1099,7 @@ async function startLiveRecording(cdp: CDPClient, tag: string, maxW: number, max
 
 interface MockState {
   customerRole: 'guest' | 'customer';
+  portalMode: 'customer' | 'service';
   orders: any[];
   ov: number;
   directThreads: Record<string, any[]>;
@@ -1155,6 +1154,18 @@ async function attachApiIntercept(cdp: CDPClient, store: SanitizedStore, state: 
     };
 
     if (url.includes('/api/auth/session')) {
+      if (state.portalMode === 'service') {
+        return respondJson({
+          ok: true,
+          authenticated: true,
+          role: 'service',
+          session: {
+            role: 'service',
+            userId: 'manager_demo',
+            expiresAt: Date.now() + 3600_000
+          }
+        });
+      }
       if (state.customerRole === 'guest') return respondJson({ ok: true, authenticated: false });
       return respondJson({
         ok: true,
@@ -1177,9 +1188,10 @@ async function attachApiIntercept(cdp: CDPClient, store: SanitizedStore, state: 
     }
 
     if (url.includes('/api/sync')) {
-      const authenticated = state.customerRole === 'customer';
+      const isService = state.portalMode === 'service';
+      const authenticated = isService || state.customerRole === 'customer';
       return respondJson({
-        role: 'customer',
+        role: isService ? 'service' : 'customer',
         authenticated,
         gv: 500,
         sv: 500,
@@ -1212,6 +1224,17 @@ async function attachApiIntercept(cdp: CDPClient, store: SanitizedStore, state: 
     if (url.includes('/api/orders') && (method === 'POST' || method === 'PUT' || method === 'PATCH')) {
       let parsed: any = {};
       try { parsed = JSON.parse(ev.request.postData || '{}'); } catch { /* ignore */ }
+      if (state.portalMode === 'service') {
+        const nextStatus = parsed.status || 'accepted';
+        const targetId = parsed.id || parsed.orderId;
+        state.orders = state.orders.map((o) =>
+          (targetId ? o.id === targetId : o.orderNumber === 209)
+            ? { ...o, status: nextStatus, acceptedAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
+            : o
+        );
+        state.ov++;
+        return respondJson({ ok: true, ov: state.ov, orders: state.orders });
+      }
       const incoming = Array.isArray(parsed.orders) ? parsed.orders : parsed.order ? [parsed.order] : [];
       if (incoming.length > 0) {
         const inc = incoming[0];
@@ -1337,7 +1360,8 @@ async function openFreshPage(
   isMobile: boolean,
   screen: 'welcome' | 'store',
   seedOrders: any[] | null,
-  pointerScript: string
+  pointerScript: string,
+  portal: 'customer' | 'service' = 'customer'
 ): Promise<void> {
   await cdp.send('Emulation.setDeviceMetricsOverride', {
     width,
@@ -1374,15 +1398,23 @@ async function openFreshPage(
         localStorage.removeItem('np_store_theme_v1');
         localStorage.removeItem('np_theme');
         localStorage.removeItem('np_chatbot_docked');
-        localStorage.setItem('np_active_portal_v1', 'customer');
+        localStorage.setItem('np_active_portal_v1', ${JSON.stringify(portal)});
         if (${JSON.stringify(screen === 'store')}) {
           localStorage.setItem('np_screen_v1', 'store');
-          sessionStorage.setItem('np_session_token', 'demo-cust-v5');
-          localStorage.setItem('np_current_customer_v1', ${JSON.stringify(JSON.stringify(DEMO_CUSTOMER))});
-          localStorage.setItem('np_cols_view_v1', ${JSON.stringify(isMobile ? '2' : '4')});
-          localStorage.setItem('np_cols_mobile_v1', '2');
           if (${JSON.stringify(Array.isArray(seedOrders))}) {
             localStorage.setItem('np_store_orders_v1', ${JSON.stringify(JSON.stringify(seedOrders || []))});
+          }
+          if (${JSON.stringify(portal === 'service')}) {
+            sessionStorage.setItem('np_session_token', 'demo-mgr-v6');
+            localStorage.removeItem('np_current_customer_v1');
+            localStorage.setItem('np_view_mgr_status', '"all"');
+            localStorage.setItem('np_view_mgr_q', '""');
+            localStorage.setItem('np_mgr_cols_v1', '2');
+          } else {
+            sessionStorage.setItem('np_session_token', 'demo-cust-v6');
+            localStorage.setItem('np_current_customer_v1', ${JSON.stringify(JSON.stringify(DEMO_CUSTOMER))});
+            localStorage.setItem('np_cols_view_v1', ${JSON.stringify(isMobile ? '2' : '4')});
+            localStorage.setItem('np_cols_mobile_v1', '2');
           }
         } else {
           localStorage.removeItem('np_screen_v1');
@@ -1395,11 +1427,16 @@ async function openFreshPage(
   });
   activePreloadId = preload?.identifier || null;
 
-  const navUrl = `${BASE_URL}/?v5rec=${Date.now()}_${screen}_${isMobile ? 'm' : 'd'}`;
+  const navUrl = `${BASE_URL}/?v6rec=${Date.now()}_${portal}_${screen}_${isMobile ? 'm' : 'd'}`;
   await cdp.send('Page.navigate', { url: navUrl });
 
-  const readySel = screen === 'store' ? '[data-testid="customer-product-grid"]' : '[data-testid="homepage-horizontal-products"]';
-  for (let attempt = 0; attempt < 40; attempt++) {
+  const readySel =
+    portal === 'service'
+      ? '[data-testid="mgr-orders-grid"]'
+      : screen === 'store'
+        ? '[data-testid="customer-product-grid"]'
+        : '[data-testid="homepage-horizontal-products"]';
+  for (let attempt = 0; attempt < 45; attempt++) {
     const ok = await evalJs(cdp, `Boolean(document.querySelector(${JSON.stringify(readySel)}))`);
     if (ok) break;
     await sleep(160);
@@ -1443,7 +1480,7 @@ async function recordSinglePass(
   cdp: CDPClient,
   scene: SceneSpecV5,
   isLast: boolean,
-  mode: 'desktop' | 'mobile',
+  mode: 'desktop' | 'mobile' | 'manager',
   pointerScript: string,
   beatRunner: (beatIdx: number, ctx: ActionCtx) => Promise<void>,
   sfxLog: SfxEvent[] | null,
@@ -1452,8 +1489,8 @@ async function recordSinglePass(
   const isMobile = mode === 'mobile';
   const sceneDur = scene.endSec - scene.startSec;
   const clipDur = isLast ? sceneDur : sceneDur + XFADE_SEC;
-  const maxW = isMobile ? 460 : 1220;
-  const maxH = isMobile ? 996 : 686;
+  const maxW = isMobile ? 460 : 1280;
+  const maxH = isMobile ? 996 : 720;
   const outMp4 = path.join(CLIPS_DIR, `${scene.id}_${mode}.mp4`);
 
   const rec = await startLiveRecording(cdp, `${scene.id}_${mode}`, maxW, maxH);
@@ -1483,7 +1520,6 @@ async function recordSinglePass(
     const rawEndMs = Date.now();
     const rawSpan = Math.max(120, rawEndMs - rawStartMs);
 
-    // Map raw SFX offsets cleanly onto exact global spoken beat timeline!
     if (sfxLog) {
       for (const ev of rawSfxInBeat) {
         const ratio = Math.min(0.96, Math.max(0.02, ev.rawOffsetMs / rawSpan));
@@ -1505,340 +1541,335 @@ async function recordSinglePass(
 }
 
 /**
- * Shared live choreography for all 7 scenes (runs cleanly in both desktop and mobile viewports!)
+ * Shared live choreography for all 7 chapters / 21 beats synced verbatim to the uploaded 2m 28s Kaanchi narration!
  */
 async function executeSceneBeat(sceneIdx: number, b: number, ctx: ActionCtx): Promise<void> {
   const { cdp, isMobile } = ctx;
 
-  // SCENE 01: WELCOME & LIVE HOMEPAGE (3 beats)
+  // SCENE 01: HOMEPAGE, SIGN IN & REGISTER (3 beats, split)
   if (sceneIdx === 0) {
     if (b === 0) {
-      // Host intro plays over live homepage with festive hanging banner & falling particles
-      await sleep(1800);
-    } else if (b === 1) {
-      await smoothScroll(cdp, 180, 900);
-      await sleep(900);
-      await smoothScroll(cdp, 0, 800);
-      await sleep(800);
-    } else {
-      // Swipe horizontal featured products + scroll down full catalog
+      // Host intro plays over live homepage (0..3s) -> gentle browse fresh arrivals -> tap Sign In
+      await sleep(1600);
       const rowSel = `document.querySelector('[data-testid="homepage-horizontal-products"]')`;
       const rowRect = await evalJs(
         cdp,
-        `(() => { const el = ${rowSel}; if (!el) return null; el.scrollIntoView({ behavior: 'instant', block: 'center' }); const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height }; })()`
+        `(() => { const el = ${rowSel}; if (!el) return null; const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height }; })()`
       );
       if (rowRect) {
         ctx.onSfx?.('swipe');
         await Promise.all([
-          evalJs(cdp, `window.__v5SwipeGesture(${rowRect.left + rowRect.width * 0.78}, ${rowRect.top + rowRect.height * 0.55}, ${rowRect.left + rowRect.width * 0.22}, ${rowRect.top + rowRect.height * 0.55}, 750)`),
-          smoothHorizScroll(cdp, rowSel, 340, 750)
+          evalJs(cdp, `window.__v5SwipeGesture(${rowRect.left + rowRect.width * 0.78}, ${rowRect.top + rowRect.height * 0.52}, ${rowRect.left + rowRect.width * 0.22}, ${rowRect.top + rowRect.height * 0.52}, 620)`),
+          smoothHorizScroll(cdp, rowSel, 280, 620)
         ]);
-        await sleep(550);
-        await smoothHorizScroll(cdp, rowSel, -180, 620);
       }
-      await smoothScroll(cdp, isMobile ? 680 : 540, 1100);
-      await sleep(850);
-      await smoothScroll(cdp, 0, 800);
+      await smoothScroll(cdp, 0, 320);
+      const signInBtn = `Array.from(document.querySelectorAll('button')).find(b => /sign in|login/i.test(b.textContent || ''))`;
+      await findAndClick(ctx, signInBtn, 'Sign In', { pauseAfterMs: 520, scrollIntoView: false, cinemaDim: true, sfx: 'swoosh' });
+    } else if (b === 1) {
+      // Returning customer Sign In with Mobile/Email + 4-digit PIN
+      const idInput = `document.querySelector('input[placeholder*="mobile" i], input[placeholder*="email" i]')`;
+      await clearAndType(ctx, idInput, '9800001234', 'Mobile / Email', 34, true);
+      const pinInput = `document.querySelector('input[type="password"], input[placeholder*="pin" i]')`;
+      await clearAndType(ctx, pinInput, '1234', '4-Digit PIN', 52, true);
+      await sleep(420);
+    } else {
+      // Create Account with name, phone, Gmail, Nepal address & PIN + Back button highlight
+      const createTab = `Array.from(document.querySelectorAll('button')).find(b => /create account|register|sign up/i.test(b.textContent || ''))`;
+      await findAndClick(ctx, createTab, 'Create Account', { pauseAfterMs: 420, scrollIntoView: false, cinemaDim: true, sfx: 'swoosh' });
+      const nameInput = `document.querySelector('input[placeholder*="Full name" i], input[placeholder*="name" i]')`;
+      await clearAndType(ctx, nameInput, 'Aarav Sharma', 'Full Name', 28);
+      const modalScroll = `document.querySelector('[role="dialog"] .overflow-y-auto, .overflow-y-auto')`;
+      await smoothScrollContainer(cdp, modalScroll, 320, 820);
+      await sleep(580);
+      await smoothScrollContainer(cdp, modalScroll, 560, 760);
+      const backBtn = `Array.from(document.querySelectorAll('[role="dialog"] button, button')).find(b => /^back$/i.test((b.textContent || '').trim()) || /back|close/i.test(b.getAttribute('aria-label') || ''))`;
+      await spotlightEl(ctx, backBtn, 'Back Anytime', 600, false);
+      await clearSpotlight(ctx);
     }
     return;
   }
 
-  // SCENE 02: INFO DRAWER, SIGN IN & CREATE ACCOUNT (5 beats, mobile_spotlight)
+  // SCENE 02: STOREFRONT, HEADER ICONS, 1-4 GRID, SEARCH, VOICE/PHOTO, CATEGORIES & FILTERS (3 beats, split)
   if (sceneIdx === 1) {
     if (b === 0) {
-      const infoBtn = `document.querySelector('button[aria-label="Open store information"]')`;
-      await findAndClick(ctx, infoBtn, 'Store Info', { pauseAfterMs: 650, scrollIntoView: false, cinemaDim: true, sfx: 'swoosh' });
+      await spotlightEl(ctx, `document.querySelector('button[aria-label="Open Navigation Menu"]')`, 'Menu', 420, false);
+      await spotlightEl(ctx, `document.querySelector('[data-testid="cust-header-message-box-btn"]')`, 'Message Box', 420, false);
+      await spotlightEl(ctx, `document.querySelector('[data-testid="header-cart-button"]')`, 'Orders Bag', 420, false);
+      await spotlightEl(ctx, `document.querySelector('button[aria-label="Customer Profile"]')`, 'Account', 420, false);
+      await findAndClick(ctx, `document.querySelector('[data-testid="cust-cols-btn-3"]')`, '3-Col Grid', { pauseAfterMs: 440, scrollIntoView: false });
+      await findAndClick(ctx, `document.querySelector('[data-testid="cust-cols-btn-4"]')`, '4-Col Grid', { pauseAfterMs: 440, scrollIntoView: false });
+      await findAndClick(ctx, `document.querySelector('[data-testid="cust-cols-btn-2"]')`, '2-Col Grid', { pauseAfterMs: 380, scrollIntoView: false });
     } else if (b === 1) {
-      const drawerScroll = `document.querySelector('[aria-label="Store Information"] .overflow-y-auto, [role="dialog"] .overflow-y-auto')`;
-      await smoothScrollContainer(cdp, drawerScroll, 280, 950);
-      await sleep(850);
-      await smoothScrollContainer(cdp, drawerScroll, 620, 950);
-      await sleep(700);
-      // Close info drawer cleanly before Sign In
-      const closeInfo = `document.querySelector('button[aria-label*="Close" i]')`;
-      await findAndClick(ctx, closeInfo, '', { pauseAfterMs: 320, scrollIntoView: false, sfx: 'tap' });
-    } else if (b === 2) {
-      const signInBtn = `Array.from(document.querySelectorAll('button')).find(b => /sign in|login/i.test(b.textContent || ''))`;
-      await findAndClick(ctx, signInBtn, 'Sign In', { pauseAfterMs: 550, scrollIntoView: false, cinemaDim: true, sfx: 'swoosh' });
-    } else if (b === 3) {
-      const idInput = `document.querySelector('input[placeholder*="mobile" i], input[placeholder*="email" i]')`;
-      await clearAndType(ctx, idInput, '9800001234', 'Mobile / Email', 35, true);
-      const pinInput = `document.querySelector('input[type="password"], input[placeholder*="pin" i]')`;
-      await clearAndType(ctx, pinInput, '1234', '4-Digit PIN', 55, true);
-      await sleep(450);
-    } else {
-      const createTab = `Array.from(document.querySelectorAll('button')).find(b => /create account|register|sign up/i.test(b.textContent || ''))`;
-      await findAndClick(ctx, createTab, 'Create Account', { pauseAfterMs: 480, scrollIntoView: false, cinemaDim: true, sfx: 'swoosh' });
-      const nameInput = `document.querySelector('input[placeholder*="Full name" i], input[placeholder*="name" i]')`;
-      await clearAndType(ctx, nameInput, 'Aarav Sharma', 'Full Name', 32);
-      const modalScroll = `document.querySelector('[role="dialog"] .overflow-y-auto, .overflow-y-auto')`;
-      await smoothScrollContainer(cdp, modalScroll, 320, 900);
-      await sleep(750);
-      await smoothScrollContainer(cdp, modalScroll, 560, 850);
-      await sleep(600);
-    }
-    return;
-  }
-
-  // SCENE 03: STOREFRONT TOOLBAR, GRID, PULL-TO-REFRESH, SEARCH, CATEGORIES & FILTERS (3 beats)
-  if (sceneIdx === 2) {
-    if (b === 0) {
-      await spotlightEl(ctx, `document.querySelector('button[aria-label="Open Navigation Menu"]')`, 'Menu', 480, false);
-      await spotlightEl(ctx, `document.querySelector('[data-testid="cust-header-message-box-btn"]')`, 'Message Box', 480, false);
-      await spotlightEl(ctx, `document.querySelector('[data-testid="header-cart-button"]')`, 'Orders Bag', 480, false);
-      await spotlightEl(ctx, `document.querySelector('button[aria-label="Customer Profile"]')`, 'Account Profile', 480, false);
-      await findAndClick(ctx, `document.querySelector('[data-testid="cust-cols-btn-3"]')`, '3-Col Grid', { pauseAfterMs: 520, scrollIntoView: false });
-      await findAndClick(ctx, `document.querySelector('[data-testid="cust-cols-btn-2"]')`, '2-Col Grid', { pauseAfterMs: 460, scrollIntoView: false });
-      // Pull-to-refresh gesture animation on top of viewport
-      await clearSpotlight(ctx);
-      ctx.onSfx?.('swipe');
-      await evalJs(cdp, `window.__v5SwipeGesture(${isMobile ? 195 : 640}, 150, ${isMobile ? 195 : 640}, 340, 680)`);
-      await sleep(400);
-    } else if (b === 1) {
-      await smoothScroll(cdp, 0, 360);
+      await smoothScroll(cdp, 0, 300);
       const searchInput = `document.querySelector('input[placeholder*="Search" i]')`;
-      await clearAndType(ctx, searchInput, 'shirt', 'Search Name / Code', 48, true);
-      await sleep(500);
+      await clearAndType(ctx, searchInput, 'shirt', 'Search by Name', 45, true);
+      await sleep(420);
       const voiceBtn = `document.querySelector('button[aria-label*="voice" i], button[title*="voice" i]')`;
       await spotlightEl(ctx, voiceBtn, 'Voice Search', 620, true);
       const photoBtn = `document.querySelector('button[aria-label*="photo" i], button[aria-label*="image" i], button[title*="photo" i]')`;
       await spotlightEl(ctx, photoBtn, 'Photo Search', 620, true);
       const clearBtn = `document.querySelector('button[aria-label*="Clear" i]')`;
-      await findAndClick(ctx, clearBtn, 'Clear', { pauseAfterMs: 360, scrollIntoView: false });
+      await findAndClick(ctx, clearBtn, 'Clear', { pauseAfterMs: 300, scrollIntoView: false });
     } else {
-      // Swipe category bar + spotlight sale banner + open Filters
       const menCat = `Array.from(document.querySelectorAll('button')).find(b => /^men$/i.test((b.textContent || '').trim()))`;
-      await findAndClick(ctx, menCat, 'Category: Men', { pauseAfterMs: 520, scrollIntoView: true, sfx: 'swipe' });
+      await findAndClick(ctx, menCat, 'Swipe Categories', { pauseAfterMs: 460, scrollIntoView: true, sfx: 'swipe' });
       const allCat = `Array.from(document.querySelectorAll('button')).find(b => /^all$/i.test((b.textContent || '').trim()))`;
-      await findAndClick(ctx, allCat, 'All Categories', { pauseAfterMs: 380, scrollIntoView: false });
+      await findAndClick(ctx, allCat, 'All Items', { pauseAfterMs: 340, scrollIntoView: false });
       const filterBtn = `Array.from(document.querySelectorAll('button')).find(b => /filter/i.test(b.textContent || '') || /filter/i.test(b.getAttribute('aria-label') || ''))`;
-      await findAndClick(ctx, filterBtn, 'Price, Size & Sale Filters', { pauseAfterMs: 780, scrollIntoView: false, cinemaDim: true, sfx: 'swoosh' });
-      await sleep(600);
+      await findAndClick(ctx, filterBtn, 'Price, Size & Sale Filters', { pauseAfterMs: 850, scrollIntoView: false, cinemaDim: true, sfx: 'swoosh' });
+      await sleep(550);
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
-      await sleep(260);
+      await sleep(220);
     }
     return;
   }
 
-  // SCENE 04: CATALOG VARIETY, PRESS-AND-HOLD FULL VIEW, ZOOM, SIZE GUIDE, HEART, RELATED AUTO-SCROLL, BACK (10 beats!)
-  if (sceneIdx === 3) {
+  // SCENE 03: FULL VIEW, FABRIC ZOOM, SIZE GUIDE & REVIEWS, HEART WISHLIST & BACK (3 beats, split)
+  if (sceneIdx === 2) {
     const targetCardImg = `Array.from(document.querySelectorAll('[data-testid="customer-product-grid"] [data-product-card-id]')).find(c => /multi venus/i.test(c.textContent || ''))?.querySelector('img') || document.querySelector('[data-testid="customer-product-grid"] img')`;
     const modalScroll = `document.querySelector('[data-testid="product-full-view-modal"] .overflow-y-auto') || document.querySelector('[data-testid="product-full-view-modal"]')`;
 
     if (b === 0) {
-      // Scroll gently to showcase single, multi-item group, and combo cards
-      await smoothScroll(cdp, isMobile ? 540 : 340, 1000);
-      await sleep(650);
-      await smoothScroll(cdp, isMobile ? 1120 : 620, 1000);
-      await sleep(450);
-    } else if (b === 1) {
-      // Press-and-hold radial ring over Multi Venus shirts -> opens Full View!
-      await pressAndHoldCard(ctx, targetCardImg, 'Hold or Tap for Full View');
-    } else if (b === 2) {
-      // Flip through multi-angle photos
+      await pressAndHoldCard(ctx, targetCardImg, 'Full View · All Angles');
       const nextAngle = `document.querySelector('[data-testid="product-full-view-modal"] button[aria-label="Next photo"]') || document.querySelector('[data-testid="full-view-all-angles"] button:nth-child(2)')`;
       await findAndClick(ctx, nextAngle, 'Next Angle', { pauseAfterMs: 420, scrollIntoView: false, sfx: 'swipe' });
       const prevAngle = `document.querySelector('[data-testid="product-full-view-modal"] button[aria-label="Previous photo"]') || document.querySelector('[data-testid="full-view-all-angles"] button:nth-child(1)')`;
-      await findAndClick(ctx, prevAngle, 'All Angles', { pauseAfterMs: 300, scrollIntoView: false, sfx: 'swipe' });
-    } else if (b === 3) {
-      // Zoom in fabric & stitching + reset zoom
+      await findAndClick(ctx, prevAngle, 'Clear Price & Angle', { pauseAfterMs: 320, scrollIntoView: false, sfx: 'swipe' });
+    } else if (b === 1) {
       const zoomIn = `document.querySelector('[data-testid="product-full-view-modal"] button[aria-label="Zoom in"]')`;
-      await findAndClick(ctx, zoomIn, 'Zoom In Fabric', { pauseAfterMs: 450, scrollIntoView: false, cinemaDim: true });
-      await findAndClick(ctx, zoomIn, 'Closer Detail', { pauseAfterMs: 550, scrollIntoView: false });
+      await findAndClick(ctx, zoomIn, 'Zoom In Fabric Quality', { pauseAfterMs: 450, scrollIntoView: false, cinemaDim: true });
+      await findAndClick(ctx, zoomIn, 'Closer Stitching', { pauseAfterMs: 450, scrollIntoView: false });
       const resetZoom = `document.querySelector('[data-testid="product-full-view-modal"] button[aria-label="Reset zoom"]')`;
-      await findAndClick(ctx, resetZoom, 'Reset Zoom', { pauseAfterMs: 320, scrollIntoView: false });
-    } else if (b === 4) {
-      // Spotlight Live Stock & Product Code
-      const stockEl = `Array.from(document.querySelectorAll('[data-testid="product-full-view-modal"] span, [data-testid="product-full-view-modal"] div')).find(el => /in stock|TW-MV|code/i.test(el.textContent || '') && el.getBoundingClientRect().height < 48)`;
-      await spotlightEl(ctx, stockEl, 'Live Stock & Product Code', 680, true, true);
-      await clearSpotlight(ctx);
-    } else if (b === 5) {
-      // Scroll to Size & Fit Guide and Verified Customer Reviews
-      await smoothScrollContainer(cdp, modalScroll, isMobile ? 640 : 340, 800);
+      await findAndClick(ctx, resetZoom, 'Reset Zoom', { pauseAfterMs: 280, scrollIntoView: false });
+      await smoothScrollContainer(cdp, modalScroll, isMobile ? 640 : 340, 720);
       const sizeGuideBtn = `Array.from(document.querySelectorAll('[data-testid="product-full-view-modal"] button, [data-testid="product-full-view-modal"] h3')).find(el => /size.*fit|size chart|measurements/i.test(el.textContent || ''))`;
-      await spotlightEl(ctx, sizeGuideBtn, 'Size & Fit Guide', 850, true, true);
-      await smoothScrollContainer(cdp, modalScroll, isMobile ? 1020 : 620, 820);
+      await spotlightEl(ctx, sizeGuideBtn, 'Size & Fit Guide + Reviews', 780, true, true);
+      await smoothScrollContainer(cdp, modalScroll, isMobile ? 960 : 580, 680);
       await clearSpotlight(ctx);
-    } else if (b === 6) {
-      // Save to Favourites Heart (with 60fps Gold/Emerald Sparkle Burst!) + spotlight Share
-      const favBtn = `document.querySelector('[data-testid="full-view-fav-btn"]')`;
-      await findAndClick(ctx, favBtn, 'Save to Favourites', { pauseAfterMs: 560, scrollIntoView: false, cinemaDim: true, sfx: 'heart', sparkle: true });
-      const shareBtn = `document.querySelector('[data-testid="product-full-view-modal"] button[aria-label="Share product"]')`;
-      await spotlightEl(ctx, shareBtn, 'Share Link', 680, false);
-      await clearSpotlight(ctx);
-    } else if (b === 7) {
-      // Scroll all the way down to Related Products row
-      await evalJs(
-        cdp,
-        `new Promise((resolve) => {
-          const sc = ${modalScroll};
-          if (!sc) return resolve(false);
-          const start = sc.scrollTop;
-          const target = Math.max(0, sc.scrollHeight - sc.clientHeight);
-          const t0 = performance.now();
-          const step = (now) => {
-            const p = Math.min(1, (now - t0) / 920);
-            sc.scrollTop = start + (target - start) * (1 - Math.pow(1 - p, 3));
-            if (p < 1) requestAnimationFrame(step);
-            else resolve(true);
-          };
-          requestAnimationFrame(step);
-        })`
-      );
-      const relSection = `Array.from(document.querySelectorAll('[data-testid="product-full-view-modal"] h3, [data-testid="product-full-view-modal"] p')).find(el => /related|more in/i.test(el.textContent || ''))`;
-      await spotlightEl(ctx, relSection, 'Related Products', 620, false);
-      await clearSpotlight(ctx);
-    } else if (b === 8) {
-      // Click a Related Product card -> watch it smoothly AUTO-SCROLL BACK UP TO THE TOP live!
-      const relBtn = `Array.from(document.querySelectorAll('[data-testid="product-full-view-modal"] button')).filter(b => b.querySelector('img') && /green|shirt|related|Rs/i.test(b.textContent || '')).pop()`;
-      await findAndClick(ctx, relBtn, 'Tap Related → Auto-Scrolls Top!', { pauseAfterMs: 1100, scrollIntoView: true, cinemaDim: true, sfx: 'swoosh' });
     } else {
-      // Back button to return cleanly to storefront
+      await smoothScrollContainer(cdp, modalScroll, 0, 520);
+      const favBtn = `document.querySelector('[data-testid="full-view-fav-btn"]')`;
+      await findAndClick(ctx, favBtn, 'Save to Favourites', { pauseAfterMs: 650, scrollIntoView: false, cinemaDim: true, sfx: 'heart', sparkle: true });
       const backBtn = `document.querySelector('[data-testid="full-view-back-btn"]') || document.querySelector('[data-testid="full-view-close-btn"]')`;
-      await findAndClick(ctx, backBtn, 'Back to Store', { pauseAfterMs: 520, scrollIntoView: false, cinemaDim: true, sfx: 'swoosh' });
+      await findAndClick(ctx, backBtn, 'Back to Store', { pauseAfterMs: 560, scrollIntoView: false, cinemaDim: true, sfx: 'swoosh' });
     }
     return;
   }
 
-  // SCENE 05: LIVE CHECKOUT → SIZE/QTY → PROMO WELCOME10 → ADDRESS/PIN → CONFIRM COD (5 beats, mobile_spotlight)
-  if (sceneIdx === 4) {
+  // SCENE 04: CUSTOMER PLACES LIVE ORDER (3 beats, mobile_spotlight)
+  if (sceneIdx === 3) {
     if (b === 0) {
-      const orderBtn = `Array.from(document.querySelectorAll('[data-testid="customer-product-grid"] [data-product-card-id]')).find(c => /multi venus/i.test(c.textContent || ''))?.querySelector('button') || Array.from(document.querySelectorAll('[data-testid="customer-product-grid"] button')).find(b => /order/i.test(b.textContent || '') && !b.disabled)`;
       const exactOrderBtn = `Array.from((Array.from(document.querySelectorAll('[data-testid="customer-product-grid"] [data-product-card-id]')).find(c => /multi venus/i.test(c.textContent || '')) || document).querySelectorAll('button')).find(b => /order/i.test(b.textContent || '') && !b.disabled)`;
-      await findAndClick(ctx, exactOrderBtn, 'Order Now', { pauseAfterMs: 650, scrollIntoView: true, cinemaDim: true, sfx: 'swoosh' });
-      void orderBtn;
-    } else if (b === 1) {
+      await findAndClick(ctx, exactOrderBtn, 'Order Now', { pauseAfterMs: 560, scrollIntoView: true, cinemaDim: true, sfx: 'swoosh' });
       const sizeBtn = `Array.from(document.querySelectorAll('[aria-label="Select your size"] button')).find(b => /^L$/i.test((b.textContent || '').trim())) || document.querySelector('[aria-label="Select your size"] button')`;
-      await findAndClick(ctx, sizeBtn, 'Pick Size L', { pauseAfterMs: 420, scrollIntoView: false, cinemaDim: true });
+      await findAndClick(ctx, sizeBtn, 'Pick Size L', { pauseAfterMs: 380, scrollIntoView: false, cinemaDim: true });
       const incBtn = `document.querySelector('button[aria-label="Increase quantity"]')`;
       await findAndClick(ctx, incBtn, 'Stock-Verified Qty', { pauseAfterMs: 420, scrollIntoView: false });
-    } else if (b === 2) {
+    } else if (b === 1) {
       const promoToggle = `document.querySelector('[data-testid="checkout-promo-toggle"]')`;
-      await findAndClick(ctx, promoToggle, 'Promo Code', { pauseAfterMs: 360, scrollIntoView: true, cinemaDim: true });
+      await findAndClick(ctx, promoToggle, 'Promo Code', { pauseAfterMs: 320, scrollIntoView: true, cinemaDim: true });
       const promoInput = `document.querySelector('[data-testid="checkout-promo-input"]')`;
-      await clearAndType(ctx, promoInput, 'WELCOME10', 'Enter WELCOME10', 42, true);
+      await clearAndType(ctx, promoInput, 'WELCOME10', 'WELCOME10', 38, true);
       const promoApply = `document.querySelector('[data-testid="checkout-promo-apply"]')`;
-      await findAndClick(ctx, promoApply, 'Apply Instant Discount', { pauseAfterMs: 900, scrollIntoView: false, cinemaDim: true, sfx: 'heart', sparkle: true });
-    } else if (b === 3) {
-      await spotlightEl(ctx, `document.querySelector('[data-testid="checkout-address-preview"]')`, 'Saved Nepal Address', 1100, true, true);
-      const pinCard = `Array.from(document.querySelectorAll('[role="dialog"] button, [role="dialog"] div')).find(el => /location pin|gps|share.*pin|drop.*pin/i.test(el.textContent || '') && el.getBoundingClientRect().height < 110)`;
-      await spotlightEl(ctx, pinCard, 'Optional Rider Location Pin', 1100, true, true);
+      await findAndClick(ctx, promoApply, 'Instant Discount!', { pauseAfterMs: 650, scrollIntoView: false, cinemaDim: true, sfx: 'heart', sparkle: true });
+      await spotlightEl(ctx, `document.querySelector('[data-testid="checkout-address-preview"]')`, 'Saved Nepal Address & Total', 900, true, true);
       await clearSpotlight(ctx);
     } else {
-      await spotlightEl(ctx, `document.querySelector('[data-testid="checkout-cod-total"]')`, 'Cash on Delivery Total', 950, true, true);
+      await spotlightEl(ctx, `document.querySelector('[data-testid="checkout-cod-total"]')`, 'Cash on Delivery Total', 620, true, true);
       const confirmBtn = `document.querySelector('[data-testid="confirm-order-btn"]')`;
-      await findAndClick(ctx, confirmBtn, 'Confirm Order (COD)', { pauseAfterMs: 1400, scrollIntoView: false, cinemaDim: true, sfx: 'order_chime', sparkle: true });
-      await sleep(1400);
+      await findAndClick(ctx, confirmBtn, 'Confirm Order #209', { pauseAfterMs: 1200, scrollIntoView: false, cinemaDim: true, sfx: 'order_chime', sparkle: true });
+      await sleep(900);
     }
     return;
   }
 
-  // SCENE 06: ORDERS BAG LIVE TRACKING, CANCEL/REVIEW, MESSAGE BOX, ASK AI & SWIPE HIDE (5 beats)
+  // SCENE 05: SOLO MANAGER VIEWS & CONFIRMS ORDER #209 (3 beats, manager_spotlight)
+  if (sceneIdx === 4) {
+    const orderCardFinder = `Array.from(document.querySelectorAll('[data-testid^="mgr-batch-card-"]')).find(el => /#?209|Aarav/i.test(el.textContent || '')) || document.querySelector('[data-testid="mgr-batch-card-0"]')`;
+    if (b === 0) {
+      await spotlightEl(ctx, orderCardFinder, 'Live Incoming Order #209', 1100, true, false);
+      await clearSpotlight(ctx);
+    } else if (b === 1) {
+      await findAndClick(ctx, orderCardFinder, 'Inspect Item, Size & Address', { pauseAfterMs: 680, scrollIntoView: true, cinemaDim: true, sfx: 'swoosh' });
+      await spotlightEl(ctx, `document.querySelector('[data-testid="mgr-order-total"]')`, 'Verified Item & COD Total', 820, true, true);
+      await clearSpotlight(ctx);
+    } else {
+      const acceptBtn = `Array.from(document.querySelectorAll('button')).find(b => /^accept(\\s+all\\s*\\(\\d+\\))?$/i.test((b.textContent || '').trim()) && b.offsetParent !== null)`;
+      await findAndClick(ctx, acceptBtn, 'Accept Order #209', { pauseAfterMs: 520, scrollIntoView: true, cinemaDim: true, sfx: 'tap' });
+      const confirmAcceptBtn = `Array.from(document.querySelectorAll('[role="dialog"][aria-label="Confirm"] button')).find(b => /yes, accept/i.test((b.textContent || '').trim()))`;
+      await findAndClick(ctx, confirmAcceptBtn, 'Order Accepted · Live Update!', { pauseAfterMs: 950, scrollIntoView: false, cinemaDim: true, sfx: 'heart', sparkle: true });
+      await sleep(600);
+    }
+    return;
+  }
+
+  // SCENE 06: BAG LIVE ACCEPTED STATUS + REVIEWS, BLUE MESSAGE BOX & ASK AI SWIPE HIDE (3 beats, split)
   if (sceneIdx === 5) {
     if (b === 0) {
       const bagBtn = `document.querySelector('[data-testid="header-cart-button"]')`;
-      await findAndClick(ctx, bagBtn, 'Orders Bag', { pauseAfterMs: 750, scrollIntoView: false, cinemaDim: true, sfx: 'swoosh' });
+      await findAndClick(ctx, bagBtn, 'Orders Bag · #209 Accepted!', { pauseAfterMs: 720, scrollIntoView: false, cinemaDim: true, sfx: 'swoosh' });
       const progBar = `document.querySelector('[aria-label="My Bag and Orders"] [role="progressbar"], [aria-label="My Bag and Orders"] .rounded-full')`;
-      await spotlightEl(ctx, progBar, 'Live Parcel Status Steps', 1100, false);
-      const bagScroll = `document.querySelector('[aria-label="My Bag and Orders"] .overflow-y-auto')`;
-      await smoothScrollContainer(cdp, bagScroll, 220, 820);
-      await clearSpotlight(ctx);
-    } else if (b === 1) {
-      const cancelBtn = `Array.from(document.querySelectorAll('[aria-label="My Bag and Orders"] button')).find(b => /cancel/i.test(b.textContent || ''))`;
-      await spotlightEl(ctx, cancelBtn, '1-Tap Cancel Pending', 800, true, true);
+      await spotlightEl(ctx, progBar, 'Order #209 Live Accepted', 850, false);
       const doneTab = `Array.from(document.querySelectorAll('[aria-label="My Bag and Orders"] button')).find(b => /completed|delivered/i.test(b.textContent || ''))`;
-      await findAndClick(ctx, doneTab, 'Delivered & Star Reviews', { pauseAfterMs: 560, scrollIntoView: false, sfx: 'tap' });
+      await findAndClick(ctx, doneTab, 'Delivered Orders', { pauseAfterMs: 480, scrollIntoView: false, sfx: 'tap' });
       const rateBtn = `document.querySelector('[data-testid="order-item-rate"]')`;
-      await spotlightEl(ctx, rateBtn, 'Leave Star Review', 820, true, true);
+      await spotlightEl(ctx, rateBtn, 'Leave Star Review', 720, true, true);
       await clearSpotlight(ctx);
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
-      await sleep(320);
-    } else if (b === 2) {
+      await sleep(260);
+    } else if (b === 1) {
       const msgBtn = `document.querySelector('[data-testid="cust-header-message-box-btn"]')`;
-      await findAndClick(ctx, msgBtn, 'Direct Message Box', { pauseAfterMs: 560, scrollIntoView: false, cinemaDim: true, sfx: 'swoosh' });
+      await findAndClick(ctx, msgBtn, 'Blue Message Box', { pauseAfterMs: 520, scrollIntoView: false, cinemaDim: true, sfx: 'swoosh' });
       const mgrTab = `document.querySelector('[data-testid="customer-chat-profile-manager"]')`;
-      await findAndClick(ctx, mgrTab, 'Manager / Owner Chat', { pauseAfterMs: 400, scrollIntoView: false });
+      await findAndClick(ctx, mgrTab, 'Manager / Owner Chat', { pauseAfterMs: 360, scrollIntoView: false });
       const dmInput = `document.querySelector('[data-testid="customer-chat-input"]')`;
-      await clearAndType(ctx, dmInput, 'When will #209 arrive?', 'Live Chat', 28);
+      await clearAndType(ctx, dmInput, 'When will #209 arrive?', 'Live Direct Chat', 26);
       const dmSend = `document.querySelector('[data-testid="customer-chat-send"]')`;
-      await findAndClick(ctx, dmSend, 'Send', { pauseAfterMs: 750, scrollIntoView: false, sfx: 'tap' });
+      await findAndClick(ctx, dmSend, 'Instant Reply', { pauseAfterMs: 720, scrollIntoView: false, sfx: 'tap' });
       const closeDm = `document.querySelector('button[aria-label="Close message box"]')`;
-      await findAndClick(ctx, closeDm, '', { pauseAfterMs: 280, scrollIntoView: false });
-    } else if (b === 3) {
-      const aiBar = `document.querySelector('button[aria-label*="AI shopping assistant"]') || document.querySelector('[data-testid="chatbot-floating-bar"]')`;
-      await findAndClick(ctx, aiBar, 'Ask AI Assistant', { pauseAfterMs: 560, scrollIntoView: false, cinemaDim: true, sfx: 'swoosh' });
-      const aiInput = `document.querySelector('[aria-label="AI shopping assistant"] input, [aria-label="AI shopping assistant"] textarea')`;
-      await clearAndType(ctx, aiInput, 'Best shirt under Rs 1500?', 'Ask in EN / Nepali', 28);
-      const aiSend = `document.querySelector('[aria-label="AI shopping assistant"] button[aria-label="Send message"]')`;
-      await findAndClick(ctx, aiSend, 'Ask AI', { pauseAfterMs: 920, scrollIntoView: false });
-      const minAi = `document.querySelector('button[aria-label="Minimize chat"]')`;
-      await findAndClick(ctx, minAi, 'Minimize', { pauseAfterMs: 360, scrollIntoView: false });
+      await findAndClick(ctx, closeDm, '', { pauseAfterMs: 260, scrollIntoView: false });
     } else {
-      // Swipe Ask AI floating bar right to tuck it cleanly into the screen edge!
+      const aiBar = `document.querySelector('button[aria-label*="AI shopping assistant"]') || document.querySelector('[data-testid="chatbot-floating-bar"]')`;
+      await findAndClick(ctx, aiBar, 'Ask AI (Nepali / EN)', { pauseAfterMs: 520, scrollIntoView: false, cinemaDim: true, sfx: 'swoosh' });
+      const aiInput = `document.querySelector('[aria-label="AI shopping assistant"] input, [aria-label="AI shopping assistant"] textarea')`;
+      await clearAndType(ctx, aiInput, 'Best shirt under Rs 1500?', 'Ask AI', 24);
+      const aiSend = `document.querySelector('[aria-label="AI shopping assistant"] button[aria-label="Send message"]')`;
+      await findAndClick(ctx, aiSend, 'Smart Picks', { pauseAfterMs: 780, scrollIntoView: false });
+      const minAi = `document.querySelector('button[aria-label="Minimize chat"]')`;
+      await findAndClick(ctx, minAi, '', { pauseAfterMs: 300, scrollIntoView: false });
       const barRect = await evalJs(
         cdp,
         `(() => { const el = document.querySelector('[data-testid="chatbot-floating-bar"]'); if (!el) return null; const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height }; })()`
       );
       if (barRect) {
-        await evalJs(cdp, `window.__v5Spotlight(${JSON.stringify(barRect)}, 'Swipe Sideways to Hide', true)`);
-        await sleep(360);
+        await evalJs(cdp, `window.__v5Spotlight(${JSON.stringify(barRect)}, 'Swipe Right to Hide AI', true)`);
+        await sleep(300);
         const sx = barRect.left + barRect.width * 0.32;
         const sy = barRect.top + barRect.height / 2;
         ctx.onSfx?.('swipe');
         await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: sx, y: sy, button: 'left', clickCount: 1 });
         await Promise.all([
-          evalJs(cdp, `window.__v5SwipeGesture(${sx}, ${sy}, ${sx + 150}, ${sy}, 560)`),
+          evalJs(cdp, `window.__v5SwipeGesture(${sx}, ${sy}, ${sx + 150}, ${sy}, 520)`),
           (async () => {
             for (let step = 1; step <= 10; step++) {
               await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: sx + step * 15, y: sy, buttons: 1 });
-              await sleep(45);
+              await sleep(42);
             }
           })()
         ]);
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: sx + 150, y: sy, button: 'left', clickCount: 1 });
         await clearSpotlight(ctx);
-        await sleep(550);
+        await sleep(420);
       }
     }
     return;
   }
 
-  // SCENE 07: ACCOUNT PROFILE, SLIDE MENU, DARK/LIGHT MODE & OUTRO (3 beats)
+  // SCENE 07: ACCOUNT PROFILE, SLIDE MENU, DARK/LIGHT MODE & OUTRO (3 beats, split)
   if (sceneIdx === 6) {
     if (b === 0) {
       const acctBtn = `document.querySelector('button[aria-label="Customer Profile"]')`;
-      await findAndClick(ctx, acctBtn, 'Account Profile', { pauseAfterMs: 560, scrollIntoView: false, cinemaDim: true, sfx: 'swoosh' });
-      const photoEl = `Array.from(document.querySelectorAll('[role="dialog"] button')).find(b => /photo|upload|avatar/i.test(b.textContent || '') || /photo/i.test(b.getAttribute('aria-label') || ''))`;
-      await spotlightEl(ctx, photoEl, 'Profile Photo Crop', 720, false);
+      await findAndClick(ctx, acctBtn, 'Account Profile', { pauseAfterMs: 520, scrollIntoView: false, cinemaDim: true, sfx: 'swoosh' });
       const editTab = `Array.from(document.querySelectorAll('[aria-label="Profile sections"] button, button')).find(b => /^edit(\\s+details)?$/i.test((b.textContent || '').trim()))`;
       await findAndClick(ctx, editTab, 'Edit Address', { pauseAfterMs: 520, scrollIntoView: false });
       const secTab = `Array.from(document.querySelectorAll('[aria-label="Profile sections"] button, button')).find(b => /^security$/i.test((b.textContent || '').trim()))`;
       await findAndClick(ctx, secTab, 'PIN Security', { pauseAfterMs: 580, scrollIntoView: false });
       const closeProf = `document.querySelector('button[aria-label="Close Profile"]')`;
-      await findAndClick(ctx, closeProf, '', { pauseAfterMs: 300, scrollIntoView: false });
+      await findAndClick(ctx, closeProf, '', { pauseAfterMs: 260, scrollIntoView: false });
     } else if (b === 1) {
       const menuBtn = `document.querySelector('button[aria-label="Open Navigation Menu"]')`;
-      await findAndClick(ctx, menuBtn, 'Slide Menu', { pauseAfterMs: 540, scrollIntoView: false, cinemaDim: true, sfx: 'swoosh' });
+      await findAndClick(ctx, menuBtn, 'Slide Menu', { pauseAfterMs: 500, scrollIntoView: false, cinemaDim: true, sfx: 'swoosh' });
       const favItem = `Array.from(document.querySelectorAll('[aria-label="Navigation Drawer"] button, aside button')).find(b => /favourites/i.test(b.textContent || ''))`;
-      await spotlightEl(ctx, favItem, 'Favourites', 450, false);
+      await spotlightEl(ctx, favItem, 'Favourites & Shop Address', 460, false);
       const policyBtn = `Array.from(document.querySelectorAll('[aria-label="Navigation Drawer"] button, aside button')).find(b => /policies|delivery & returns/i.test(b.textContent || ''))`;
       await findAndClick(ctx, policyBtn, 'Store Policies', { pauseAfterMs: 520, scrollIntoView: true });
       const backMenu = `Array.from(document.querySelectorAll('[aria-label="Navigation Drawer"] button, aside button')).find(b => /back to menu/i.test(b.textContent || ''))`;
-      await findAndClick(ctx, backMenu, 'Back to Menu', { pauseAfterMs: 420, scrollIntoView: false });
+      await findAndClick(ctx, backMenu, 'Back to Menu', { pauseAfterMs: 400, scrollIntoView: false });
       const reportBtn = `Array.from(document.querySelectorAll('[aria-label="Navigation Drawer"] button, aside button')).find(b => /report a problem/i.test(b.textContent || ''))`;
-      await spotlightEl(ctx, reportBtn, 'Report a Problem', 450, false, true);
-      const darkBtn = `document.querySelector('button[aria-label="Switch to dark mode"]') || Array.from(document.querySelectorAll('[aria-label="Navigation Drawer"] button')).find(b => /^dark$/i.test((b.textContent || '').trim()))`;
-      await findAndClick(ctx, darkBtn, 'Dark Mode', { pauseAfterMs: 750, scrollIntoView: true, cinemaDim: false });
-      const lightBtn = `document.querySelector('button[aria-label="Switch to light mode"]') || Array.from(document.querySelectorAll('[aria-label="Navigation Drawer"] button')).find(b => /^light$/i.test((b.textContent || '').trim()))`;
-      await findAndClick(ctx, lightBtn, 'Light Mode', { pauseAfterMs: 480, scrollIntoView: false });
-      const closeMenu = `document.querySelector('button[aria-label="Close Menu"]')`;
-      await findAndClick(ctx, closeMenu, '', { pauseAfterMs: 320, scrollIntoView: false });
+      await spotlightEl(ctx, reportBtn, 'Report a Problem', 460, false, true);
+      await clearSpotlight(ctx);
     } else {
+      const darkBtn = `document.querySelector('button[aria-label="Switch to dark mode"]') || Array.from(document.querySelectorAll('[aria-label="Navigation Drawer"] button')).find(b => /^dark$/i.test((b.textContent || '').trim()))`;
+      await findAndClick(ctx, darkBtn, 'Dark Mode', { pauseAfterMs: 720, scrollIntoView: true, cinemaDim: false });
+      const lightBtn = `document.querySelector('button[aria-label="Switch to light mode"]') || Array.from(document.querySelectorAll('[aria-label="Navigation Drawer"] button')).find(b => /^light$/i.test((b.textContent || '').trim()))`;
+      await findAndClick(ctx, lightBtn, 'Light Mode', { pauseAfterMs: 460, scrollIntoView: false });
+      const closeMenu = `document.querySelector('button[aria-label="Close Menu"]')`;
+      await findAndClick(ctx, closeMenu, '', { pauseAfterMs: 260, scrollIntoView: false });
       await evalJs(cdp, `window.__v5HideHand && window.__v5HideHand()`);
-      await smoothScroll(cdp, 220, 900);
-      await sleep(700);
+      await smoothScroll(cdp, 180, 750);
     }
   }
+}
+
+function buildManagerOrders(store: SanitizedStore): any[] {
+  const first = pickMenProduct(store);
+  const allItems = store.groups.flatMap((g) => g.items || []).filter((i) => i && !i.isOutOfStock);
+  const second = allItems.find((i) => i.id !== first.id) || first;
+  const now = Date.now();
+  const fee = Number(store.settings.deliveryFee) || 100;
+  return [
+    {
+      id: 'ord-v5-209',
+      orderNumber: 209,
+      orderToken: 'TW-209A',
+      customerNumber: DEMO_CUSTOMER.customerNumber,
+      customerName: DEMO_CUSTOMER.name,
+      phone: DEMO_CUSTOMER.phone,
+      district: DEMO_CUSTOMER.district,
+      municipality: DEMO_CUSTOMER.municipality,
+      wardNo: DEMO_CUSTOMER.wardNo,
+      place: DEMO_CUSTOMER.place,
+      status: 'pending',
+      createdAt: new Date(now - 90_000).toISOString(),
+      updatedAt: new Date(now - 90_000).toISOString(),
+      subtotalPrice: (Number(first.price) || 888) * 2,
+      totalPrice: Math.round((Number(first.price) || 888) * 2 * 0.9),
+      deliveryCharge: fee,
+      items: [
+        {
+          productId: first.id,
+          name: first.name,
+          imageUrl: first.imageUrl || first.images?.[0] || '',
+          price: Number(first.price) || 888,
+          quantity: 2,
+          selectedSize: 'L',
+          category: first.category || 'men',
+          token: 'TW-209A'
+        }
+      ]
+    },
+    {
+      id: 'ord-v5-208',
+      orderNumber: 208,
+      orderToken: 'TW-208C',
+      customerNumber: 'NP-905112',
+      customerName: 'Sita Gurung',
+      phone: '9800005678',
+      district: 'Lalitpur',
+      municipality: 'Lalitpur Metropolitan City',
+      wardNo: '3',
+      place: 'Jawalakhel',
+      status: 'pending',
+      createdAt: new Date(now - 18 * 60_000).toISOString(),
+      updatedAt: new Date(now - 18 * 60_000).toISOString(),
+      subtotalPrice: Number(second.price) || 1450,
+      totalPrice: Number(second.price) || 1450,
+      deliveryCharge: fee,
+      items: [
+        {
+          productId: second.id,
+          name: second.name,
+          imageUrl: second.imageUrl || second.images?.[0] || '',
+          price: Number(second.price) || 1450,
+          quantity: 1,
+          selectedSize: 'M',
+          category: second.category || 'accessories',
+          token: 'TW-208C'
+        }
+      ]
+    }
+  ];
 }
 
 async function run(): Promise<void> {
@@ -1855,6 +1886,7 @@ async function run(): Promise<void> {
   const store = await loadEnrichedDemoStore();
   const state: MockState = {
     customerRole: 'guest',
+    portalMode: 'customer',
     orders: buildDemoOrders(store, false),
     ov: 500,
     directThreads: {
@@ -1862,7 +1894,7 @@ async function run(): Promise<void> {
         {
           id: 'dm-init-o',
           sender: 'owner',
-          text: 'Namaste Aarav! Welcome to our shop. Message us anytime!',
+          text: 'Namaste Aarav! Welcome to Trend Ware Nepal. Message us anytime!',
           createdAt: new Date(Date.now() - 3600_000 * 5).toISOString()
         }
       ],
@@ -1870,7 +1902,7 @@ async function run(): Promise<void> {
         {
           id: 'dm-init-m',
           sender: 'manager',
-          text: 'Hello Aarav! Let us know if you need help with sizing or delivery.',
+          text: 'Hello Aarav! Order #209 is Accepted and getting ready for delivery.',
           createdAt: new Date(Date.now() - 3600_000).toISOString()
         }
       ]
@@ -1909,60 +1941,78 @@ async function run(): Promise<void> {
     for (let i = startScene; i <= endScene; i++) {
       const scene = SCENES_V5[i];
       const isLast = i === SCENES_V5.length - 1;
-      const isGuest = i <= 1;
+      const isGuest = i === 0;
+      const isManager = scene.layout === 'manager_spotlight';
       const includeOrders209 = i >= 5;
       const sceneSfx: SfxEvent[] = [];
 
+      state.portalMode = isManager ? 'service' : 'customer';
       state.customerRole = isGuest ? 'guest' : 'customer';
-      state.orders = buildDemoOrders(store, includeOrders209);
+      state.orders = isManager ? buildManagerOrders(store) : buildDemoOrders(store, includeOrders209);
       state.ov++;
 
       console.log(`\n[v5-rec] === Scene ${scene.chapterIndex}: ${scene.id} (${scene.layout}) ===`);
 
-      // Mobile pass FIRST (records exact SFX log for ALL scenes!)
-      await openFreshPage(
-        cdp,
-        390,
-        844,
-        true,
-        isGuest ? 'welcome' : 'store',
-        isGuest ? null : state.orders,
-        mobPointerScript
-      );
-      await recordSinglePass(
-        cdp,
-        scene,
-        isLast,
-        'mobile',
-        mobPointerScript,
-        (b, ctx) => executeSceneBeat(i, b, ctx),
-        sceneSfx,
-        i === 2 ? { path: path.join(SHOTS_DIR, 'poster_mobile.jpg'), ratio: 0.16 } : undefined
-      );
-
-      // Desktop pass ONLY for 'split' scenes (mobile_spotlight scenes showcase full enlarged mobile + floating studio cards!)
-      if (scene.layout === 'split') {
-        state.orders = buildDemoOrders(store, includeOrders209);
-        state.ov++;
+      if (isManager) {
+        // Solo Full-Width Manager Orders Hub pass (1280x720 desktop)
+        await openFreshPage(cdp, 1280, 720, false, 'store', state.orders, deskPointerScript, 'service');
+        await recordSinglePass(
+          cdp,
+          scene,
+          isLast,
+          'manager',
+          deskPointerScript,
+          (b, ctx) => executeSceneBeat(i, b, ctx),
+          sceneSfx
+        );
+      } else {
+        // Mobile pass FIRST (records exact SFX log for customer scenes!)
         await openFreshPage(
           cdp,
-          1280,
-          720,
-          false,
+          390,
+          844,
+          true,
           isGuest ? 'welcome' : 'store',
           isGuest ? null : state.orders,
-          deskPointerScript
+          mobPointerScript,
+          'customer'
         );
         await recordSinglePass(
           cdp,
           scene,
           isLast,
-          'desktop',
-          deskPointerScript,
+          'mobile',
+          mobPointerScript,
           (b, ctx) => executeSceneBeat(i, b, ctx),
-          null,
-          i === 2 ? { path: path.join(SHOTS_DIR, 'poster_desktop.jpg'), ratio: 0.16 } : undefined
+          sceneSfx,
+          i === 1 ? { path: path.join(SHOTS_DIR, 'poster_mobile.jpg'), ratio: 0.16 } : undefined
         );
+
+        // Desktop pass for 'split' scenes
+        if (scene.layout === 'split') {
+          state.orders = buildDemoOrders(store, includeOrders209);
+          state.ov++;
+          await openFreshPage(
+            cdp,
+            1280,
+            720,
+            false,
+            isGuest ? 'welcome' : 'store',
+            isGuest ? null : state.orders,
+            deskPointerScript,
+            'customer'
+          );
+          await recordSinglePass(
+            cdp,
+            scene,
+            isLast,
+            'desktop',
+            deskPointerScript,
+            (b, ctx) => executeSceneBeat(i, b, ctx),
+            null,
+            i === 1 ? { path: path.join(SHOTS_DIR, 'poster_desktop.jpg'), ratio: 0.16 } : undefined
+          );
+        }
       }
 
       fs.writeFileSync(path.join(TMP_ROOT, `sfx_${scene.id}.json`), JSON.stringify(sceneSfx, null, 2), 'utf8');

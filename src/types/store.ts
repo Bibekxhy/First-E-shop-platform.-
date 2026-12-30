@@ -105,6 +105,7 @@ export interface CustomerPreferences {
   closeGridPopup: boolean;
   gridAnimations: boolean;
   gridMusic: boolean;
+  gridColumns?: 1 | 2 | 3 | 4;
 }
 
 export interface CustomerProfile {

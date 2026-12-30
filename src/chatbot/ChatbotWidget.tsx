@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Check, Copy, Link2, Loader2, Mic, MicOff, Minus, PackageCheck, RotateCcw, Send, ShoppingBag, WifiOff, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { AlertCircle, Check, Copy, Link2, Loader2, MessageCircle, Mic, MicOff, Minus, PackageCheck, RotateCcw, Send, ShoppingBag, WifiOff, X } from 'lucide-react';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
 import { useStore } from '../context/StoreContext';
 import type { ChatErrorResponse, ChatLimitStatus, ChatResponse, OrderDraft, ProductCard } from './types';
@@ -64,6 +65,16 @@ export const ChatbotWidget: React.FC = () => {
   const hasServerSession = isCustomerAuthenticated || isOwnerLoggedIn || isServiceLoggedIn;
 
   const [open, setOpen] = useState(false);
+  const [stickyBagVisible, setStickyBagVisible] = useState<boolean>(() =>
+    typeof document !== 'undefined' && document.body?.dataset?.npStickyBagVisible === 'true'
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onBag = (e: Event) => setStickyBagVisible(Boolean((e as CustomEvent).detail));
+    window.addEventListener('np-sticky-bag-visible', onBag);
+    return () => window.removeEventListener('np-sticky-bag-visible', onBag);
+  }, []);
   const [kbOpen, setKbOpen] = useState(false); // the phone keyboard is up: give the answers as much room as possible
   const [isFloatingBarHidden, setIsFloatingBarHidden] = useState(false);
   const [barDragX, setBarDragX] = useState(0);
@@ -864,27 +875,63 @@ export const ChatbotWidget: React.FC = () => {
         @keyframes npaiEdgePulse{0%,100%{opacity:.88;filter:brightness(1)}50%{opacity:1;filter:brightness(1.22)}}
         @keyframes npaiParticleFloat{0%,100%{transform:translate3d(0,0,0) scale(.85);opacity:.45}50%{transform:translate3d(-5px,-4px,0) scale(1.25);opacity:1}}
       `}</style>
-      {/* Red pop-up alert when customer hits chatbot limit */}
-      {limitPopupVisible && (
-        <div
-          key={limitPopupKey}
-          role="alert"
-          aria-live="assertive"
-          data-testid="chatbot-limit-popup"
-          className="npai-in fixed bottom-[70px] right-4 sm:bottom-[76px] sm:right-5 z-[70] max-w-[calc(100vw-2rem)] flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-red-600 text-white border border-red-400/60 shadow-2xl shadow-red-950/40"
-        >
-          <AlertCircle size={18} className="shrink-0 text-white" aria-hidden="true" />
-          <span className="text-sm font-bold tracking-tight">You hit your limit.</span>
-          <button
-            type="button"
-            onClick={() => setLimitPopupVisible(false)}
-            aria-label="Dismiss limit message"
-            className="ml-1 p-1 rounded-lg hover:bg-white/20 transition-colors cursor-pointer"
-          >
-            <X size={15} />
-          </button>
-        </div>
-      )}
+      {/* Streamlined alert when customer hits daily AI assistant limit */}
+      {limitPopupVisible &&
+        typeof document !== 'undefined' &&
+        (() => {
+          const waDigits = String(settings?.whatsapp || '').replace(/\D/g, '');
+          const waHref = waDigits.length >= 7 ? `https://wa.me/${waDigits}` : '';
+          return createPortal(
+            <div
+              key={limitPopupKey}
+              role="alert"
+              aria-live="assertive"
+              data-testid="chatbot-limit-popup"
+              className={`npai-in fixed ${
+                stickyBagVisible
+                  ? 'bottom-[132px] sm:bottom-[142px]'
+                  : 'bottom-[70px] sm:bottom-[76px]'
+              } inset-x-3 sm:inset-x-auto sm:right-5 sm:w-full sm:max-w-sm z-[92] flex items-center gap-3 px-3.5 py-2.5 rounded-2xl bg-white/95 dark:bg-slate-900/95 text-slate-900 dark:text-slate-100 border border-slate-200/90 dark:border-slate-700/80 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.24)] dark:shadow-[0_18px_40px_-10px_rgba(0,0,0,0.65)] backdrop-blur-md`}
+            >
+              <div
+                aria-hidden="true"
+                className="w-9 h-9 rounded-xl bg-rose-50 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0"
+              >
+                <AlertCircle size={17} strokeWidth={2.2} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-slate-900 dark:text-white leading-tight truncate">
+                  Daily chat limit reached
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-tight mt-0.5 truncate">
+                  {waHref ? 'Resets tomorrow · Message us on WhatsApp' : 'Resets tomorrow — browse the shop anytime'}
+                </p>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                {waHref && (
+                  <a
+                    href={waHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-9 px-3 py-1.5 rounded-xl bg-[#128C43] hover:bg-[#0F7537] active:scale-[0.98] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-all"
+                  >
+                    <MessageCircle size={14} strokeWidth={2.2} />
+                    <span>WhatsApp</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setLimitPopupVisible(false)}
+                  aria-label="Dismiss limit message"
+                  className="min-w-8 min-h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            </div>,
+            document.body
+          );
+        })()}
 
       {/* Floating button (swipe right to hide off-screen into light blue line + glowing particles) */}
       {!open && !isFloatingBarHidden && (
@@ -920,7 +967,11 @@ export const ChatbotWidget: React.FC = () => {
             transform: barDragX !== 0 ? `translate3d(${barDragX}px, 0, 0)` : undefined,
             transition: isBarDragging ? 'none' : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)'
           }}
-          className="npai-launch fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-40 flex items-center gap-1.5 pl-1.5 pr-3 h-[42px] rounded-full text-white cursor-pointer hover:brightness-110 active:scale-95 transition-all select-none touch-pan-y focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"
+          className={`npai-launch fixed ${
+            stickyBagVisible
+              ? 'bottom-[78px] right-3 sm:bottom-[86px] sm:right-5'
+              : 'bottom-4 right-4 sm:bottom-5 sm:right-5'
+          } z-40 flex items-center gap-1.5 pl-1.5 pr-3 h-[42px] rounded-full text-white cursor-pointer hover:brightness-110 active:scale-95 transition-all select-none touch-pan-y focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300`}
           aria-label="Open AI shopping assistant (or swipe right to hide)"
           title="Ask AI · Swipe right to hide"
         >
@@ -954,7 +1005,9 @@ export const ChatbotWidget: React.FC = () => {
             transform: barDragX < 0 ? `translate3d(${Math.max(-28, barDragX * 0.45)}px, 0, 0)` : undefined,
             transition: isBarDragging ? 'none' : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)'
           }}
-          className="fixed bottom-3 right-0 sm:bottom-4 sm:right-0 z-40 w-7 h-16 flex items-center justify-end select-none touch-none cursor-grab active:cursor-grabbing"
+          className={`fixed ${
+            stickyBagVisible ? 'bottom-[74px] sm:bottom-[84px]' : 'bottom-3 sm:bottom-4'
+          } right-0 z-40 w-7 h-16 flex items-center justify-end select-none touch-none cursor-grab active:cursor-grabbing`}
         >
           {/* Glowing particles drifting beside the light blue line */}
           <span className="npai-edge-particle w-1.5 h-1.5 right-[5px] top-[10px]" style={{ animationDelay: '0s', animationDuration: '2.1s' }} aria-hidden="true" />

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   CUSTOMER_GUIDE_VIDEO,
+  resolveGuideVideoSource,
   type GuideCaptionCode,
   type GuideVideoMeta
 } from '../data/guideVideo';
@@ -126,6 +127,23 @@ export const GuideVideoModal: React.FC<GuideVideoModalProps> = ({
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const downloadResetRef = useRef<number | null>(null);
 
+  const { videoUrl: resolvedVideoUrl, posterUrl: resolvedPosterUrl } = useMemo(
+    () => resolveGuideVideoSource(guide),
+    [guide]
+  );
+
+  useEffect(() => {
+    setIsPlaying(false);
+    setHasStarted(false);
+    setIsLoading(true);
+    setIsBuffering(false);
+    setHasError(false);
+    setCurrentTime(0);
+    setBufferedEnd(0);
+    setDuration(guide.durationSeconds);
+    setCaptionMode(defaultCaption);
+  }, [resolvedVideoUrl, guide.durationSeconds, defaultCaption]);
+
   useEffect(() => {
     return () => {
       if (downloadResetRef.current) window.clearTimeout(downloadResetRef.current);
@@ -149,7 +167,7 @@ export const GuideVideoModal: React.FC<GuideVideoModalProps> = ({
     setDownloadState('saving');
     const filename = guide.downloadFilename || `${guide.id}.mp4`;
     try {
-      const res = await fetch(guide.videoUrl, { cache: 'default' });
+      const res = await fetch(resolvedVideoUrl, { cache: 'no-cache' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const blob = await res.blob();
       const blobUrl = URL.createObjectURL(blob);
@@ -163,7 +181,7 @@ export const GuideVideoModal: React.FC<GuideVideoModalProps> = ({
       window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
     } catch {
       const a = document.createElement('a');
-      a.href = guide.videoUrl;
+      a.href = resolvedVideoUrl;
       a.download = filename;
       a.rel = 'noopener';
       document.body.appendChild(a);
@@ -174,7 +192,7 @@ export const GuideVideoModal: React.FC<GuideVideoModalProps> = ({
       if (downloadResetRef.current) window.clearTimeout(downloadResetRef.current);
       downloadResetRef.current = window.setTimeout(() => setDownloadState('idle'), 2600);
     }
-  }, [downloadState, guide.downloadFilename, guide.id, guide.videoUrl]);
+  }, [downloadState, guide.downloadFilename, guide.id, resolvedVideoUrl]);
 
   // Load VTT caption tracks so our custom responsive overlay stays identical across mobile & desktop
   useEffect(() => {
@@ -419,14 +437,14 @@ export const GuideVideoModal: React.FC<GuideVideoModalProps> = ({
       } else if (key === 'arrowright') {
         e.preventDefault();
         seekTo(currentTime + 5);
-      } else if (key === 'c') {
+      } else if (key === 'c' && guide.captions.length > 0) {
         e.preventDefault();
         setCaptionMode((prev) => (prev === 'ne' ? 'en' : prev === 'en' ? 'off' : 'ne'));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [captionMenuOpen, moreMenuOpen, currentTime, onClose, seekTo, toggleFullscreen, toggleMute, togglePlay]);
+  }, [captionMenuOpen, moreMenuOpen, currentTime, guide.captions.length, onClose, seekTo, toggleFullscreen, toggleMute, togglePlay]);
 
   const updateScrubFromClientX = useCallback(
     (clientX: number) => {
@@ -476,8 +494,8 @@ export const GuideVideoModal: React.FC<GuideVideoModalProps> = ({
   const bufferedPct = safeDuration > 0 ? Math.min(100, (bufferedEnd / safeDuration) * 100) : 0;
   const videoSrc =
     retryKey > 0
-      ? `${guide.videoUrl}${guide.videoUrl.includes('?') ? '&' : '?'}r=${retryKey}`
-      : guide.videoUrl;
+      ? `${resolvedVideoUrl}${resolvedVideoUrl.includes('?') ? '&' : '?'}r=${retryKey}`
+      : resolvedVideoUrl;
 
   const captionShortLabel =
     captionMode === 'off'
@@ -542,10 +560,10 @@ export const GuideVideoModal: React.FC<GuideVideoModalProps> = ({
             data-testid="guide-video-stage"
           >
             <video
-              key={retryKey}
+              key={`${resolvedVideoUrl}-${retryKey}`}
               ref={videoRef}
               src={videoSrc}
-              poster={guide.posterUrl}
+              poster={resolvedPosterUrl}
               playsInline
               preload="metadata"
               onClick={() => {

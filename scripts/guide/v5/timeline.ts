@@ -1,7 +1,7 @@
 /**
- * Customer Guide V5 — Exact Voice-Locked Timeline & Asset Manifest
- * Synchronized to uploaded ElevenLabs Nepali+English narration (264.20s, 38 exact acoustic boundaries).
- * Zero CC captions (user requested clean motion-graphics video without subtitle bars).
+ * Customer Guide V6 (1080p60 Studio Edition) — Exact Voice-Locked Timeline & Asset Manifest
+ * Synchronized to uploaded ElevenLabs Kaanchi Nepali narration (147.72s, 21 exact acoustic beats across 7 chapters).
+ * Zero CC captions (clean motion-graphics studio video without subtitle bars).
  */
 import path from 'node:path';
 
@@ -13,21 +13,21 @@ export const SHOTS_DIR = path.join(TMP_ROOT, 'shots');
 export const SFX_DIR = path.join(TMP_ROOT, 'sfx');
 
 export const OUT_DIR = path.resolve(process.cwd(), 'public/guide');
+export const STUDIO_ASSETS_DIR = path.resolve(process.cwd(), 'scripts/guide/v5/studio-assets');
 export const AISTUDIO_DIR = path.resolve(process.cwd(), 'public/assets/aistudio');
 
 export const UPLOADED = {
   voiceMp3: path.join(
     AISTUDIO_DIR,
-    'ElevenLabs_2026-12-18T08_07_17_Kaanchi_-_Calm_Social_Media_Explainer_pvc_s50_sim75_v4_406309ba.mp3'
+    'ElevenLabs_2026-12-28T12_43_50_Kaanchi_-_Calm_Social_Media_Explainer_pvc_s65_sim80_v4_e427ab85.mp3'
   ),
-  orderChimeWav: path.join(AISTUDIO_DIR, 'mixkit-positive-notification-951_651080b1.wav'),
-  studioBg: path.join(AISTUDIO_DIR, '512158242_1797581934842311_b6a24b88.jpg'),
-  hostAvatar: path.join(AISTUDIO_DIR, '608514190_1797578415983260_080322a7.png'),
-  pointerHand: path.join(AISTUDIO_DIR, '317211229_1797578418344337_f4581a85.png'),
-  swipeHand: path.join(AISTUDIO_DIR, '828573864_1797581932105436_738b5445.png'),
-  codShield: path.join(AISTUDIO_DIR, '357071606_1797578423915693_34a7406d.png'),
-  dhakaFrame: path.join(AISTUDIO_DIR, '859563153_1797578421201774_58544537.png'),
-  parcelBox: path.join(AISTUDIO_DIR, '344195183_1797581934034741_b769b16c.png')
+  orderChimeAudio: path.resolve(process.cwd(), 'public/assets/audio/order-placed.mp3'),
+  studioBg: path.join(STUDIO_ASSETS_DIR, 'studio_bg.jpg'),
+  hostAvatar: path.join(STUDIO_ASSETS_DIR, 'host_avatar.png'),
+  pointerHand: path.join(STUDIO_ASSETS_DIR, 'pointer_hand.png'),
+  swipeHand: path.join(STUDIO_ASSETS_DIR, 'swipe_hand.png'),
+  codShield: path.join(STUDIO_ASSETS_DIR, 'cod_shield.png'),
+  parcelBox: path.join(STUDIO_ASSETS_DIR, 'parcel_box.png')
 } as const;
 
 export const VIDEO_W = 1920;
@@ -35,8 +35,8 @@ export const VIDEO_H = 1080;
 export const VIDEO_FPS = 60;
 export const LEAD_IN_SEC = 0.25;
 export const OUTRO_HOLD_SEC = 1.4;
-export const AUDIO_DUR_SEC = 264.202;
-export const TOTAL_VIDEO_DUR_SEC = Number((LEAD_IN_SEC + AUDIO_DUR_SEC + OUTRO_HOLD_SEC).toFixed(3)); // 265.852s
+export const AUDIO_DUR_SEC = 147.722;
+export const TOTAL_VIDEO_DUR_SEC = Number((LEAD_IN_SEC + AUDIO_DUR_SEC + OUTRO_HOLD_SEC).toFixed(3)); // 149.372s
 export const XFADE_SEC = 0.4;
 
 export interface BeatTiming {
@@ -57,7 +57,7 @@ export interface SceneSpecV5 {
   summary: string;
   /** Journey progress stage 0..4 (Welcome, Browse, Inspect, Order, Track) */
   stageIndex: number;
-  layout: 'split' | 'mobile_spotlight';
+  layout: 'split' | 'mobile_spotlight' | 'manager_spotlight';
   /** Global timeline start (excluding prior xfade overlap) */
   startSec: number;
   /** Global timeline end (excluding next xfade overlap) */
@@ -71,175 +71,142 @@ const t = (audioSec: number) => Number((LEAD_IN_SEC + audioSec).toFixed(3));
 
 export const SCENES_V5: SceneSpecV5[] = [
   {
-    id: '01_welcome_homepage',
-    chapterId: 'welcome-homepage',
+    id: '01_homepage_login_register',
+    chapterId: 'homepage-login-register',
     chapterIndex: '01',
-    title: 'Welcome & Live Homepage',
-    titleNe: 'स्वागत र लाइभ होमपेज',
-    summary: 'Host welcome, festive hanging banners, live seasonal atmosphere, horizontal featured swipe, and full catalog preview.',
+    title: 'Homepage, Sign In & Register',
+    titleNe: 'होमपेज, लगइन र नयाँ खाता',
+    summary: 'Browse fresh arrivals on the live homepage, sign in instantly with Mobile/Email & 4-digit PIN, or create a new Nepal account.',
     stageIndex: 0,
     layout: 'split',
     startSec: 0,
-    endSec: t(30.06), // 30.31s
+    endSec: t(22.73), // 22.98s
     beats: [
-      { id: 's1_b1_host_intro', startSec: 0, endSec: t(4.56), label: 'Host Welcome' },
-      { id: 's1_b2_overview', startSec: t(4.56), endSec: t(15.72), label: 'Live Homepage & Effects' },
-      { id: 's1_b3_swipe_scroll', startSec: t(15.72), endSec: t(30.06), label: 'Featured Swipe & Catalog' }
+      { id: '01_b1_homepage', startSec: 0, endSec: t(7.69), label: 'Welcome, Fresh Arrivals & Sign In' },
+      { id: '01_b2_signin', startSec: t(7.69), endSec: t(13.94), label: 'Returning Sign In (Mobile/Email + 4-Digit PIN)' },
+      { id: '01_b3_register', startSec: t(13.94), endSec: t(22.73), label: 'Create Account (Nepal Address) & Back Button' }
     ]
   },
   {
-    id: '02_info_signin_register',
-    chapterId: 'info-signin-register',
+    id: '02_storefront_search_grid',
+    chapterId: 'storefront-search-grid',
     chapterIndex: '02',
-    title: 'Store Info, Sign In & Register',
-    titleNe: 'पसलको जानकारी, साइन इन र नयाँ खाता',
-    summary: 'Explore Kathmandu store info, 77-district COD delivery, size exchange policy, Sign In with PIN, and Create Account.',
-    stageIndex: 0,
-    layout: 'mobile_spotlight',
-    startSec: t(30.06), // 30.31s
-    endSec: t(69.44),   // 69.69s
-    spotlightCards: [
-      {
-        tag: 'STEP 1 · STORE INFO',
-        title: 'Kathmandu Shop & 77-District COD',
-        subtitle: 'Tap Info anytime for location, delivery, exchange policy & this guide',
-        showFromRelSec: 1.0
-      },
-      {
-        tag: 'STEP 2 · QUICK SIGN IN',
-        title: 'Mobile / Email + 4-Digit PIN',
-        subtitle: 'Returning customers sign in instantly without OTP delays',
-        showFromRelSec: 15.8
-      },
-      {
-        tag: 'STEP 3 · NEW ACCOUNT',
-        title: 'Save Nepal Address Once',
-        subtitle: 'District, Municipality, Ward & Tole saved for 1-tap future orders',
-        showFromRelSec: 26.4
-      }
-    ],
-    beats: [
-      { id: 's2_b1_open_info', startSec: t(30.06), endSec: t(35.97), label: 'Info Button' },
-      { id: 's2_b2_info_tour', startSec: t(35.97), endSec: t(45.64), label: 'Address & 77-District COD' },
-      { id: 's2_b3_open_signin', startSec: t(45.64), endSec: t(49.57), label: 'Tap Sign In' },
-      { id: 's2_b4_pin_login', startSec: t(49.57), endSec: t(56.24), label: 'Mobile & 4-Digit PIN' },
-      { id: 's2_b5_create_acct', startSec: t(56.24), endSec: t(69.44), label: 'Create Account & Address' }
-    ]
-  },
-  {
-    id: '03_storefront_search_filters',
-    chapterId: 'storefront-search-filters',
-    chapterIndex: '03',
-    title: 'Toolbar, Search, Categories & Filters',
-    titleNe: 'टुलबार, सर्च, क्याटेगोरी र फिल्टर',
-    summary: 'Header shortcuts, 1–4 column grid switcher, mobile Pull-to-Refresh, text/voice/photo search, categories, live sales & filters.',
+    title: 'Storefront, Search, Filters & Grid',
+    titleNe: 'स्टोरफ्रन्ट, खोज, फिल्टर र ग्रिड',
+    summary: 'Use top header shortcuts, switch 1–4 column grids in one tap, search by text, voice, or photo, swipe categories, and apply Filters.',
     stageIndex: 1,
     layout: 'split',
-    startSec: t(69.44), // 69.69s
-    endSec: t(108.70),  // 108.95s
+    startSec: t(22.73), // 22.98s
+    endSec: t(44.59),   // 44.84s
     beats: [
-      { id: 's3_b1_toolbar_grid_ptr', startSec: t(69.44), endSec: t(84.96), label: 'Toolbar, 1–4 Grid & Pull-to-Refresh' },
-      { id: 's3_b2_search_voice_photo', startSec: t(84.96), endSec: t(96.55), label: 'Text, Voice & Photo Search' },
-      { id: 's3_b3_cats_sale_filters', startSec: t(96.55), endSec: t(108.70), label: 'Categories, Sale & Filters' }
+      { id: '02_b1_header_grid', startSec: t(22.73), endSec: t(31.22), label: 'Header Icons & 1–4 Column Grid Switch' },
+      { id: '02_b2_search_voice', startSec: t(31.22), endSec: t(38.31), label: 'Text, Voice & Photo Search' },
+      { id: '02_b3_categories_filters', startSec: t(38.31), endSec: t(44.59), label: 'Category Swipe & Price/Size/Sale Filters' }
     ]
   },
   {
-    id: '04_fullview_zoom_related',
-    chapterId: 'fullview-zoom-related',
-    chapterIndex: '04',
-    title: 'Full View, Zoom, Size Guide & Related',
-    titleNe: 'फुल भ्यु, जुम, साइज गाइड र रिलेटेड',
-    summary: 'Single, group & combo cards, press-and-hold Full View, fabric zoom, Size & Fit Guide, Favourites heart, and Related auto-scroll.',
+    id: '03_product_zoom_wishlist_back',
+    chapterId: 'product-zoom-wishlist-back',
+    chapterIndex: '03',
+    title: 'Full View, Zoom, Wishlist & Back',
+    titleNe: 'फुल भ्यु, जुम, मनपर्ने र ब्याक बटन',
+    summary: 'Open Full View for multi-angle photos, zoom fabric up close, read Size & Fit Guide and reviews, save with Heart, and tap Back.',
     stageIndex: 2,
     layout: 'split',
-    startSec: t(108.70), // 108.95s
-    endSec: t(158.78),   // 159.03s
+    startSec: t(44.59), // 44.84s
+    endSec: t(62.92),   // 63.17s
     beats: [
-      { id: 's4_b1_catalog_types', startSec: t(108.70), endSec: t(115.20), label: 'Single, Group & Combo Cards' },
-      { id: 's4_b2_hold_open', startSec: t(115.20), endSec: t(122.17), label: 'Tap or Hold for Full View' },
-      { id: 's4_b3_angles', startSec: t(122.17), endSec: t(125.31), label: 'Multi-Angle Photos' },
-      { id: 's4_b4_zoom', startSec: t(125.31), endSec: t(129.87), label: 'Zoom In Fabric & Stitching' },
-      { id: 's4_b5_stock_code', startSec: t(129.87), endSec: t(132.47), label: 'Live Stock & Product Code' },
-      { id: 's4_b6_size_reviews', startSec: t(132.47), endSec: t(139.81), label: 'Size & Fit Guide + Reviews' },
-      { id: 's4_b7_fav_share', startSec: t(139.81), endSec: t(146.19), label: 'Favourites Heart & Share' },
-      { id: 's4_b8_scroll_related', startSec: t(146.19), endSec: t(150.25), label: 'Related Products Row' },
-      { id: 's4_b9_click_related', startSec: t(150.25), endSec: t(155.22), label: 'Tap Related → Auto-Scroll Top' },
-      { id: 's4_b10_back', startSec: t(155.22), endSec: t(158.78), label: 'Back to Storefront' }
+      { id: '03_b1_fullview', startSec: t(44.59), endSec: t(50.10), label: 'Full View Multi-Angle Gallery' },
+      { id: '03_b2_zoom_size', startSec: t(50.10), endSec: t(56.10), label: 'Fabric Zoom, Size Guide & Reviews' },
+      { id: '03_b3_wishlist_back', startSec: t(56.10), endSec: t(62.92), label: 'Favourites Heart & Back to Store' }
     ]
   },
   {
-    id: '05_checkout_confirm_order',
-    chapterId: 'checkout-confirm-order',
-    chapterIndex: '05',
-    title: 'Checkout, Promo Code & Confirm Order',
-    titleNe: 'अर्डर, प्रोमो कोड र कन्फर्म अर्डर',
-    summary: 'Select size & stock-verified quantity, apply WELCOME10 promo, verify saved address & GPS pin, and confirm Cash on Delivery.',
+    id: '04_customer_places_order',
+    chapterId: 'customer-places-order',
+    chapterIndex: '04',
+    title: 'Live Order, Promo & COD Confirm',
+    titleNe: 'लाइभ अर्डर, प्रोमो कोड र कन्फर्म',
+    summary: 'Pick your size and stock-verified quantity, apply promo code WELCOME10, verify your Nepal address & total, and confirm Order #209.',
     stageIndex: 3,
     layout: 'mobile_spotlight',
-    startSec: t(158.78), // 159.03s
-    endSec: t(202.62),   // 202.87s
+    startSec: t(62.92), // 63.17s
+    endSec: t(82.76),   // 83.01s
     spotlightCards: [
       {
         tag: 'STEP 1 · SIZE & STOCK',
-        title: 'Live Stock-Verified Quantity',
-        subtitle: 'Pick your exact size and quantity synced with live inventory',
-        showFromRelSec: 2.0
+        title: 'Pick Size & Stock-Verified Qty',
+        subtitle: 'Select your exact size with live inventory verification',
+        showFromRelSec: 1.0
       },
       {
         tag: 'STEP 2 · INSTANT SAVINGS',
-        title: 'Promo Code WELCOME10 + Sales',
-        subtitle: 'Coupons and active store/category discounts apply automatically',
-        showFromRelSec: 10.2
+        title: 'Apply Promo Code WELCOME10',
+        subtitle: 'Unlock instant coupon discount & verify saved Nepal address',
+        showFromRelSec: 6.5
       },
       {
         tag: 'STEP 3 · ZERO ADVANCE PAY',
-        title: 'Cash on Delivery + Order Token',
-        subtitle: 'Verify address & optional GPS pin — pay cash only on arrival',
-        showFromRelSec: 23.0
+        title: 'Confirm COD · Order #209 Ready',
+        subtitle: 'Instant Cash on Delivery order lands straight in your Bag',
+        showFromRelSec: 13.4
       }
     ],
     beats: [
-      { id: 's5_b1_open_order', startSec: t(158.78), endSec: t(164.20), label: 'Tap Order Button' },
-      { id: 's5_b2_size_qty', startSec: t(164.20), endSec: t(168.51), label: 'Select Size & Quantity' },
-      { id: 's5_b3_promo_apply', startSec: t(168.51), endSec: t(180.42), label: 'Apply Promo WELCOME10' },
-      { id: 's5_b4_addr_pin', startSec: t(180.42), endSec: t(190.28), label: 'Saved Address & Location Pin' },
-      { id: 's5_b5_confirm_cod', startSec: t(190.28), endSec: t(202.62), label: 'COD Total & Confirm Order' }
+      { id: '04_b1_open_order', startSec: t(62.92), endSec: t(69.50), label: 'Tap Order, Pick Size & Quantity' },
+      { id: '04_b2_promo_address', startSec: t(69.50), endSec: t(76.40), label: 'Apply WELCOME10 & Check Address/Total' },
+      { id: '04_b3_confirm_order', startSec: t(76.40), endSec: t(82.76), label: 'Confirm Order #209 (Cash on Delivery)' }
     ]
   },
   {
-    id: '06_tracking_chat_ai',
-    chapterId: 'tracking-chat-ai',
+    id: '05_manager_confirms_order',
+    chapterId: 'manager-confirms-order',
+    chapterIndex: '05',
+    title: 'Manager Views & Confirms Order #209',
+    titleNe: 'म्यानेजरले अर्डर हेर्ने र कन्फर्म गर्ने',
+    summary: 'Live Manager Orders Hub view: Order #209 arrives instantly, manager verifies item, size & delivery address, and taps Accept.',
+    stageIndex: 3,
+    layout: 'manager_spotlight',
+    startSec: t(82.76),  // 83.01s
+    endSec: t(101.16),   // 101.41s
+    beats: [
+      { id: '05_b1_manager_inbox', startSec: t(82.76), endSec: t(89.77), label: 'Order #209 Arrives Live in Orders Hub' },
+      { id: '05_b2_manager_inspect', startSec: t(89.77), endSec: t(95.30), label: 'Manager Verifies Item, Size & Address' },
+      { id: '05_b3_manager_accept', startSec: t(95.30), endSec: t(101.16), label: 'Accept Order & Send Live Customer Update' }
+    ]
+  },
+  {
+    id: '06_bag_tracking_chat_ai',
+    chapterId: 'bag-tracking-chat-ai',
     chapterIndex: '06',
-    title: 'Orders Bag, Message Box & Ask AI',
-    titleNe: 'अर्डर्स ब्याग, म्यासेज बक्स र आस्क एआई',
-    summary: 'Track live parcel stages in Orders Bag, cancel or rate orders, chat directly with Manager/Owner, and use or swipe-hide Ask AI.',
+    title: 'Live Tracking, Message Box & Ask AI',
+    titleNe: 'लाइभ ट्र्याकिङ, म्यासेज बक्स र एआई',
+    summary: 'See Order #209 live as Accepted in Orders Bag, rate delivered orders, chat directly in Message Box, and use or swipe-hide Ask AI.',
     stageIndex: 4,
     layout: 'split',
-    startSec: t(202.62), // 202.87s
-    endSec: t(242.64),   // 242.89s
+    startSec: t(101.16), // 101.41s
+    endSec: t(124.33),   // 124.58s
     beats: [
-      { id: 's6_b1_orders_bag', startSec: t(202.62), endSec: t(213.49), label: 'Live Parcel Status Steps' },
-      { id: 's6_b2_cancel_rate', startSec: t(213.49), endSec: t(222.80), label: 'Cancel, Rider Pin & Star Review' },
-      { id: 's6_b3_message_box', startSec: t(222.80), endSec: t(230.15), label: 'Direct Manager & Owner Chat' },
-      { id: 's6_b4_ask_ai', startSec: t(230.15), endSec: t(236.85), label: 'Bilingual Ask AI Assistant' },
-      { id: 's6_b5_swipe_hide_ai', startSec: t(236.85), endSec: t(242.64), label: 'Swipe Ask AI Sideways to Hide' }
+      { id: '06_b1_bag_live_status', startSec: t(101.16), endSec: t(109.29), label: 'Bag Shows #209 Accepted + Star Reviews' },
+      { id: '06_b2_message_box', startSec: t(109.29), endSec: t(116.34), label: 'Blue Message Box Direct Live Chat' },
+      { id: '06_b3_chatbot_swipe', startSec: t(116.34), endSec: t(124.33), label: 'Bilingual Ask AI & Swipe Right to Hide' }
     ]
   },
   {
-    id: '07_profile_menu_outro',
-    chapterId: 'profile-menu-outro',
+    id: '07_account_menu_theme',
+    chapterId: 'account-menu-theme',
     chapterIndex: '07',
-    title: 'Profile, Slide Menu & Happy Shopping',
-    titleNe: 'प्रोफाइल, स्लाइड मेनु र डार्क मोड',
-    summary: 'Crop profile photo, edit address & PIN security, explore Slide Menu Favourites, Policies, Report a Problem, Dark/Light Mode & App Install.',
+    title: 'Account, Slide Menu & Dark Mode',
+    titleNe: 'एकाउन्ट, स्लाइड मेनु र डार्क मोड',
+    summary: 'Manage profile, edit address & PIN security, explore Slide Menu Favourites, Policies & Report a Problem, and toggle Dark/Light mode.',
     stageIndex: 4,
     layout: 'split',
-    startSec: t(242.64),        // 242.89s
-    endSec: TOTAL_VIDEO_DUR_SEC, // 265.852s
+    startSec: t(124.33), // 124.58s
+    endSec: TOTAL_VIDEO_DUR_SEC, // 149.372s
     beats: [
-      { id: 's7_b1_profile', startSec: t(242.64), endSec: t(251.27), label: 'Profile Photo, Address & PIN' },
-      { id: 's7_b2_slide_menu', startSec: t(251.27), endSec: t(261.93), label: 'Slide Menu, Dark Mode & Install' },
-      { id: 's7_b3_outro', startSec: t(261.93), endSec: TOTAL_VIDEO_DUR_SEC, label: 'Happy Shopping Outro' }
+      { id: '07_b1_account_section', startSec: t(124.33), endSec: t(132.12), label: 'Account Profile, Edit Address & PIN Security' },
+      { id: '07_b2_slide_menu', startSec: t(132.12), endSec: t(140.20), label: 'Slide Menu: Favourites, Policies & Report' },
+      { id: '07_b3_theme_exit', startSec: t(140.20), endSec: TOTAL_VIDEO_DUR_SEC, label: 'Dark/Light Mode, App Install & Outro' }
     ]
   }
 ];

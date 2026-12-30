@@ -175,10 +175,19 @@ export function registerChatMessageRoutes(app: any, deps: ChatMessageRoutesDeps)
     if (!session) return res.status(401).json({ ok: false, error: 'Please sign in first.' });
 
     const isStaff = session.role === 'service' || session.role === 'owner';
+    if (!isStaff && session.role !== 'customer') {
+      return res.status(403).json({ ok: false, error: 'Direct messaging is only available to customers and store managers.' });
+    }
     const targetCustNum = isStaff
       ? String(req.body?.customerNumber || '').trim()
       : String(session.customerNumber || '').trim();
     if (!targetCustNum) return res.status(400).json({ ok: false, error: 'Customer number is required.' });
+    if (!isStaff) {
+      const acct = lookupCustomerByNumber(targetCustNum);
+      if (acct && !acct.loginPinHash) {
+        return res.status(403).json({ ok: false, code: 'pin_setup_required', error: 'Please set your 6-digit login PIN first.' });
+      }
+    }
 
     const staffRole = session.role === 'owner' ? 'owner' : 'manager';
     const targetChannel = isStaff ? staffRole : normalizeDirectChatChannel(req.body?.channel);

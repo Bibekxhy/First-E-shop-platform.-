@@ -179,13 +179,22 @@ export const OwnerReportsButton: React.FC = () => {
     } catch { setErr('No internet. Could not load the reports.'); }
   };
   useEffect(() => { void load(); const t = window.setInterval(load, 60000); return () => window.clearInterval(t); }, []);
-  const unread = list.filter((x) => new Date(x.createdAt).getTime() > seen).length;
-  const show = () => { setOpen(true); void load(); };
+  const unread = list.filter((x) => {
+    const ts = new Date(x.createdAt).getTime();
+    return Number.isFinite(ts) && ts > seen;
+  }).length;
+  const markSeenNow = (items: Report[]) => {
+    const maxTs = items.reduce((m, x) => {
+      const ts = new Date(x.createdAt).getTime();
+      return Number.isFinite(ts) && ts > m ? ts : m;
+    }, Date.now());
+    try { localStorage.setItem(SEEN, String(maxTs)); } catch { /* ignore */ }
+    setSeen(maxTs);
+  };
+  const show = () => { setOpen(true); markSeenNow(list); void load(); };
   const close = () => {
     setOpen(false);
-    const newest = list[0] ? new Date(list[0].createdAt).getTime() : Date.now();
-    try { localStorage.setItem(SEEN, String(newest)); } catch { /* ignore */ }
-    setSeen(newest);
+    markSeenNow(list);
   };
   const sheet = useSheetSwipeGesture({ onClose: close, isOpen: open });
   return (

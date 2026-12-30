@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   Copy,
@@ -12,6 +13,7 @@ import {
   ChevronDown
 } from 'lucide-react';
 import { copyText } from '../utils/clipboard';
+import { useHeaderToastOffset, useTopBannerBusy } from '../hooks/useHeaderToastOffset';
 import {
   type CraftToastItem,
   dismissCraftToast,
@@ -616,14 +618,14 @@ const CraftToastRow: React.FC<{
     window.setTimeout(() => onDismiss(toast.id), 170);
   };
 
-  const toneStyles =
+  const iconTileCls =
     toast.tone === 'success'
-      ? 'bg-emerald-950/95 text-emerald-50 border-emerald-500/40'
+      ? 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400'
       : toast.tone === 'error'
-      ? 'bg-rose-950/95 text-rose-50 border-rose-500/40'
+      ? 'bg-rose-50 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400'
       : toast.tone === 'warning'
-      ? 'bg-amber-950/95 text-amber-50 border-amber-500/40'
-      : 'bg-slate-900/95 text-slate-50 border-slate-700/80';
+      ? 'bg-amber-50 dark:bg-amber-950/70 text-amber-600 dark:text-amber-400'
+      : 'bg-sky-50 dark:bg-sky-950/70 text-sky-600 dark:text-sky-400';
 
   const Icon =
     toast.tone === 'success'
@@ -633,15 +635,6 @@ const CraftToastRow: React.FC<{
       : toast.tone === 'warning'
       ? AlertTriangle
       : Info;
-
-  const iconColor =
-    toast.tone === 'success'
-      ? 'text-emerald-400'
-      : toast.tone === 'error'
-      ? 'text-rose-400'
-      : toast.tone === 'warning'
-      ? 'text-amber-400'
-      : 'text-sky-400';
 
   const depthScale = Math.max(0.92, 1 - index * 0.03);
   const depthOpacity = Math.max(0.75, 1 - index * 0.12);
@@ -680,24 +673,33 @@ const CraftToastRow: React.FC<{
         opacity: dragging ? Math.max(0.25, 1 - Math.abs(dragX) / 180) : depthOpacity,
         transition: dragging ? 'none' : 'transform 200ms cubic-bezier(0.16, 1, 0.3, 1), opacity 200ms ease'
       }}
-      className={`pointer-events-auto touch-pan-y select-none w-full max-w-sm rounded-2xl border px-3.5 py-2.5 shadow-xl backdrop-blur-md flex items-center gap-2.5 ${toneStyles} ${
+      className={`pointer-events-auto touch-pan-y select-none w-full sm:w-auto sm:min-w-[280px] max-w-sm rounded-2xl border border-slate-200/90 dark:border-slate-700/80 bg-white/95 dark:bg-slate-900/95 text-slate-900 dark:text-slate-100 px-3 py-2.5 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.24)] dark:shadow-[0_18px_40px_-10px_rgba(0,0,0,0.65)] backdrop-blur-md flex items-center gap-2.5 ${
         exiting ? 'np-toast-dissolve-out' : 'np-toast-stack-item'
       }`}
     >
-      <Icon size={16} className={`shrink-0 ${iconColor}`} />
+      <div
+        aria-hidden="true"
+        className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${iconTileCls}`}
+      >
+        <Icon size={16} strokeWidth={2.2} />
+      </div>
       <div className="min-w-0 flex-1">
-        <div className="text-xs font-bold leading-snug truncate">{toast.title}</div>
+        <div className="text-xs font-semibold text-slate-900 dark:text-white leading-snug truncate">
+          {toast.title}
+        </div>
         {toast.message && (
-          <div className="text-[11px] opacity-80 leading-snug truncate">{toast.message}</div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug truncate mt-0.5">
+            {toast.message}
+          </div>
         )}
       </div>
       <button
         type="button"
         onClick={dismissNow}
         aria-label="Dismiss notification"
-        className="w-6 h-6 rounded-lg hover:bg-white/10 flex items-center justify-center opacity-70 hover:opacity-100 cursor-pointer shrink-0 transition-opacity"
+        className="min-w-7 min-h-7 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
       >
-        <X size={13} />
+        <X size={14} />
       </button>
     </div>
   );
@@ -705,21 +707,25 @@ const CraftToastRow: React.FC<{
 
 export const CraftToastHost: React.FC = () => {
   const [toasts, setToasts] = useState<CraftToastItem[]>([]);
+  const topBusy = useTopBannerBusy();
+  const headerTopPx = useHeaderToastOffset(toasts.length > 0);
 
   useEffect(() => subscribeCraftToasts(setToasts), []);
 
-  if (toasts.length === 0) return null;
+  if (toasts.length === 0 || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div
       data-testid="craft-toast-host"
       aria-live="polite"
-      className="pointer-events-none fixed top-16 right-3 sm:right-5 z-[110] flex flex-col items-end gap-2 max-w-[calc(100vw-24px)]"
+      style={{ top: `${topBusy ? headerTopPx + 104 : headerTopPx}px` }}
+      className="pointer-events-none fixed inset-x-3 sm:inset-x-auto sm:right-5 z-[110] flex flex-col items-center sm:items-end gap-2 sm:max-w-sm"
     >
       {toasts.map((t, idx) => (
         <CraftToastRow key={t.id} toast={t} index={idx} onDismiss={dismissCraftToast} />
       ))}
-    </div>
+    </div>,
+    document.body
   );
 };
 
@@ -729,21 +735,25 @@ export const PullToRefreshIndicator: React.FC<{
   pullProgress: number;
   isRefreshing: boolean;
 }> = ({ pullOffset, pullProgress, isRefreshing }) => {
-  if (pullOffset <= 2 && !isRefreshing) return null;
+  const isVisible = pullOffset > 2 || isRefreshing;
+  const headerTopPx = useHeaderToastOffset(isVisible, 4);
+
+  if (!isVisible || typeof document === 'undefined') return null;
 
   const circumference = 2 * Math.PI * 10;
   const dashOffset = circumference * (1 - Math.min(1, pullProgress));
-  const y = Math.min(64, Math.max(8, pullOffset - 12));
+  const y = Math.min(56, Math.max(4, pullOffset - 10));
 
-  return (
+  return createPortal(
     <div
       data-testid="pull-to-refresh-indicator"
       aria-live="polite"
       style={{
+        top: `${headerTopPx}px`,
         transform: `translate3d(-50%, ${y}px, 0) scale(${0.72 + Math.min(0.28, pullProgress * 0.28)})`,
         opacity: isRefreshing ? 1 : Math.min(1, pullProgress * 1.25)
       }}
-      className="pointer-events-none fixed top-14 left-1/2 z-[65] w-9 h-9 rounded-full bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 shadow-lg flex items-center justify-center transition-transform duration-150"
+      className="pointer-events-none fixed left-1/2 z-[65] w-9 h-9 rounded-full bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 shadow-lg flex items-center justify-center transition-transform duration-150"
     >
       {isRefreshing ? (
         <RefreshCw size={16} className="text-emerald-600 dark:text-emerald-400 np-ptr-spin" />
@@ -774,6 +784,7 @@ export const PullToRefreshIndicator: React.FC<{
           />
         </svg>
       )}
-    </div>
+    </div>,
+    document.body
   );
 };

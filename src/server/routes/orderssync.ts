@@ -761,6 +761,26 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
   // Order creation & updates
   registerPayments(app, { // [payments]
     getSession: (req) => getSessionFromRequest(req) as any, // [payments]
+    guardCustomerSession: (req, res) => { // [payments]
+      if (rejectIfBlacklistedSession(req as any, res as any)) return true;
+      const s = getSessionFromRequest(req as any);
+      if (s?.role === 'customer') {
+        if (!s.customerNumber) {
+          res.status(401).json({ ok: false, error: 'Please sign in with your customer account.' });
+          return true;
+        }
+        const acct = lookupCustomerByNumber(String(s.customerNumber));
+        if (!acct) {
+          res.status(401).json({ ok: false, error: 'Customer account not found. Please sign in again.' });
+          return true;
+        }
+        if (!acct.loginPinHash) {
+          res.status(403).json({ ok: false, code: 'pin_setup_required', error: 'Please set your 6-digit login PIN first.' });
+          return true;
+        }
+      }
+      return false;
+    }, // [payments]
     orders: () => shared.orders as any[], // [payments]
     commit: async (changedOrders?: any[], isSettledPaid?: boolean) => { // [payments]
       shared.ov++;
@@ -881,6 +901,7 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
     const packingEvents: any[] = [];
     const transitionEvents: { order: any; transition: 'out_for_delivery' | 'completed'; wasAccepted?: boolean }[] = [];
     const refused: Array<{ id: string; message: string }> = [];
+    let forbiddenAttempts = 0;
     const syncedOrders: any[] = [];
     const pendingCreates: Array<{ order: any; acctKeys: string[]; requestedId: string }> = [];
     const pendingEdits: Array<{ cur: any; updated: any; cancelNow: boolean; releasePromo: boolean; stockBackup?: Map<string, any>; lowStockBackup?: Record<string, number> | null }> = [];
@@ -948,11 +969,22 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
       // Customer permissions: can only create or cancel their OWN orders
       if (session.role === 'customer') {
         if (o.customerNumber !== session.customerNumber) {
+          forbiddenAttempts++;
+          refused.push({ id: String(o.id), message: 'You can only manage orders belonging to your own account.' });
           continue;
         }
         if (idx !== -1) {
           const cur = shared.orders[idx];
-          if (cur.customerNumber !== session.customerNumber) continue;
+          if (cur.customerNumber !== session.customerNumber) {
+            forbiddenAttempts++;
+            refused.push({ id: String(o.id), message: 'You can only manage orders belonging to your own account.' });
+            continue;
+          }
+          if (o.status !== undefined && o.status !== 'pending' && o.status !== 'cancelled') {
+            forbiddenAttempts++;
+            refused.push({ id: String(o.id), message: 'Customers can only edit items or cancel their own pending orders.' });
+            continue;
+          }
           if (cur.status !== 'pending') {
             // Say why, so the phone can tell the customer instead of the order silently coming back
             if (!(o.status === 'cancelled' && cur.status === 'cancelled')) {
@@ -1045,7 +1077,7 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
             totalPrice: Math.max(0, nextSubtotal - nextPromoDiscount),
             status: cancelNow ? 'cancelled' : 'pending',
             pin: cleanPin(o.pin) ?? cur.pin,
-            cancelledAt: cancelNow ? o.cancelledAt || nowIso : cur.cancelledAt,
+            cancelledAt: cancelNow ? nowIso : cur.cancelledAt,
             updatedAt: nowIso
           };
           const editStockBackup = new Map<string, any>();
@@ -1194,7 +1226,7 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
             ...(typeof o.municipality === 'string' ? { municipality: o.municipality.slice(0, 80) } : {}),
             ...(typeof o.wardNo === 'string' || typeof o.wardNo === 'number' ? { wardNo: String(o.wardNo).slice(0, 20) } : {}),
             ...(typeof o.place === 'string' ? { place: o.place.slice(0, 200) } : {}),
-            createdAt: typeof o.createdAt === 'string' && !Number.isNaN(Date.parse(o.createdAt)) ? o.createdAt.slice(0, 40) : nowIso,
+            createdAt: nowIso,
             orderToken: tk.orderToken,
             items: tk.items,
             ...promoFields,
@@ -1636,13 +1668,34 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
     }
     // a delivered order's sale is saved to the sales record at once, so Total Sales stays right when the manager's list drops it after 24 hours
     let saleSaved = false;
-    for (const o of shared.orders) if (o.status === 'completed' && addSale(shared.salesLedger, o, categoryOfProduct, shared.settings?.salesResetAt)) saleSaved = true;
+    let catMap: Map<string, string> | null = null;
+    const fastCategoryOf = (pid: string): string => {
+      if (!catMap) {
+        catMap = new Map<string, string>();
+        for (const g of shared.groups || []) {
+          const cat = String((g as any)?.category || '');
+          for (const it of (g as any)?.items || []) {
+            if (it?.id) catMap.set(String(it.id), cat);
+          }
+        }
+      }
+      return catMap.get(pid) || categoryOfProduct(pid);
+    };
+    for (const o of shared.orders) if (o.status === 'completed' && addSale(shared.salesLedger, o, fastCategoryOf, shared.settings?.salesResetAt)) saleSaved = true;
     if (dropReturnedSales(shared.salesLedger, shared.orders)) saleSaved = true;
     if (saleSaved) {
       persistShared();
       if (isSupabaseConfigured()) {
         enqueueSupabaseWrite('sales_ledger_and_purge', () => syncSalesLedgerAndPurgeOrdersInSupabase(shared.salesLedger, [], shared.ov), { label: 'salesLedgerOnComplete' });
       }
+    }
+    if (!changed && forbiddenAttempts > 0 && syncedOrders.length === 0) {
+      return res.status(403).json({
+        ok: false,
+        error: refused[0]?.message || 'Forbidden order action.',
+        ov: shared.ov,
+        refused
+      });
     }
     return res.json({
       ok: true,

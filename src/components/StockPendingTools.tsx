@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { MoreVertical, PackageCheck, ListChecks, X, Loader2, CheckSquare, Square } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import type { CustomerOrder } from '../types/store';
+import { useHeaderToastOffset } from '../hooks/useHeaderToastOffset';
 
 type Ask = { kind: 'product'; id: string; name: string; count: number } | { kind: 'all' } | { kind: 'chosen'; ids: string[] };
 
@@ -18,6 +19,7 @@ export const StockPendingTools: React.FC<{ waiting: CustomerOrder[]; onNote: (t:
   const [ask, setAsk] = useState<Ask | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const stickyBarTopPx = useHeaderToastOffset(selecting, 8);
 
   const products = useMemo(() => {
     const m = new Map<string, { id: string; name: string; code: string; count: number }>();
@@ -66,7 +68,10 @@ export const StockPendingTools: React.FC<{ waiting: CustomerOrder[]; onNote: (t:
 
       {selecting && (
         <>
-          <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-sm">
+          <div
+            style={{ top: `${stickyBarTopPx}px` }}
+            className="sticky z-20 flex flex-wrap items-center gap-2 p-2 rounded-xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-700 shadow-sm"
+          >
             <button type="button" onClick={() => setPicked(allPicked ? new Set() : new Set(waiting.map((o) => o.id)))} data-testid="select-all"
               className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer">
               {allPicked ? <CheckSquare size={15} /> : <Square size={15} />} Select all

@@ -48,12 +48,12 @@ export const CUSTOMER_GUIDE_VIDEO: GuideVideoMeta = {
   variant: 'customer',
   title: `How to Shop on ${SHOP.appName}`,
   titleNe: 'सपिङ गर्ने पूर्ण तरिका (गाइड भिडियो)',
-  subtitle: 'Complete 1080p 60fps live Computer + Mobile customer guide in natural Nepali covering homepage, sign-in, search, full view zoom, checkout, tracking & AI assistant',
-  videoUrl: '/guide/customer-guide.mp4?v=6',
-  posterUrl: '/guide/customer-guide-poster.jpg?v=5',
+  subtitle: 'Complete live Computer + Mobile customer guide in natural Nepali covering homepage, sign-in, search, full view zoom, checkout, tracking & AI assistant',
+  videoUrl: '/guide/customer-guide.mp4?v=8',
+  posterUrl: '/guide/customer-guide-poster.jpg?v=8',
   downloadFilename: 'trend-ware-nepal-customer-guide.mp4',
   durationSeconds: 266,
-  updatedLabel: '1080p 60fps Live Guide',
+  updatedLabel: 'Live Store Guide',
   narrationLanguage: 'नेपाली अडियो',
   captions: [],
   chapters: [
@@ -122,8 +122,8 @@ export const OWNER_GUIDE_VIDEO: GuideVideoMeta = {
   title: `${SHOP.appName} Owner Hub Guide`,
   titleNe: 'ओनर हब पूर्ण गाइड भिडियो',
   subtitle: 'Live split-screen Owner Hub walkthrough: Computer controls on left, live Mobile storefront on right',
-  videoUrl: '/guide/owner-guide.mp4',
-  posterUrl: '/guide/owner-guide-poster.jpg',
+  videoUrl: '/guide/owner-guide.mp4?v=2',
+  posterUrl: '/guide/owner-guide-poster.jpg?v=2',
   downloadFilename: 'trend-ware-nepal-owner-guide.mp4',
   durationSeconds: 215,
   updatedLabel: 'Live Computer + Mobile',
@@ -212,3 +212,33 @@ export const OWNER_GUIDE_VIDEO: GuideVideoMeta = {
     }
   ]
 };
+
+const PLACEHOLDER_URL_RE = /(?:example\.com|placeholder|dummy|sample|TODO|REPLACE_ME|^#$|^about:blank$)/i;
+
+function isValidStoreGuideAsset(url: string | undefined, expectedExt: RegExp): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (!trimmed || PLACEHOLDER_URL_RE.test(trimmed)) return false;
+  const pathOnly = trimmed.split(/[?#]/)[0];
+  return trimmed.startsWith('/guide/') && expectedExt.test(pathOnly);
+}
+
+/**
+ * Guarantees GuideVideoModal always uses the latest working store guide video
+ * and poster asset, automatically replacing any missing or outdated placeholder links.
+ */
+export function resolveGuideVideoSource(guide: GuideVideoMeta): {
+  videoUrl: string;
+  posterUrl: string;
+} {
+  const canonical = guide.variant === 'owner' ? OWNER_GUIDE_VIDEO : CUSTOMER_GUIDE_VIDEO;
+  return {
+    videoUrl: isValidStoreGuideAsset(guide.videoUrl, /\.mp4$/i)
+      ? guide.videoUrl.trim()
+      : canonical.videoUrl,
+    posterUrl: isValidStoreGuideAsset(guide.posterUrl, /\.(?:jpe?g|png|webp)$/i)
+      ? guide.posterUrl.trim()
+      : canonical.posterUrl
+  };
+}
+
