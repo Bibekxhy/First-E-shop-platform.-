@@ -478,7 +478,12 @@ export const SlideMenuDrawer: React.FC = () => {
   ).padStart(2, '0')}`;
 
   return (
-    <div className="fixed inset-0 z-50 flex">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Navigation menu"
+      className="fixed inset-0 z-50 flex"
+    >
       {/* Backdrop */}
       <div
         onClick={closeDrawer}

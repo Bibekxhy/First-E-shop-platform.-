@@ -67,9 +67,9 @@ export function isGenericOrLogoImageUrl(rawUrl: unknown, shopLogoUrl?: string): 
 }
 
 /**
- * Returns ordered candidate image URLs for a product, prioritizing the primary/front image
- * (`imageUrl` / `images[0]`) and falling back gracefully through gallery, combo parts, back/angles,
- * while excluding any shop logo or generic fallback graphics.
+ * Returns ordered candidate image URLs for a product, prioritizing the explicitly selected/active
+ * product photo first, then primary/front image (`imageUrl` / `images[0]`), and falling back
+ * gracefully through gallery, combo parts, back/angles — while excluding any shop logo or fallback graphics.
  */
 export function collectProductImageCandidates(
   product: ProductImageLike | null | undefined,
@@ -77,10 +77,10 @@ export function collectProductImageCandidates(
 ): string[] {
   if (!product) return [];
   const rawList: unknown[] = [
-    product.imageUrl,
-    ...(Array.isArray(product.images) ? product.images : []),
     opts?.selectedImageUrl,
     product.selectedImageUrl,
+    product.imageUrl,
+    ...(Array.isArray(product.images) ? product.images : []),
     ...(Array.isArray(product.comboParts) ? product.comboParts.map((p) => p?.imageUrl) : []),
     ...(Array.isArray(product.backImages) ? product.backImages : []),
     ...(Array.isArray(product.extraAngles) ? product.extraAngles.flat() : [])

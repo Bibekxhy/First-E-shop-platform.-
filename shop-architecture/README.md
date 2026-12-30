@@ -3,8 +3,8 @@
 > **Operational Standard — Mandatory Living Document**
 > Every contributor — **human developer or AI coding agent** — MUST read this document before making architectural changes and MUST update the relevant sections and the **Change Log** at the bottom of this file after **every single new feature, refactor, route change, schema change, or bug fix** merged into the shop.
 
-**Last Verified Against Codebase:** `2026-12-24`  
-**Codebase Scale Snapshot:** 311 TypeScript/TSX source & test files (~108,600 LOC in `src/` + `server.ts`), 100 React components, 8 custom hooks, 15 server route modules, 36 server logic modules, 27 ops/resilience modules, 154 test/rehearsal/tooling scripts.
+**Last Verified Against Codebase:** `2026-12-30`  
+**Codebase Scale Snapshot:** 455 TypeScript/TSX source & test files (~163,894 LOC in `src/` + `server.ts`), 131 React components, 14 custom hooks, 69 utilities, 17 server route modules, 40 server logic modules, 38 ops/resilience modules, 9 lazy modular CSS sheets under `src/styles/`, and 179 test/rehearsal/tooling scripts.
 
 ---
 
@@ -49,42 +49,50 @@ It unifies **five roles/surfaces** inside one React SPA + one Node/Express serve
 
 ```text
 /
-├── server.ts                    # Main Express server entry (3,191 LOC): in-memory `shared` store,
+├── server.ts                    # Main Express server entry (3,520 LOC): in-memory `shared` store,
 │                                # disk persistence (`persistShared`/`flushShared`), sessions, route wiring
-├── index.html                   # SPA entry HTML + SEO metadata
+├── index.html                   # SPA entry HTML + non-blocking font & SEO metadata
 ├── package.json                 # Scripts & dependencies (prebuild runs check:protected!)
-├── vite.config.ts               # Vite + Tailwind v4 build config
-├── tsconfig.json                # Client TypeScript config (NOTE: strict mode is currently OFF)
-├── tsconfig.server.json         # Server TypeScript config
+├── vite.config.ts               # Vite + Tailwind v4 build config & manualChunks
+├── tsconfig.json                # Client TypeScript config (6 strictness flags ON)
+├── tsconfig.server.json         # Server TypeScript config (6 strictness flags ON)
 ├── shop-architecture/
 │   └── README.md                # THIS FILE — living master blueprint (update after every change)
-├── ARCHITECTURE.md              # Legacy high-level overview (superseded by shop-architecture/README.md)
+├── ARCHITECTURE.md              # High-level developer quick-map (points here for full blueprint)
 ├── PROTECTED_FEATURES.md        # Non-negotiable features enforced by CI & prebuild check
 ├── NEW_SHOP.md                  # Cloned-shop white-labeling guide
 ├── PAYMENTS.md                  # Notes on disabled online payments (COD-only mode)
 ├── SCALING.md                   # Scaling notes & single-instance constraints
 ├── docs/
 │   └── OPERATIONS.md            # Incident runbook, cloud recovery, and disk-wipe protection
-├── public/                      # Static assets, icons, audio alerts, PWA manifest & `sw.js`
-├── scripts/                     # 153 automated unit tests (`test_*`), recovery rehearsals (`rehearsal_*`),
-│                                # CI scripts (`ci/`), route snapshot checker (`route_table.mjs`), and tools
+├── public/                      # Static assets, icons, audio alerts, world WebP/MP3 packs, PWA manifest & `sw.js`
+├── scripts/                     # 179 automated unit tests (`test_*`), recovery rehearsals (`rehearsal_*`),
+│                                # 1,054-actor simulation, CI scripts (`ci/`), route snapshot checker (`route_table.mjs`)
 └── src/
     ├── main.tsx                 # React mount point
-    ├── App.tsx                  # Top-level portal router & modal host (655 LOC)
-    ├── index.css                # Tailwind import + custom storefront/sale/heart animations
+    ├── App.tsx                  # Top-level portal router, ScrollKeeper, lazy world/modal host (1,022 LOC)
+    ├── index.css                # Boot Tailwind v4 CSS + core storefront/sale/heart styles (2,513 LOC)
+    ├── styles/                  # 9 lazy modular CSS sheets (`worlds/*.css` for 6 anime worlds + worldBlast,
+    │                            # `customGridHud.css`, `ownerEditModal.css`) loaded only when mounted
     ├── shopConfig.ts            # Shop-specific starting identity defaults (never duplicate elsewhere)
     ├── context/
-    │   └── StoreContext.tsx     # Monolithic client state & API layer (3,539 LOC)
+    │   ├── StoreContext.tsx     # Central client state, sync & SSE provider (3,013 LOC)
+    │   └── store*Actions.ts     # Extracted typed modules (`storeAuthActions`, `storeOrderActions`,
+    │                            # `storeCatalogActions`, `storeCategoryActions`, `storeDirectChatActions`,
+    │                            # `storeBackupActions`, `storeSanitizers`, `storeTypes`)
     ├── types/
     │   └── store.ts             # Core domain types (ProductItem, ProductGroup, Order, Customer, Settings)
-    ├── components/              # 100 React UI components (catalog, modals, portals, sales, tracking, sheet grab handles)
-    ├── hooks/                   # 8 custom hooks (favourites, swipe nav, sheet swipe gesture, pinch grid, speech, centered nav)
-    ├── utils/                   # 50 client/shared utilities (pricing, sale themes, size chart, square crop,
-    │                            # WhatsApp, SEO slugs, product codes, combos, animation guardian, etc.)
-    ├── data/                    # Static datasets (categories, sizes, Nepal locations, themes)
+    ├── components/              # 131 React UI components (catalog, modals, portals, lazy StaffModals,
+    │                            # 6 Grid-4 world overlays & particle canvases, sales, tracking, sheet grab handles)
+    ├── hooks/                   # 14 custom hooks (favourites, swipe nav, sheet swipe gesture, pinch grid,
+    │                            # dialog a11y, speech, centered nav, etc.)
+    ├── utils/                   # 69 client/shared utilities (pricing, sale themes, shoppingBag, WhatsApp &
+    │                            # shareProduct, worldFxBridge, worldBlastOrchestrator, customGridAudio,
+    │                            # worldMotionPrefs, size chart, square crop, SEO slugs, viewState, etc.)
+    ├── data/                    # Static datasets (categories, sizes, Nepal locations, themes, customGridPacks)
     ├── auth/                    # Owner & manager credential store (`credentialStore.ts`)
     ├── storage/                 # Atomic file store (`durableStore.ts`) & backup restore (`restoreBackup.ts`)
-    ├── server/                  # 36 server business-logic modules + 15 modular route files:
+    ├── server/                  # 40 server business-logic modules + 17 modular route files:
     │   ├── routes/
     │   │   ├── ai.ts            # AI assistant, bulk upload helpers, smart sizing
     │   │   ├── auth.ts          # Owner/manager/customer authentication & sessions
@@ -92,6 +100,7 @@ It unifies **five roles/surfaces** inside one React SPA + one Node/Express serve
     │   │   ├── chatmessages.ts  # Direct customer-to-shop messaging & inbox routes
     │   │   ├── customeraccounts.ts # Customer signup, profile updates, devices, security
     │   │   ├── integration.ts   # `/api/v1/integration/*` & `/api/v1/driver/*` mobile/driver APIs
+    │   │   ├── media.ts         # Image disk/cloud caching, WebP/JPEG thumbnails, LQIP, `GET /api/img/:name`
     │   │   ├── orderssync.ts    # `/api/sync`, `/api/sync/stream`, orders, groups, settings
     │   │   ├── ownerapproval.ts # Owner device/login approval workflow
     │   │   ├── ownercustomers.ts# Owner customer management & blacklisting
@@ -99,11 +108,12 @@ It unifies **five roles/surfaces** inside one React SPA + one Node/Express serve
     │   │   ├── ownerreset.ts    # Owner passkey recovery & backup codes
     │   │   ├── profilephotos.ts # Customer profile photo upload/shrinking (flag-gated)
     │   │   ├── promos.ts        # Promo code creation, validation & release
+    │   │   ├── publicSeo.ts     # Public catalog/OG image, sitemap, robots, `/llms.txt`, Shopping feed, SEO audit
     │   │   ├── push.ts          # Web Push VAPID keys & subscriptions
     │   │   └── stock.ts         # Inventory updates, low-stock & stock-hold operations
     │   └── (logic modules)      # `orderPricing.ts`, `orderCloudHold.ts`, `directChat.ts`, `feedback.ts`,
     │                            # `seoEngine.ts`, `realtimeHub.ts`, `loginGuard.ts`, `tracking.ts`, etc.
-    ├── ops/                     # 27 ops modules: health, guardian, headAgent, repairAgents, backups,
+    ├── ops/                     # 38 ops modules: health, guardian, headAgent, repairAgents, backups,
     │   └── durable/             # Firestore cloud mirror, restore, and wipe-guard logic
     ├── db/                      # Supabase admin client, repo modules, storage mirror & write queue
     ├── chatbot/                 # Storefront chatbot UI widget + multi-provider server backend
@@ -158,6 +168,11 @@ It unifies **five roles/surfaces** inside one React SPA + one Node/Express serve
 - **Three-Line Navigation Slider (`src/components/SlideMenuDrawer.tsx`):** Across all hubs (Customer Shop, Owner Hub, Manager Hub), the three-line slider always stays at its default drawer width (`w-[72vw] min-w-[236px] max-w-[272px]`) and does **not** expand to full screen or use vertical swipe-up/swipe-down gestures. On mobile devices, swiping **right from the left edge of the screen** (`clientX <= 30px`) opens the slider at its default size, and swiping **left** closes it.
 - **Chatbot Window & Swipeable Floating Bar (`src/chatbot/ChatbotWidget.tsx`):** Full-screen mode is disabled on the chatbot dialog (`enableExpand: false`, no full-screen toggle button). When minimized, swiping the floating `"Ask AI"` bar **to the right** hides it off-screen, leaving only a luminous **light blue edge line and glowing animated particles** visible along the right screen edge; swiping that line **back to the left** restores the floating bar.
 
+### 4.7 Custom Grid Worlds, Pinch Zoom & Audio-Locked Animations
+- **Pinch-to-Zoom & Column Switching (`src/hooks/useGalleryPinchGrid.ts`, `src/components/ProductCatalog.tsx`):** Customers switch seamlessly between 1, 2, 3, and 4 columns via pinch gestures or header controls. The floating `CustomerGridPopupHud` is **off by default** on the homepage so shoppers are not interrupted by an unsolicited grid popup, and is lazy-loaded only when opted in.
+- **Lazy-Split Anime Grid-4 Worlds (`src/App.tsx`, `src/styles/worlds/*.css`, `src/utils/worldFxBridge.ts`, `src/utils/worldBlastOrchestrator.ts`):** All 6 custom grid worlds (`Tsukuyomi`, `Baryon`, `Jiraiya`, `Hinata`, `ShadowMonarch`, `Saitama`) plus `WorldBlastStage` and `WorldAmbientStage` are lazy-loaded strictly when enabled and matching the active pack (0 KB downloaded for guests or default shoppers).
+- **Saitama "Serious Punch · Live Earthquake Shatter" (`SaitamaWorldOverlay.tsx`, `SaitamaParticleCanvas.tsx`, `src/styles/worlds/saitama.css`):** Works 100% live on top of both Light and Dark storefront themes (`forceDarkSurface: false`) with audio-clock-locked milestones (`0..100ms` converging speed-lines & air-compression cone → `100ms` fist hit-stop flash, crater halo, spiderweb cracks & shockwave rings → `280ms` secondary fracture shard burst & heat pulse → `480..710ms` OPM inward air-vacuum inhale → `710ms` 2-beat B&W + crimson-gold halftone manga impact flash, 100%-opaque dust veil hiding the atomic Grid 4 swap at ~950ms, Serious Punch sky-split cleave beam, and releasing cinematic letterbox bars → settled ambient scroll-tracked sandstone motes, sunlit desert wind wisps, and heroic crimson-gold Grid 4 badge & header hairline). Strictly obeys `getMobileGpuProfile()`, `useModalOrTabPaused`, and reduced-motion (`html.np-no-animations` / `html.np-no-anim-transitions`) kill-switches.
+
 ---
 
 ## 5. Non-Negotiable Protected Invariants (DO NOT BREAK)
@@ -180,14 +195,14 @@ Contributors should be aware of these real architectural rough edges so they don
 
 | Hotspot | Current Size / Metric | Why It Requires Care |
 |---|---|---|
-| `src/context/StoreContext.tsx` | **3,666 lines** | Holds client state, auth, sync, and SSE; order/stock/inbox actions (`storeOrderActions.ts`), direct chat actions (`storeDirectChatActions.ts`), catalog actions (`storeCatalogActions.ts`), category actions (`storeCategoryActions.ts`), and backup actions (`storeBackupActions.ts`) are extracted into dedicated typed modules. Memoization mistakes or unstable effect dependencies can trigger render/fetch loops across the whole app. |
-| `server.ts` | **4,144 lines** | Owns the global `shared` state object, persistence timers, middleware order, and route registration. Add new HTTP handlers in `src/server/routes/`, NOT inline in `server.ts`. |
-| `src/components/ProductCatalog.tsx` | **2,964 lines** | Combines search, filters, categories, pinch-grid columns, swipe nav, cards, menus, sales banners, and modals. |
-| `src/components/CustomerServicePortal.tsx` | **2,293 lines** | Dense manager order/dispatch workflow with swipe status filters. |
-| `src/components/OwnerHubPortal.tsx` | **1,712 lines** | Full owner management dashboard and inline editing tools. |
+| `server.ts` | **3,520 lines** | Owns the global `shared` state object, persistence timers, middleware order, and route registration (`publicSeo.ts` and `media.ts` already extracted). Add new HTTP handlers in `src/server/routes/`, NOT inline in `server.ts`. |
+| `src/components/ProductCatalog.tsx` | **3,166 lines** | Combines search, filters, categories, pinch-grid columns, swipe nav, cards, menus, sales banners, and modals. |
+| `src/components/CustomerServicePortal.tsx` | **3,055 lines** | Dense manager order/dispatch workflow with swipe status filters. |
+| `src/context/StoreContext.tsx` | **3,013 lines** | Holds client state, auth, sync, and SSE; auth (`storeAuthActions.ts`), order/stock/inbox (`storeOrderActions.ts`), direct chat (`storeDirectChatActions.ts`), catalog (`storeCatalogActions.ts`), category (`storeCategoryActions.ts`), backup (`storeBackupActions.ts`), and sanitizers (`storeSanitizers.ts`) are extracted into dedicated typed modules. Memoization mistakes or unstable effect dependencies can trigger render/fetch loops across the whole app. |
+| `src/components/OwnerHubPortal.tsx` | **2,222 lines** | Full owner management dashboard and inline editing tools (heavy owner modals are lazy-split per tool in `StaffModals.tsx`). |
 | TypeScript Strictness | **6 strictness flags ON** (`strictFunctionTypes`, `strictBindCallApply`, `noImplicitThis`, `noImplicitOverride`, `noFallthroughCasesInSwitch`, `forceConsistentCasingInFileNames`) | Both client (`tsconfig.json`) and server (`tsconfig.server.json`) enforce these 6 strict flags. Core shared hooks/utilities are strictly typed; legacy `strictNullChecks` remains gradual. Write all new code cleanly typed with zero `any`. |
 | Persistence & Multi-Instance Topology | **Unified via `OPS_DURABLE_BACKEND`** (`persistenceTopology.ts`) + **503 Draining** | Single-writer Node instance (`max-instances=1` on Cloud Run) with explicit authoritative cloud mirror (`supabase` / `firestore` / `file`) and zero-data-loss graceful shutdown flushing before exit. See `SCALING.md` before enabling `max-instances > 1`. |
-| Frontend UI & Regression Coverage | **Unified 14-suite shield (`npm test`)** | Combines server integration suites + real React SSR / dialog accessibility / SEO / strictness guardrails (`scripts/test_ui_shield.tsx`) + persistence topology & draining checks (`scripts/test_persistence_topology.ts`) + security headers (`scripts/test_security_headers.ts`) + full security audit regression suite (`scripts/test_security_audit_fixes.ts`). |
+| Frontend UI & Regression Coverage | **Unified 15-suite shield (`npm test`)** | Combines server integration suites + real React SSR / dialog accessibility / SEO / strictness guardrails (`scripts/test_ui_shield.tsx`) + persistence topology & draining checks (`scripts/test_persistence_topology.ts`) + security headers (`scripts/test_security_headers.ts`) + security audit regression suite (`scripts/test_security_audit_fixes.ts`) + multi-agent bugfix suite (`scripts/test_multi_agent_bugfixes.ts`). |
 
 ---
 
@@ -200,7 +215,7 @@ Run these checks before considering any change complete:
 | `npm run lint` | TypeScript check for both client (`tsconfig.json`) and server (`tsconfig.server.json`) |
 | `npm run check:protected` | Verifies all protected owner invariants (`scripts/check_protected_features.mjs`) |
 | `npm run test:ui` | Runs React SSR component, dialog focus-trap accessibility, media LCP, AI model & SEO UI shield (`scripts/test_ui_shield.tsx`) |
-| `npm test` | Runs the unified 14-suite Core, Security, Persistence & UI Regression Test Shield (`scripts/test_regression_shield.mjs`) |
+| `npm test` | Runs the unified 15-suite Core, Security, Persistence & UI Regression Test Shield (`scripts/test_regression_shield.mjs`) |
 | `npm run build` | Runs `prebuild` (`check:protected`) + production Vite bundle (`dist/`) |
 | `npx tsx scripts/test_<name>.ts` | Run targeted unit/integration test scripts (e.g. `test_direct_chat.ts`, `test_order_pricing.mjs`) |
 | `node scripts/ci/e2e.mjs` | Full end-to-end server test against an isolated temporary data folder |
@@ -222,6 +237,8 @@ Whenever **any change** is made to this codebase — whether by a human develope
 
 | Date (YYYY-MM-DD) | Area | Summary of Change | Key Files Touched |
 |---|---|---|---|
+| `2026-12-30` | Saitama Grid 4 "Serious Punch" Sakuga Animation Upgrade | Upgraded the Saitama Grid 4 live earthquake world animation while preserving exact audio-clock milestones (`100ms`, `280ms`, `480ms`, `710ms`), 100%-opaque atomic swap veil coverage (`~950ms`), Light & Dark theme compatibility, and mobile GPU / reduced-motion safety: (1) extended `SaitamaParticleCanvas.tsx` with 5-stage Canvas2D sakuga modes (`approach` converging speed-lines, `quake` radial speed-lines + `280ms` secondary fracture shard burst, `tension` OPM inward air-vacuum inhale reversing debris velocity, `blast` supersonic radial speed-lines & horizontal/diagonal sky-split wind-shear streaks, and `ambient` sunlit desert wind wisps + heroic ember specks alongside scroll-tracked sandstone motes); (2) upgraded `SaitamaWorldOverlay.tsx` and `src/styles/worlds/saitama.css` with cinematic widescreen letterbox bars, approach air-compression cone, `100ms` fist hit-stop flash & knuckle crater halo, `280ms` molten fissure heat pulse, `480ms` collapsing vacuum ring/core, 2-beat B&W + crimson-gold halftone manga impact flash, Serious Punch sky-split pressure cleave beam, secondary aftershock ring, and settled crimson-gold Grid 4 badge pulse & header hairline. | `src/components/SaitamaWorldOverlay.tsx`, `src/components/SaitamaParticleCanvas.tsx`, `src/styles/worlds/saitama.css`, `shop-architecture/README.md`, `ARCHITECTURE.md` |
+| `2026-12-30` | Full-Shop UI/UX Audit (16 Verified Fixes Across 2 Passes), Homepage Cleanup & Pinch-Grid Zoom Glitch Fix | Resolved all verified storefront UX, layout, and interaction defects without introducing speculative changes: (1) removed the homepage "Cash on Delivery" heading clutter (`HomepageHangingBanner.tsx`) and disabled the default homepage Grid HUD popup while fixing the root cause of pinch/toggle grid zoom glitching (`useGalleryPinchGrid.ts`, `ProductCatalog.tsx`, `CustomerGridPopupHud.tsx`); (2) completed two full-storefront UI/UX audit passes fixing 16 real issues across modals, settings, navigation, dark/light theme contrast, mobile sticky bar overlap, scroll/view-state restoration, touch targets, and accessibility across customer storefront and checkout flows. | `src/components/ProductCatalog.tsx`, `src/hooks/useGalleryPinchGrid.ts`, `src/components/CustomerGridPopupHud.tsx`, `src/components/HomepageHangingBanner.tsx`, `src/components/HomepageInfoDrawer.tsx`, `src/components/CustomerSettingsPanel.tsx`, `src/components/CustomerOrdersModal.tsx`, `src/components/EditProfileModal.tsx`, `src/components/OrderConfirmModal.tsx`, `src/components/ProductFullViewModal.tsx`, `src/components/ShoppingBagTab.tsx`, `src/components/StoreHeader.tsx`, `src/components/SlideMenuDrawer.tsx`, `src/components/StickySaleBar.tsx`, `src/components/MobileStickyBagBar.tsx`, `src/utils/viewState.ts`, `shop-architecture/README.md` |
 | `2026-12-29` | Wave 3 Per-Tool `StaffModals` Split (`-99.2%`), Lazy Grid HUD & Global CSS Trim | Eliminated the remaining heavy monolithic chunks and non-boot CSS with zero visual or functional loss: (1) converted all 10 Owner Hub tools in `src/components/StaffModals.tsx` (`CategorySaleModal`, `StoreCustomizerModal`, `ManageTitlesModal`, `DataResetBackupModal`, `OperationsCenterModal`, `AndroidIntegrationModal`, `OwnerProfileModal`, `OwnerBlacklistModal`, `PromoCodesModal`, `OwnerSeoLaunchModal`) into individual `lazyNamed()` chunks mounted strictly when opened (store state or first `np-open-*` event via `initialOpen`, plus unmount timer cleanup in `DataResetBackupModal.tsx`), slashing `StaffModals.js` by **99.2%** (`437.20 kB → 3.38 kB`; gzip `96.35 kB → 1.24 kB`); (2) converted `CustomerGridPopupHud` in `src/components/ProductCatalog.tsx` to `lazyNamed()` gated on `!accountCloseGridPopup` (`ProductCatalog.js` `96.24 kB → 88.09 kB`, `-8.15 kB`), keeping `CustomerGridPopupHud` (`8.59 kB`) and `customGridAudio` (`18.50 kB`) completely off default customer loads; (3) extracted 1,049 lines of non-boot CSS out of `src/index.css` (`3,561 → 2,512` lines; built `index.css` `367.06 kB → 340.97 kB`, `-26.09 kB`; cumulative `-110.40 kB / -24.5%` since pre-Wave 1) into lazy `src/styles/customGridHud.css` (`22.52 kB`, imported by `CustomerGridPopupHud.tsx` & `CustomGridModal.tsx`) and `src/styles/ownerEditModal.css` (`3.62 kB`, imported by `EditProductModal.tsx` & `OwnerHubPortal.tsx`); (4) locked all Wave 3 splits in `scripts/test_ui_shield.tsx` (Check #21). | `src/components/StaffModals.tsx`, `src/components/OperationsCenterModal.tsx`, `src/components/AndroidIntegrationModal.tsx`, `src/components/OwnerBlacklistModal.tsx`, `src/components/OwnerSeoLaunchModal.tsx`, `src/components/DataResetBackupModal.tsx`, `src/components/ProductCatalog.tsx`, `src/components/CustomerGridPopupHud.tsx`, `src/components/CustomGridModal.tsx`, `src/components/EditProductModal.tsx`, `src/components/OwnerHubPortal.tsx`, `src/index.css`, `src/styles/customGridHud.css`, `src/styles/ownerEditModal.css`, `scripts/test_ui_shield.tsx`, `shop-architecture/README.md` |
 | `2026-12-29` | Wave 2 Mobile Boot Trim (`app-core.js` `-23.9%`) & Combined Bag Checkout UX | Cut another **83.0 KB** out of the initial `app-core.js` boot chunk (`347.70 kB → 264.72 kB`; gzip `98.91 kB → 74.62 kB`) and removed mobile multi-item bag checkout friction: (1) created zero-dependency `src/utils/worldFxBridge.ts` so `StoreContext.tsx`, `storeAuthActions.ts`, `App.tsx`, `MobileStickyBagBar.tsx`, and `StoreHeader.tsx` no longer statically import `customGridAudio.ts` (`18.50 kB`) or `worldBlastOrchestrator.ts` (`11.62 kB`), while `StoreHeader.tsx` conditionally preloads them into refs only when a customer opts into Grid animations/music (preserving synchronous iOS Safari tap audio unlock); (2) removed unused/owner-only eager imports from `StoreContext.tsx` & `storeCatalogActions.ts` (lazily importing `sizeChart.ts` `21.10 kB`, `storeBackupActions.ts` `8.65 kB`, `imageOptimizer.ts` `4.82 kB`, `sizeChartAiService.ts` `2.20 kB`, `image.ts` `1.64 kB`) and removed `OwnerToolShell` (`11.82 kB`) and `sizeChart` from `vite.config.ts` `app-core` manualChunk (cumulative Wave 1 + Wave 2 boot JS: `706.26 kB → 444.61 kB`, **−261.65 kB / −37.0%**); (3) extended `checkPromoCode` (`storeTypes.ts`, `storeOrderActions.ts`) to forward multi-item `items` arrays to `POST /api/promos/check`, added an inline Promo Code input/chip with live savings & WhatsApp summary (`shoppingBag.ts`), sticky thumb-zone checkout CTA bar, and 1-tap `Add Delivery Address` redirect in `ShoppingBagTab.tsx`; (4) locked all Wave 2 boundaries in `scripts/test_ui_shield.tsx` (Check #20). | `src/utils/worldFxBridge.ts`, `src/utils/customGridAudio.ts`, `src/utils/worldBlastOrchestrator.ts`, `src/context/StoreContext.tsx`, `src/context/storeAuthActions.ts`, `src/context/storeCatalogActions.ts`, `src/context/storeOrderActions.ts`, `src/context/storeTypes.ts`, `src/App.tsx`, `src/components/StoreHeader.tsx`, `src/components/MobileStickyBagBar.tsx`, `src/components/ShoppingBagTab.tsx`, `src/utils/shoppingBag.ts`, `vite.config.ts`, `scripts/test_ui_shield.tsx`, `shop-architecture/README.md` |
 | `2026-12-28` | Mobile Boot Speed: Lazy-Split All 6 Anime Worlds (JS + CSS) & Owner `SquareCropHost` | Eliminated ~265 KB of render-blocking JS & CSS from the initial storefront boot with zero visual loss: (1) extracted 6,779 lines of anime Grid-4 world & blast CSS out of `src/index.css` (10,339 → 3,560 lines; built `index.css` `451.37 kB → 366.8 kB`, `-84.6 kB`) into 7 lazy stylesheets under `src/styles/worlds/` (`tsukuyomi.css`, `baryon.css`, `jiraiya.css`, `hinata.css`, `shadowMonarch.css`, `saitama.css`, `worldBlast.css`), imported directly by their matching overlay/stage components; (2) converted all 6 world overlays (`Tsukuyomi`, `Baryon`, `Jiraiya`, `Hinata`, `ShadowMonarch`, `Saitama`), `WorldBlastStage`, `WorldAmbientStage`, and owner-only `SquareCropHost` in `src/App.tsx` from eager imports to `lazyNamed()` chunks mounted strictly when `worldFxAllowed` matches `activePackWorld` (or `isOwnerLoggedIn` for `SquareCropHost`), cutting `index.js` by **50.9%** (`358.56 kB → 175.98 kB`; gzip `97.89 kB → 50.89 kB`) so guests, default shoppers, and non-matching packs download 0 KB of unused world JS/CSS; (3) added missing `saitamaSurfaceActive` + pack-switch surface cleanup in `src/App.tsx` and locked all lazy boundaries in `scripts/test_ui_shield.tsx`. | `src/App.tsx`, `src/index.css`, `src/styles/worlds/*.css`, `src/components/TsukuyomiWorldOverlay.tsx`, `src/components/BaryonWorldOverlay.tsx`, `src/components/JiraiyaWorldOverlay.tsx`, `src/components/HinataWorldOverlay.tsx`, `src/components/ShadowMonarchWorldOverlay.tsx`, `src/components/SaitamaWorldOverlay.tsx`, `src/components/WorldBlastStage.tsx`, `src/components/WorldAmbientStage.tsx`, `scripts/test_ui_shield.tsx`, `shop-architecture/README.md` |

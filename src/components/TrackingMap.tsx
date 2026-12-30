@@ -655,6 +655,9 @@ export default function TrackingMap({
 
   return (
     <div
+      role={full ? 'dialog' : undefined}
+      aria-modal={full ? true : undefined}
+      aria-label={full ? 'Live delivery map' : undefined}
       className={full ? 'fixed inset-0 z-[400] bg-white dark:bg-slate-900 flex flex-col' : 'relative'}
       data-testid="track-map"
     >

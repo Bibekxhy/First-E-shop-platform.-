@@ -11,7 +11,7 @@ import { useHeaderToastOffset, useTopBannerBusy } from '../hooks/useHeaderToastO
 const REFRESH_AFTER_MS = 10 * 60 * 1000;
 
 export default function LocationToggle() {
-  const { currentCustomer, updateCustomerProfile, setIsEditProfileOpen } = useStore();
+  const { currentCustomer, updateCustomerProfile, setIsCustomerAuthOpen } = useStore();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const [blocked, setBlocked] = useState(false);
@@ -63,7 +63,7 @@ export default function LocationToggle() {
 
   const onClick = () => {
     if (busy) return;
-    if (!currentCustomer) { say('Sign in first to share your location.'); setIsEditProfileOpen(true); return; }
+    if (!currentCustomer) { say('Sign in first to share your location.'); setIsCustomerAuthOpen(true); return; }
     void turnOn();
   };
 

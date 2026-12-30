@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MoreVertical, PackageCheck, ListChecks, X, Loader2, CheckSquare, Square } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
@@ -49,6 +49,19 @@ export const StockPendingTools: React.FC<{ waiting: CustomerOrder[]; onNote: (t:
     closeMenu(); setSel(false);
     onNote(`${n} order${n === 1 ? '' : 's'} restocked. ${(r as any).customersTold || 0} customer(s) told.`);
   };
+
+  useEffect(() => {
+    if (!menu && !ask) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) {
+        setMenu(false);
+        setAsk(null);
+        setErr('');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [menu, ask, busy]);
 
   if (waiting.length === 0 && !selecting) return null;
 

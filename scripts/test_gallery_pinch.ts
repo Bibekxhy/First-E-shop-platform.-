@@ -209,6 +209,11 @@ import {
   assert.ok(catalogSrc.includes('computePinchScrollTarget'), 'ProductCatalog must use computePinchScrollTarget');
   assert.ok(catalogSrc.includes('previewOrigin'), 'ProductCatalog must bind dynamic previewOrigin transformOrigin');
   assert.ok(catalogSrc.includes("overflowAnchor: isPinching ? 'none' : undefined"), 'ProductCatalog must disable competing overflow-anchor during pinch');
+  assert.ok(catalogSrc.includes('guestGridColumns') && catalogSrc.includes('setGuestGridColumns'), 'ProductCatalog must maintain independent guestGridColumns state so homepage pinch zoom works smoothly');
+  assert.ok(catalogSrc.includes('const suppressGridPopup = guestMode || accountCloseGridPopup;'), 'ProductCatalog must suppress all grid pop-ups on the homepage (guestMode)');
+  assert.ok(catalogSrc.includes('showHudEnabled: !suppressGridPopup'), 'ProductCatalog must disable pinch HUD updates when suppressGridPopup is true');
+  const authActionsSrc = fs.readFileSync('src/context/storeAuthActions.ts', 'utf8');
+  assert.ok(authActionsSrc.includes('payload.gridColumns = prefs.gridColumns;'), 'storeAuthActions must persist gridColumns preferences cleanly');
 }
 
 // 6. Focal candidate selection & transform-origin math

@@ -1,4 +1,4 @@
-import { usePersistedState } from '../utils/viewState';
+import { usePersistedState, savePendingGuestOrder, consumePendingGuestOrder } from '../utils/viewState';
 import { SaleBanner } from './SaleBanner';
 import { SaleAmbience } from './SaleAmbience';
 import { StickySaleBar } from './StickySaleBar';
@@ -69,7 +69,7 @@ import { LazyProductImage } from './LazyProductImage';
 import { toOptimizedImgUrl } from '../utils/thumbUrl';
 import { CatalogSkeleton } from './CatalogSkeleton';
 import { CatalogFilterSidebar, type AvailabilityFilter } from './CatalogFilterSidebar';
-import { recordModalOrigin, prefersReducedMotionNow } from '../utils/craftMotion';
+import { recordModalOrigin, prefersReducedMotionNow, pushCraftToast } from '../utils/craftMotion';
 import {
   smoothScrollTo,
   type SmoothScrollHandle
@@ -124,6 +124,8 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
     isCustomerAuthenticated,
     isOwnerLoggedIn,
     isServiceLoggedIn,
+    activePortal,
+    currentScreen,
     setIsCustomerAuthOpen,
     catalogLoading,
     getEffectivePrice,
@@ -410,13 +412,105 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
     } catch { /* ignore */ }
   }, []);
 
+  // Honor homepage quick-jump "On Sale" trigger
+  useEffect(() => {
+    const onJumpSale = () => openOnSaleFilterRef.current();
+    window.addEventListener('np-homepage-jump-sale', onJumpSale);
+    return () => window.removeEventListener('np-homepage-jump-sale', onJumpSale);
+  }, []);
+
+  // Automatically continue a guest's chosen product/size order right after they sign in
+  useEffect(() => {
+    if (
+      guestMode ||
+      !isCustomerAuthenticated ||
+      !currentCustomer?.customerNumber ||
+      activePortal !== 'customer' ||
+      currentScreen !== 'store' ||
+      groups.length === 0
+    ) {
+      return;
+    }
+    const pending = consumePendingGuestOrder();
+    if (!pending) return;
+
+    let matchedItem: ProductItem | null = null;
+    for (const g of groups) {
+      const hit = (g.items || []).find((it) => it.id === pending.productId);
+      if (hit) {
+        matchedItem = hit;
+        break;
+      }
+    }
+    if (!matchedItem || matchedItem.isOutOfStock) return;
+
+    const defaultSizes =
+      matchedItem.availableSizes && matchedItem.availableSizes.length > 0
+        ? matchedItem.availableSizes
+        : defaultSizesFor(itemCategoryId(matchedItem));
+    const chosenSize =
+      (pending.selectedSize && (!matchedItem.availableSizes?.length || matchedItem.availableSizes.includes(pending.selectedSize))
+        ? pending.selectedSize
+        : defaultSizes[0]) || 'Free Size';
+    const activeImage =
+      pending.selectedImageUrl ||
+      (matchedItem.imageUrl && matchedItem.imageUrl.trim()) ||
+      (Array.isArray(matchedItem.images) && matchedItem.images.find(Boolean)) ||
+      matchedItem.imageUrl;
+
+    const hasMultiParts = Array.isArray(pending.comboSelectedParts) && pending.comboSelectedParts.length >= 2;
+    setOrderTargetItem({
+      ...matchedItem,
+      ...(pending.productName ? { name: pending.productName } : {}),
+      ...(typeof pending.comboPartPrice === 'number' ? { price: pending.comboPartPrice } : {}),
+      ...(pending.comboPartId ? { comboPartId: pending.comboPartId } : {}),
+      ...(pending.comboPartName ? { comboPartName: pending.comboPartName } : {}),
+      ...(hasMultiParts ? { comboSelectedParts: pending.comboSelectedParts } : {}),
+      ...(hasMultiParts
+        ? { images: pending.comboSelectedParts!.map((p) => p.imageUrl).filter(Boolean) }
+        : pending.comboPartId && activeImage
+        ? { images: [activeImage] }
+        : {}),
+      imageUrl: activeImage,
+      selectedImageUrl: activeImage,
+      selectedSize: chosenSize
+    });
+    pushCraftToast({
+      title: 'Continuing your order',
+      message: `${pending.productName || matchedItem.name} is ready to confirm.`,
+      tone: 'success',
+      durationMs: 2800
+    });
+  }, [
+    guestMode,
+    isCustomerAuthenticated,
+    currentCustomer?.customerNumber,
+    activePortal,
+    currentScreen,
+    groups,
+    setOrderTargetItem
+  ]);
+
   useEffect(() => {
     if (!isMobileFilterOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setIsMobileFilterOpen(false);
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    document.body.dataset.npFilterOpen = 'true';
+    document.body.classList.add('overflow-hidden');
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      delete document.body.dataset.npFilterOpen;
+      if (
+        document.body.dataset.npAppModalOpen !== 'true' &&
+        document.body.dataset.npOwnerToolOpen !== 'true' &&
+        document.body.dataset.npFullViewOpen !== 'true' &&
+        document.body.dataset.npDrawerOpen !== 'true'
+      ) {
+        document.body.classList.remove('overflow-hidden');
+      }
+    };
   }, [isMobileFilterOpen]);
 
   const firstFilterRun = useRef(true);
@@ -542,8 +636,11 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
     }
   };
 
-  // Grid columns chosen in the sticky header or via two-finger gallery pinch (1, 2, 3, or 4)
-  const columns = [1, 2, 3, 4].includes(productGridColumns) ? productGridColumns : 4;
+  // Homepage (guestMode) owns an independent local grid column state (1..4) so pinch zoom works smoothly
+  // without mutating any signed-in customer account's saved grid layout.
+  const [guestGridColumns, setGuestGridColumns] = useState<GridColumnSlot>(4);
+  const rawGridColumns = guestMode ? guestGridColumns : productGridColumns;
+  const columns = ([1, 2, 3, 4].includes(rawGridColumns) ? rawGridColumns : 4) as GridColumnSlot;
   const isSingle = columns === 1;
   const isCompact = columns >= 3;
 
@@ -677,12 +774,14 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
   const lastPinchCommitAtRef = useRef<number>(0);
   const deferredSlot4HudAtRef = useRef<number>(0);
 
-  // Strictly isolate home screen (guestMode) and logged-out views from all custom anime grid effects & audio.
+  // Strictly isolate home screen (guestMode) and logged-out views from all custom anime grid effects, audio & default grid pop-ups.
   const isSignedInCustomerShop = !guestMode && isCustomerAuthenticated && Boolean(currentCustomer);
   const effectiveCustomGridPackId = isSignedInCustomerShop ? settings?.customGridPackId : undefined;
   const accountCloseGridPopup = isSignedInCustomerShop
     ? (currentCustomer?.preferences?.closeGridPopup ?? true)
     : false;
+  // Homepage (guestMode) NEVER displays any grid pop-up messages (no default column HUD or anime pop-up).
+  const suppressGridPopup = guestMode || accountCloseGridPopup;
   const accountAnimationsEnabled =
     isSignedInCustomerShop &&
     !accountCloseGridPopup &&
@@ -717,8 +816,8 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
 
   const {
     gridContainerRef,
+    setGridContainerRef,
     isPinching,
-    previewScale,
     previewOrigin,
     syncPreviewOrigin,
     hudVisible,
@@ -727,16 +826,28 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
     columns,
     onColumnsChange: (nextCols) => {
       lastPinchCommitAtRef.current = Date.now();
-      setHudChangeKey((k) => k + 1);
-      setProductGridColumns(nextCols);
+      if (!suppressGridPopup) {
+        setHudChangeKey((k) => k + 1);
+      }
+      if (guestMode) {
+        setGuestGridColumns(nextCols);
+      } else {
+        setProductGridColumns(nextCols);
+      }
     },
     enabled: !chartFor && !feedbackProduct && !isAddTileOpen,
     reducedMotion: animationsDisabled,
+    showHudEnabled: !suppressGridPopup,
     onPinchStart: handlePinchStart,
     onBeforeColumnChange: captureFocalCard,
     onPinchEnd: handlePinchEnd,
     getHudDurationMs: (nextCols) => getGridHudHoldMs(nextCols, true)
   });
+
+  useEffect(() => {
+    setCardMenu(null);
+    cardMenuTriggerRef.current = null;
+  }, [guestGridColumns]);
 
   useEffect(() => {
     return () => {
@@ -748,6 +859,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
     const prev = prevColumnsRef.current;
     if (prev === columns) return;
     prevColumnsRef.current = columns;
+    if (suppressGridPopup) return;
     // Skip duplicate timer when the change just came from useGalleryPinchGrid (which already drives hudVisible)
     if (Date.now() - lastPinchCommitAtRef.current < 120) return;
     // Skip duplicate pop-up when the Grid 4 HUD already fired immediately on tap before the atomic flash commit
@@ -765,7 +877,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
       setBtnHud((curr) => ({ ...curr, visible: false }));
       btnHudTimerRef.current = null;
     }, holdMs);
-  }, [columns, getGridHudHoldMs]);
+  }, [columns, suppressGridPopup, getGridHudHoldMs]);
 
   useEffect(() => {
     if (!isSignedInCustomerShop || typeof window === 'undefined') return;
@@ -1524,11 +1636,6 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
       return;
     }
 
-    if (guestMode || !isCustomerAuthenticated) {
-      setIsCustomerAuthOpen(true);
-      return;
-    }
-
     const defaultSizes =
       item.availableSizes && item.availableSizes.length > 0
         ? item.availableSizes
@@ -1543,6 +1650,16 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
       (Array.isArray(item.images) && item.images.length > 0 && item.images[0] ? item.images[0].trim() : '') ||
       item.imageUrl;
 
+    if (guestMode || !isCustomerAuthenticated) {
+      savePendingGuestOrder({
+        productId: item.id,
+        selectedSize: chosenSize,
+        selectedImageUrl: activeImage
+      });
+      setIsCustomerAuthOpen(true);
+      return;
+    }
+
     setOrderTargetItem({
       ...item,
       imageUrl: activeImage,
@@ -1554,7 +1671,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
   const pageDecorActive = resolvePageDecor(settings).active;
 
   return (
-    <div className="relative isolate w-full max-w-2xl sm:max-w-3xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-7xl mx-auto px-3 sm:px-4 pt-4 pb-24 sm:pb-16 space-y-3.5">
+    <div className="relative isolate w-full max-w-2xl sm:max-w-3xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-7xl mx-auto px-3 sm:px-4 pt-4 pb-36 sm:pb-16 space-y-3.5">
       {!guestMode && !pageDecorActive && <SaleAmbience onSaleOnly={onSaleOnly} />}
       {!guestMode && (
         <>
@@ -1831,7 +1948,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
             type="button"
             onClick={() => setIsMobileFilterOpen(true)}
             data-testid="open-mobile-filters"
-            className={`lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold border shadow-2xs transition-all cursor-pointer ${
+            className={`${guestMode ? '' : 'lg:hidden '}inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold border shadow-2xs transition-all cursor-pointer ${
               activeFilterCount > 0
                 ? 'bg-[#1d6eed] text-white border-[#1d6eed]'
                 : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-800 hover:border-blue-400'
@@ -1929,34 +2046,36 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
         </span>
       </div>
 
-      {/* Product Browsing Area: Desktop Filtering Sidebar + Subcategories & Swipeable Grid */}
-      <div className="lg:flex lg:items-start lg:gap-5">
-        {/* Desktop Sticky Filtering Sidebar */}
-        <aside
-          aria-label="Product Filters"
-          className="hidden lg:block w-56 xl:w-64 shrink-0 sticky top-20 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-xs max-h-[calc(100vh-6rem)] overflow-y-auto"
-        >
-          <CatalogFilterSidebar
-            minPrice={minPrice}
-            maxPrice={maxPrice}
-            onMinPriceChange={setMinPrice}
-            onMaxPriceChange={setMaxPrice}
-            priceBounds={priceBounds}
-            availableSizes={availableFilterSizes}
-            selectedSizes={selectedSizes}
-            onToggleSize={toggleSizeFilter}
-            onClearSizes={() => setSelectedSizes([])}
-            availability={availability}
-            onAvailabilityChange={setAvailability}
-            availabilityCounts={availabilityCounts}
-            onSaleOnly={onSaleOnly}
-            onSaleCount={scopedOnSaleCount}
-            onToggleOnSaleOnly={() => setOnSaleOnly((v) => !v)}
-            matchingCount={allDisplayItems.length}
-            activeFilterCount={activeFilterCount}
-            onResetAll={resetCatalogFilters}
-          />
-        </aside>
+      {/* Product Browsing Area: Desktop Filtering Sidebar (full shop) + Subcategories & Swipeable Grid */}
+      <div className={guestMode ? '' : 'lg:flex lg:items-start lg:gap-5'}>
+        {/* Desktop Sticky Filtering Sidebar (hidden in simplified guestMode homepage; Filters drawer remains 1 tap away) */}
+        {!guestMode && (
+          <aside
+            aria-label="Product Filters"
+            className="hidden lg:block w-56 xl:w-64 shrink-0 sticky top-20 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-xs max-h-[calc(100vh-6rem)] overflow-y-auto"
+          >
+            <CatalogFilterSidebar
+              minPrice={minPrice}
+              maxPrice={maxPrice}
+              onMinPriceChange={setMinPrice}
+              onMaxPriceChange={setMaxPrice}
+              priceBounds={priceBounds}
+              availableSizes={availableFilterSizes}
+              selectedSizes={selectedSizes}
+              onToggleSize={toggleSizeFilter}
+              onClearSizes={() => setSelectedSizes([])}
+              availability={availability}
+              onAvailabilityChange={setAvailability}
+              availabilityCounts={availabilityCounts}
+              onSaleOnly={onSaleOnly}
+              onSaleCount={scopedOnSaleCount}
+              onToggleOnSaleOnly={() => setOnSaleOnly((v) => !v)}
+              matchingCount={allDisplayItems.length}
+              activeFilterCount={activeFilterCount}
+              onResetAll={resetCatalogFilters}
+            />
+          </aside>
+        )}
 
         {/* Main Product Column */}
         <div className="flex-1 min-w-0 space-y-3.5">
@@ -2122,9 +2241,9 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
         }`}
       >
       <div
-        ref={gridContainerRef}
+        ref={setGridContainerRef}
         data-testid="customer-product-grid"
-        className={`grid ${
+        className={`grid scroll-mt-28 sm:scroll-mt-24 ${
           columns === 4
             ? 'gap-1.5 sm:gap-2.5 lg:gap-4'
             : columns === 3
@@ -2136,7 +2255,6 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
         style={{
           gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
           transformOrigin: previewOrigin,
-          transform: previewScale !== 1 ? `scale(${previewScale})` : undefined,
           overflowAnchor: isPinching ? 'none' : undefined
         }}
       >
@@ -2333,6 +2451,12 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
                             const left = Math.max(pad, Math.min(r.right - W, window.innerWidth - W - pad));
                             const rawTop = r.bottom + 4 + H > window.innerHeight - pad ? r.top - H - 4 : r.bottom + 4;
                             const top = Math.max(pad, Math.min(rawTop, window.innerHeight - H - pad));
+                            const activeImg =
+                              cardActiveImagesRef.current[item.id] ||
+                              item.selectedImageUrl ||
+                              item.imageUrl ||
+                              (Array.isArray(item.images) ? item.images[0] : '');
+                            if (activeImg || item) prewarmProductImage(activeImg, item);
                             setCardMenu({ id: item.id, top, left });
                           }}
                           className={`relative shrink-0 p-1 -mr-1 -mt-0.5 rounded-md cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1d6eed] ${
@@ -2621,7 +2745,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
                         item.selectedImageUrl ||
                         item.imageUrl ||
                         (Array.isArray(item.images) ? item.images[0] : '');
-                      if (img) prewarmProductImage(img);
+                      prewarmProductImage(img, item);
                     }}
                     onFocus={() => {
                       const img =
@@ -2629,7 +2753,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
                         item.selectedImageUrl ||
                         item.imageUrl ||
                         (Array.isArray(item.images) ? item.images[0] : '');
-                      if (img) prewarmProductImage(img);
+                      prewarmProductImage(img, item);
                     }}
                     onClick={(e) => {
                       const selectedImg =
@@ -2683,20 +2807,20 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
         </div>
       </div>
 
-      {/* Mobile / Tablet Translucent Medium Floating Filter Panel (live changes visible behind & around) */}
-      {isMobileFilterOpen && (
+      {/* Mobile / Tablet Translucent Medium Floating Filter Panel (portaled so it sits cleanly above header, bag bar, and chatbot) */}
+      {isMobileFilterOpen && typeof document !== 'undefined' && createPortal(
         <div
-          className="fixed inset-0 z-50 lg:hidden pointer-events-none"
+          className={`fixed inset-0 z-[60] ${guestMode ? '' : 'lg:hidden '}pointer-events-none`}
           role="dialog"
           aria-modal="true"
           aria-label="Product Filters"
         >
           <div
-            className="fixed inset-0 bg-transparent pointer-events-auto"
+            className="fixed inset-0 bg-black/20 pointer-events-auto"
             onClick={() => setIsMobileFilterOpen(false)}
             aria-hidden="true"
           />
-          <div className="fixed inset-x-3 bottom-3 max-h-[50vh] sm:inset-x-auto sm:left-4 sm:top-20 sm:bottom-auto sm:w-[268px] sm:max-h-[72vh] z-10 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 shadow-2xl flex flex-col overflow-hidden pointer-events-auto">
+          <div className="fixed inset-x-3 bottom-3 max-h-[60vh] sm:inset-x-auto sm:left-4 sm:top-20 sm:bottom-auto sm:w-[268px] sm:max-h-[72vh] z-10 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 shadow-2xl flex flex-col overflow-hidden overscroll-contain pointer-events-auto">
             <CatalogFilterSidebar
               minPrice={minPrice}
               maxPrice={maxPrice}
@@ -2720,7 +2844,8 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
               compact
             />
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {chartFor && (() => {
@@ -2747,7 +2872,7 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
           </Suspense>
         );
       })()}
-      {!accountCloseGridPopup && (
+      {!suppressGridPopup && (
         <Suspense fallback={null}>
           <CustomerGridPopupHud
             visible={hudVisible || btnHud.visible}
@@ -2756,12 +2881,13 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
             customGridPackId={effectiveCustomGridPackId}
             animationsDisabled={animationsDisabled}
             musicEnabled={accountMusicEnabled}
-            popupClosed={accountCloseGridPopup}
+            popupClosed={suppressGridPopup}
           />
         </Suspense>
       )}
-      {shareNote && (
-        <div role="status" className="fixed left-1/2 -translate-x-1/2 bottom-24 z-[70] px-4 py-2 rounded-full bg-slate-900 text-white text-xs font-bold shadow-xl">{shareNote}</div>
+      {shareNote && typeof document !== 'undefined' && createPortal(
+        <div role="status" className="fixed left-1/2 -translate-x-1/2 bottom-24 z-[70] px-4 py-2 rounded-full bg-slate-900 text-white text-xs font-bold shadow-xl">{shareNote}</div>,
+        document.body
       )}
       <WhatsAppPhotoToast toast={waPhotoToast} onDismiss={dismissWaPhotoToast} bottomClassName="bottom-24" zIndexClassName="z-[72]" />
 
@@ -2819,7 +2945,16 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
                 setCardMenu(null);
                 cardMenuTriggerRef.current = null;
                 const allProducts = groups.flatMap((g) => g.items || []);
-                const r = await shareProduct(target, getPriceInfo(target).price, settings?.shopName, allProducts);
+                const selectedImg =
+                  cardActiveImagesRef.current[target.id] ||
+                  target.selectedImageUrl ||
+                  target.imageUrl ||
+                  (Array.isArray(target.images) ? target.images[0] : '');
+                const r = await shareProduct(target, getPriceInfo(target).price, settings?.shopName, allProducts, {
+                  selectedImageUrl: selectedImg,
+                  shopLogoUrl: settings?.logoUrl,
+                  customerName: isSignedInCustomerShop ? currentCustomer?.name : undefined
+                });
                 if (r === 'copied') setShareNote('Link copied. Paste it in WhatsApp or Facebook.');
                 else if (r === 'whatsapp') setShareNote('Opening WhatsApp…');
                 else if (r === 'failed') setShareNote('Could not share. Please try again.');
@@ -2928,13 +3063,23 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
               myRating={myRatings[fvItem.id]}
               onOrder={(targetItem, activeImg) => {
                 if (isCombo(targetItem)) {
+                  const chosenImg = activeImg || targetItem.selectedImageUrl || targetItem.imageUrl;
                   if (guestMode || !isCustomerAuthenticated) {
+                    savePendingGuestOrder({
+                      productId: targetItem.id,
+                      productName: targetItem.name,
+                      selectedImageUrl: chosenImg,
+                      comboPartId: targetItem.comboPartId,
+                      comboPartName: targetItem.comboPartName,
+                      comboPartPrice: targetItem.comboPartId || targetItem.comboSelectedParts?.length ? targetItem.price : undefined,
+                      comboSelectedParts: targetItem.comboSelectedParts
+                    });
                     setIsCustomerAuthOpen(true);
                     return;
                   }
                   setOrderTargetItem({
                     ...targetItem,
-                    selectedImageUrl: activeImg || targetItem.selectedImageUrl || targetItem.imageUrl
+                    selectedImageUrl: chosenImg
                   });
                   return;
                 }
@@ -2980,9 +3125,12 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
         </Suspense>
       )}
 
-      {/* Out of Stock Toast Alert with WhatsApp Direct Link */}
-      {outOfStockToast && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[100] max-w-md w-[92%] sm:w-auto px-4 py-3 rounded-2xl bg-slate-900/95 dark:bg-white/95 text-white dark:text-slate-900 shadow-2xl backdrop-blur-md flex items-center justify-between gap-3 animate-in fade-in zoom-in-95 duration-150 border border-white/20 dark:border-slate-800">
+      {/* Out of Stock Toast Alert with WhatsApp Direct Link (portaled above header) */}
+      {outOfStockToast && typeof document !== 'undefined' && createPortal(
+        <div
+          role="alert"
+          className="fixed top-24 sm:top-20 left-1/2 -translate-x-1/2 z-[100] max-w-md w-[92%] sm:w-auto px-4 py-3 rounded-2xl bg-slate-900/95 dark:bg-white/95 text-white dark:text-slate-900 shadow-2xl backdrop-blur-md flex items-center justify-between gap-3 animate-in fade-in zoom-in-95 duration-150 border border-white/20 dark:border-slate-800"
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="px-1.5 py-0.5 rounded-md bg-rose-500 text-white text-[11px] font-mono font-bold shrink-0">OUT OF STOCK</span>
             <p className="text-xs font-semibold truncate">
@@ -3009,7 +3157,8 @@ export const ProductCatalog: React.FC<{ guestMode?: boolean }> = ({ guestMode = 
               <X size={14} />
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

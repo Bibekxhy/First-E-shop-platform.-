@@ -2,6 +2,7 @@ import { SHOP } from '../shopConfig';
 import { isCombo } from './combo';
 import { sizeProfileFor } from '../data/sizes';
 import { productPathFor } from './productSlug';
+import { getCachedProductShareCode, prewarmProductShareCode, resolveProductShareCode } from './productShareCode';
 
 // Direct WhatsApp chat helper for products and combos.
 // Primary button always routes directly to the shop's live WhatsApp number configured in Owner Hub
@@ -162,13 +163,16 @@ export const productWhatsAppText = (opts: ProductWhatsAppOptions): string => {
   const shortDesc = shortProductDescription(product.description);
   const shareUrl = publicProductShareUrl(product);
   const publicImg = shareUrl ? '' : publicProductImageUrl(pickSelectedProductImage(opts));
+  const productCode = (typeof product.code === 'string' && product.code.trim()) || getCachedProductShareCode(product);
+  const senderName = String(customerName || '').trim() || 'Guest';
+  const shopGreeting = String(settings?.shopName || '').trim();
 
   if (isOutOfStock) {
     const lines = [
-      'Hi! 🛒 I would like to reserve or pre-order this item in advance:',
+      `Hi${shopGreeting ? ` ${shopGreeting}` : ''}, I am ${senderName}. 🛒 I would like to reserve or pre-order this item in advance:`,
       '',
       `• *Item:* ${product.name}`,
-      product.code ? `• *Product Code:* ${product.code}` : '',
+      productCode ? `• *Product Code:* ${productCode}` : '',
       `• *Size:* ${sizeLabel}`,
       `• *Price:* Rs. ${price}/-`,
       shortDesc ? `• *Details:* ${shortDesc}` : '',
@@ -180,13 +184,13 @@ export const productWhatsAppText = (opts: ProductWhatsAppOptions): string => {
   }
 
   const lines = [
-    `Hello ${settings?.shopName || ''}${customerName ? `, I am ${customerName}` : ''}.`.replace(/\s+\./, '.'),
+    `Hello${shopGreeting ? ` ${shopGreeting}` : ''}, I am ${senderName}.`,
     `I am interested in: ${product.name}`,
     `Price: Rs ${price} | Size: ${sizeLabel}`,
     shortDesc ? `Details: ${shortDesc}` : '',
     shareUrl ? `Link: ${shareUrl}` : publicImg ? `Photo: ${publicImg}` : '',
     // WhatsApp has no one-tap copy for normal messages; a monospace line is the easiest to select/copy (long-press)
-    product.code ? `Product code:\n\`\`\`${product.code}\`\`\`` : '',
+    productCode ? `Product code:\n\`\`\`${productCode}\`\`\`` : '',
     'Is it available?'
   ].filter(Boolean);
   return lines.join('\n');
@@ -264,7 +268,11 @@ const prewarmedImageUrls = new Set<string>();
  * Lightweight cache warm-up so clicking WhatsApp or Send Photo resolves the image blob immediately
  * (prevents user-gesture expiration on mobile and improves clipboard copy reliability).
  */
-export const prewarmProductImage = (imageUrl: string): void => {
+export const prewarmProductImage = (
+  imageUrl: string,
+  product?: { id?: string; slug?: string; code?: string }
+): void => {
+  if (product) prewarmProductShareCode(product);
   const url = String(imageUrl || '').trim();
   if (!url || url.startsWith('data:') || prewarmedImageUrls.has(url) || typeof fetch !== 'function') return;
   prewarmedImageUrls.add(url);
@@ -276,7 +284,8 @@ export const prewarmProductImage = (imageUrl: string): void => {
 };
 
 const buildImageFileName = (product: ProductWhatsAppOptions['product'], mimeType: string): string => {
-  const raw = String(product.code || product.slug || product.id || 'product')
+  const code = getCachedProductShareCode(product);
+  const raw = String(code || product.slug || product.id || 'product')
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-')
     .replace(/^-+|-+$/g, '')
@@ -307,14 +316,18 @@ export const shareProductImageWithWhatsApp = async (
   const imageUrl = pickSelectedProductImage(opts);
   if (!imageUrl) return 'unsupported';
   try {
-    const blob = await fetchImageBlob(imageUrl, 6000);
+    const [blob, resolvedCode] = await Promise.all([
+      fetchImageBlob(imageUrl, 6000),
+      resolveProductShareCode(opts.product, 1200)
+    ]);
     if (!blob) return 'failed';
+    const enrichedOpts = resolvedCode ? { ...opts, product: { ...opts.product, code: resolvedCode } } : opts;
     const mimeType = blob.type && blob.type.startsWith('image/') ? blob.type : 'image/jpeg';
-    const fileName = buildImageFileName(opts.product, mimeType);
+    const fileName = buildImageFileName(enrichedOpts.product, mimeType);
     const file = new File([blob], fileName, { type: mimeType });
     if (!navigator.canShare({ files: [file] })) return 'unsupported';
-    const text = productWhatsAppText(opts);
-    const title = opts.product.name;
+    const text = productWhatsAppText(enrichedOpts);
+    const title = enrichedOpts.product.name;
     await navigator.share({ files: [file], title, text });
     return 'shared';
   } catch (e: unknown) {
@@ -387,10 +400,14 @@ export type WhatsAppOpenResult = 'opened_with_copied_image' | 'opened_text' | 's
  */
 export const openProductWhatsApp = async (opts: ProductWhatsAppOptions): Promise<WhatsAppOpenResult> => {
   const imageUrl = pickSelectedProductImage(opts);
-  const waUrl = productWhatsAppLink(opts);
 
-  // Start clipboard copy synchronously while document is focused, then open wa.me immediately (popup-safe)
+  // Start clipboard copy synchronously while document is focused
   const copyPromise = copySelectedImageSyncStart(imageUrl);
+
+  // Resolve product code if missing (guest mode) so WhatsApp inquiry always includes it
+  const resolvedCode = getCachedProductShareCode(opts.product) || (await resolveProductShareCode(opts.product, 600));
+  const enrichedOpts = resolvedCode ? { ...opts, product: { ...opts.product, code: resolvedCode } } : opts;
+  const waUrl = productWhatsAppLink(enrichedOpts);
 
   if (typeof window !== 'undefined') {
     const opened = window.open(waUrl, '_blank', 'noopener,noreferrer');

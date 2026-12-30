@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { shopWhatsAppNumber } from './whatsapp';
+import { getCachedProductShareCode } from './productShareCode';
 import { effectiveStockLimit, type CategorySale } from './pricing';
 import type { OrderItem, ProductGroup, ProductItem } from '../types/store';
 
@@ -423,16 +424,30 @@ export function buildBagWhatsAppLink(opts: {
 }): string {
   const num = shopWhatsAppNumber(opts.settings);
   const shop = String(opts.settings?.shopName || 'Shop').trim();
+  const senderName = String(opts.customerName || '').trim() || 'Guest';
   const lines: string[] = [
-    `Hello ${shop}, I would like to order these items:`,
+    `Hello ${shop}, I am ${senderName}. I would like to order these items:`,
     ''
   ];
 
+  const selectedCodes: string[] = [];
+  const seenCodes = new Set<string>();
   opts.entries.forEach((it, idx) => {
     const sizeBit = it.selectedSize ? ` · Size: ${it.selectedSize}` : '';
-    lines.push(`${idx + 1}. ${it.name}${sizeBit}`);
+    const itemCode = getCachedProductShareCode(it.liveProduct || { id: it.productId });
+    const codeBit = itemCode ? ` · Code: ${itemCode}` : '';
+    if (itemCode && !seenCodes.has(itemCode)) {
+      seenCodes.add(itemCode);
+      selectedCodes.push(itemCode);
+    }
+    lines.push(`${idx + 1}. ${it.name}${sizeBit}${codeBit}`);
     lines.push(`   Qty: ${it.quantity} × Rs. ${it.liveUnitPrice.toLocaleString('en-US')} = Rs. ${it.lineTotal.toLocaleString('en-US')}`);
   });
+
+  if (selectedCodes.length > 0) {
+    lines.push('');
+    lines.push(`Product Codes (${selectedCodes.length}):\n\`\`\`${selectedCodes.join(', ')}\`\`\``);
+  }
 
   const discount = Math.min(opts.subtotal, Math.max(0, Math.round(Number(opts.promoDiscount) || 0)));
   const effDelivery = opts.promoFreeDelivery ? 0 : opts.deliveryFee;
@@ -447,11 +462,6 @@ export function buildBagWhatsAppLink(opts: {
   }
   lines.push(`Delivery: ${effDelivery > 0 ? `Rs. ${effDelivery.toLocaleString('en-US')}` : 'Free'}`);
   lines.push(`Total: Rs. ${total.toLocaleString('en-US')}`);
-
-  if (opts.customerName?.trim()) {
-    lines.push('');
-    lines.push(`Name: ${opts.customerName.trim()}`);
-  }
 
   return `https://wa.me/${num}?text=${encodeURIComponent(lines.join('\n'))}`;
 }

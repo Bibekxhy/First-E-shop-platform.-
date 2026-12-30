@@ -128,6 +128,23 @@ export function registerPublicSeoRoutes(app: express.Express, deps: PublicSeoRou
     }
   });
 
+  // Lightweight single-product reference code lookup for guest WhatsApp/Share messages.
+  // Strictly limited to visible (non-hidden) products and never exposes owner secrets (costPrice/supplierNotes/internalCode).
+  app.get('/api/public/product-share-code/:key', async (req, res) => {
+    await ensureSupabaseHydrated();
+    const rawKey = String(req.params.key || '').trim();
+    if (!rawKey) {
+      return res.status(404).set('Cache-Control', 'no-store').json({ ok: false });
+    }
+    const hit = resolveSharedProductFromGroups(shared.groups as any[], rawKey);
+    if (!hit) {
+      return res.status(404).set('Cache-Control', 'no-store').json({ ok: false });
+    }
+    const code = typeof (hit.product as any)?.code === 'string' ? String((hit.product as any).code).trim() : '';
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.json({ ok: true, code });
+  });
+
   // Public single-product lookup by clean slug, historical slug, or legacy ID (no auth required, excludes internal codes)
   app.get('/api/public/products/:key', async (req, res) => {
     await ensureSupabaseHydrated();

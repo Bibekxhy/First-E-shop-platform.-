@@ -85,6 +85,26 @@ export const OwnerAuthModal: React.FC = () => {
     }
   }, [isOwnerAuthOpen]);
 
+  useEffect(() => {
+    if (!isOwnerAuthOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsOwnerAuthOpen(false);
+        setOwnerIdInput('');
+        setPasswordInput('');
+        setStep('login');
+        clearErrors();
+        setSuccessMsg('');
+        if (!isOwnerLoggedIn) {
+          setActivePortal('customer');
+          setCurrentScreen('welcome');
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOwnerAuthOpen, isOwnerLoggedIn, setIsOwnerAuthOpen, setActivePortal, setCurrentScreen]);
+
   if (!isOwnerAuthOpen) return null;
 
   const completeLogin = () => {
@@ -306,6 +326,9 @@ export const OwnerAuthModal: React.FC = () => {
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Owner Sign In"
       onClick={handleClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4 animate-in fade-in duration-150 cursor-pointer overflow-y-auto"
     >

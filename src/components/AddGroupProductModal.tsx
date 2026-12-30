@@ -40,6 +40,15 @@ export const AddGroupProductModal: React.FC<{ initialCategory?: ApparelCategory 
     setGender((g) => genderForCategory(targetCat, g));
   }, [uploadCategory, initialCategory, isAddGroupOpen]);
 
+  useEffect(() => {
+    if (!isAddGroupOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsAddGroupOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isAddGroupOpen, setIsAddGroupOpen]);
+
   if (!isAddGroupOpen) return null;
 
   const handleCategoryChange = (newCat: ApparelCategory, newSub: string = '') => {
@@ -111,6 +120,9 @@ export const AddGroupProductModal: React.FC<{ initialCategory?: ApparelCategory 
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Add Product Group"
       onClick={() => setIsAddGroupOpen(false)}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-in fade-in duration-150 cursor-pointer overflow-y-auto"
     >

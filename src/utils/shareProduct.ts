@@ -1,10 +1,12 @@
 import { productPathFor, resolveProductSlug, type SlugProductLike } from './productSlug';
 import { pickPrimaryProductImage } from './productImage';
+import { getCachedProductShareCode, resolveProductShareCode } from './productShareCode';
 import { SHOP } from '../shopConfig';
 
 export interface ShareableProduct extends SlugProductLike {
   id: string;
   name: string;
+  code?: string;
   description?: string;
   imageUrl?: string;
   images?: string[];
@@ -57,14 +59,20 @@ export const buildProductSharePayload = (
   product: ShareableProduct,
   price: number | string,
   shopName?: string,
-  allProducts?: SlugProductLike[]
+  allProducts?: SlugProductLike[],
+  customerName?: string
 ): { title: string; text: string; url: string; copyText: string; slug: string } => {
   const slug = resolveProductSlug(product, allProducts);
   const url = productShareLink({ ...product, slug }, allProducts);
   const formattedPrice = formatSharePrice(price);
   const summary = shortProductSummary(product.description);
+  const code = getCachedProductShareCode(product);
+  const senderName = String(customerName || '').trim() || 'Guest';
   const headline = `${product.name} — Rs. ${formattedPrice}`;
-  const text = summary ? `${headline}\n${summary}` : headline;
+  const textLines = [`I am ${senderName}`, headline];
+  if (code) textLines.push(`Product Code: ${code}`);
+  if (summary) textLines.push(summary);
+  const text = textLines.join('\n');
   const copyText = `${text}\nCheck it out: ${url}`;
   const title = shopName ? `${product.name} | ${shopName}` : product.name;
   return { title, text, url, copyText, slug };
@@ -72,29 +80,218 @@ export const buildProductSharePayload = (
 
 export type ShareResult = 'shared' | 'whatsapp' | 'copied' | 'cancelled' | 'failed';
 
+export interface ShareProductOptions {
+  selectedImageUrl?: string;
+  shopLogoUrl?: string;
+  customerName?: string;
+}
+
+const isAbortError = (e: unknown): boolean =>
+  (e instanceof Error && e.name === 'AbortError') ||
+  (typeof e === 'object' && e !== null && (e as { name?: unknown }).name === 'AbortError');
+
+const decodeDataImageBlob = (dataUrl: string): Blob | null => {
+  try {
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx <= 0) return null;
+    const header = dataUrl.slice(0, commaIdx);
+    const mimeMatch = /^data:(image\/[a-z0-9.+-]+);base64$/i.exec(header);
+    if (!mimeMatch || typeof atob !== 'function') return null;
+    const binary = atob(dataUrl.slice(commaIdx + 1));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new Blob([bytes], { type: mimeMatch[1].toLowerCase() });
+  } catch {
+    return null;
+  }
+};
+
+const convertImageBlobToJpeg = (blob: Blob): Promise<Blob | null> =>
+  new Promise((resolve) => {
+    if (typeof document === 'undefined' || typeof Image === 'undefined' || typeof URL === 'undefined') {
+      resolve(null);
+      return;
+    }
+    try {
+      const objUrl = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxEdge = 1200;
+          const w = img.naturalWidth || 800;
+          const h = img.naturalHeight || 800;
+          const scale = Math.min(1, maxEdge / Math.max(w, h));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(w * scale));
+          canvas.height = Math.max(1, Math.round(h * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            URL.revokeObjectURL(objUrl);
+            resolve(null);
+            return;
+          }
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          canvas.toBlob(
+            (out) => {
+              URL.revokeObjectURL(objUrl);
+              resolve(out);
+            },
+            'image/jpeg',
+            0.9
+          );
+        } catch {
+          URL.revokeObjectURL(objUrl);
+          resolve(null);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objUrl);
+        resolve(null);
+      };
+      img.src = objUrl;
+    } catch {
+      resolve(null);
+    }
+  });
+
+const fetchShareableProductImageFile = async (
+  imageUrl: string,
+  slug: string,
+  timeoutMs = 2500
+): Promise<File | null> => {
+  const cleanUrl = String(imageUrl || '').trim();
+  if (!cleanUrl || typeof File === 'undefined') return null;
+  let blob: Blob | null = null;
+  if (cleanUrl.startsWith('data:image/')) {
+    blob = decodeDataImageBlob(cleanUrl);
+  } else if (typeof fetch === 'function') {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl && typeof setTimeout === 'function' ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    try {
+      const res = await fetch(cleanUrl, {
+        cache: 'force-cache',
+        ...(ctrl ? { signal: ctrl.signal } : {})
+      });
+      if (res.ok) {
+        const fetched = await res.blob();
+        if (fetched.size > 0 && (!fetched.type || fetched.type.startsWith('image/'))) {
+          blob = fetched;
+        }
+      }
+    } catch {
+      /* ignore and fall back cleanly */
+    } finally {
+      if (timer !== null && typeof clearTimeout === 'function') clearTimeout(timer);
+    }
+  }
+  if (!blob || blob.size === 0) return null;
+
+  let mimeType = (blob.type || 'image/jpeg').toLowerCase();
+  if (mimeType !== 'image/jpeg' && mimeType !== 'image/png') {
+    const jpegBlob = await convertImageBlobToJpeg(blob);
+    if (jpegBlob && jpegBlob.size > 0) {
+      blob = jpegBlob;
+      mimeType = 'image/jpeg';
+    } else if (!mimeType.startsWith('image/')) {
+      mimeType = 'image/jpeg';
+    }
+  }
+
+  const safeBase =
+    String(slug || 'product')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || 'product';
+  const ext = mimeType === 'image/png' ? 'png' : 'jpg';
+  return new File([blob], `${safeBase}.${ext}`, { type: mimeType });
+};
+
 /**
  * Shares a product using a single reusable flow:
- * - Native Web Share API (`navigator.share({ title, text, url })`) so the OS share sheet
- *   receives the clean canonical product URL and concise product details immediately.
- * - Receiving platforms (WhatsApp, Messenger, Facebook, X, Gmail, etc.) crawl `/product/<slug>`
- *   for server-rendered product-specific Open Graph / Twitter Card image & metadata.
- * - Falls back cleanly to Clipboard copy or WhatsApp deep link when Web Share is unavailable.
+ * - Automatically designates the selected/primary product image (never a site logo) and attaches it
+ *   directly via Web Share API Level 2 (`navigator.share({ files: [productImage], title, text })`)
+ *   so mobile share sheets preview and send the real product photo alongside name, price & link.
+ * - Falls back cleanly to URL Web Share (`navigator.share({ title, text, url })`), Clipboard copy,
+ *   or WhatsApp deep link when file-sharing is unavailable.
  */
 export const shareProduct = async (
   product: ShareableProduct,
   price: number | string,
   shopName?: string,
-  allProducts?: SlugProductLike[]
+  allProducts?: SlugProductLike[],
+  options?: ShareProductOptions
 ): Promise<ShareResult> => {
-  const { title, text, url, copyText } = buildProductSharePayload(product, price, shopName, allProducts);
+  const resolvedCode = getCachedProductShareCode(product) || (await resolveProductShareCode(product));
+  const productWithCode = resolvedCode ? { ...product, code: resolvedCode } : product;
+  const { title, text, url, copyText, slug } = buildProductSharePayload(
+    productWithCode,
+    price,
+    shopName,
+    allProducts,
+    options?.customerName
+  );
+  const selectedImg = pickPrimaryProductImage(productWithCode, {
+    selectedImageUrl: options?.selectedImageUrl,
+    shopLogoUrl: options?.shopLogoUrl
+  });
+
+  // Keep page OG/Twitter image tags synchronized with the selected product photo (never a stale site logo)
+  if (selectedImg && typeof document !== 'undefined') {
+    const origin = getOrigin();
+    const absImg = selectedImg.startsWith('http')
+      ? selectedImg
+      : selectedImg.startsWith('/') && origin
+      ? `${origin}${selectedImg}`
+      : '';
+    if (absImg) {
+      setMetaTag('property', 'og:image', absImg);
+      setMetaTag('name', 'twitter:image', absImg);
+    }
+  }
+
   try {
     const nav = typeof navigator !== 'undefined' ? navigator : null;
     if (nav && typeof nav.share === 'function') {
+      // 1) Web Share API Level 2: attach the actual selected product image file
+      if (selectedImg && typeof nav.canShare === 'function' && typeof File !== 'undefined') {
+        const productFile = await fetchShareableProductImageFile(selectedImg, slug);
+        if (productFile) {
+          const shareWithFilePayload: ShareData = {
+            files: [productFile],
+            title,
+            text: copyText
+          };
+          let canShareFile = false;
+          try {
+            canShareFile = nav.canShare(shareWithFilePayload);
+          } catch {
+            try {
+              canShareFile = nav.canShare({ files: [productFile] });
+            } catch {
+              canShareFile = false;
+            }
+          }
+          if (canShareFile) {
+            try {
+              await nav.share(shareWithFilePayload);
+              return 'shared';
+            } catch (e: unknown) {
+              if (isAbortError(e)) return 'cancelled';
+              /* fall through to URL share below if OS/browser refused file share */
+            }
+          }
+        }
+      }
+
+      // 2) Standard Web Share API fallback (desktop / browsers without file share)
       try {
         await nav.share({ title, text, url });
         return 'shared';
       } catch (e: unknown) {
-        if ((e instanceof Error && e.name === 'AbortError') || (typeof e === 'object' && e !== null && (e as { name?: unknown }).name === 'AbortError')) {
+        if (isAbortError(e)) {
           return 'cancelled';
         }
         /* fall through cleanly to clipboard / WhatsApp when OS/browser refuses Web Share */

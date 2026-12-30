@@ -20,6 +20,7 @@ export const writeView = (key: string, value: unknown): void => {
 export const clearViewState = (): void => {
   try {
     for (const k of Object.keys(sessionStorage)) if (k.startsWith(PREFIX)) sessionStorage.removeItem(k);
+    sessionStorage.removeItem(PENDING_GUEST_ORDER_KEY);
   } catch { /* ignore */ }
 };
 
@@ -29,3 +30,61 @@ export function usePersistedState<T>(key: string, initial: T, valid?: (v: unknow
   useEffect(() => { writeView(key, value); }, [key, value]);
   return [value, setValue];
 }
+
+const PENDING_GUEST_ORDER_KEY = 'np_pending_guest_order_v1';
+const PENDING_GUEST_ORDER_TTL_MS = 15 * 60 * 1000;
+
+export interface PendingGuestOrderIntent {
+  productId: string;
+  productName?: string;
+  selectedSize?: string;
+  selectedImageUrl?: string;
+  comboPartId?: string;
+  comboPartName?: string;
+  comboPartPrice?: number;
+  comboSelectedParts?: Array<{
+    id: string;
+    name?: string;
+    price: number;
+    imageUrl: string;
+  }>;
+  savedAt: number;
+}
+
+export const savePendingGuestOrder = (intent: Omit<PendingGuestOrderIntent, 'savedAt'>): void => {
+  if (!intent.productId) return;
+  try {
+    const payload: PendingGuestOrderIntent = {
+      ...intent,
+      savedAt: Date.now()
+    };
+    sessionStorage.setItem(PENDING_GUEST_ORDER_KEY, JSON.stringify(payload));
+  } catch {
+    /* storage full or blocked */
+  }
+};
+
+export const consumePendingGuestOrder = (): PendingGuestOrderIntent | null => {
+  try {
+    const raw = sessionStorage.getItem(PENDING_GUEST_ORDER_KEY);
+    if (!raw) return null;
+    sessionStorage.removeItem(PENDING_GUEST_ORDER_KEY);
+    const parsed = JSON.parse(raw) as Partial<PendingGuestOrderIntent>;
+    if (!parsed || typeof parsed.productId !== 'string' || !parsed.productId) return null;
+    if (typeof parsed.savedAt !== 'number' || Date.now() - parsed.savedAt > PENDING_GUEST_ORDER_TTL_MS) {
+      return null;
+    }
+    return parsed as PendingGuestOrderIntent;
+  } catch {
+    return null;
+  }
+};
+
+export const clearPendingGuestOrder = (): void => {
+  try {
+    sessionStorage.removeItem(PENDING_GUEST_ORDER_KEY);
+  } catch {
+    /* ignore */
+  }
+};
+

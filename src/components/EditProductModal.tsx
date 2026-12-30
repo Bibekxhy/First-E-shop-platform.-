@@ -168,6 +168,15 @@ export const EditProductModal: React.FC = () => {
     }
   }, [editingItem, isComboItem, category, subcategory, gender, name, selectedSizes, sizeChart]);
 
+  useEffect(() => {
+    if (!editingItem) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setEditingItem(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editingItem, setEditingItem]);
+
   if (!editingItem) return null;
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -407,6 +416,9 @@ export const EditProductModal: React.FC = () => {
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Edit Product"
       onClick={() => setEditingItem(null)}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-in fade-in duration-150 cursor-pointer overflow-y-auto"
     >

@@ -33,6 +33,7 @@ import { anglesOf, backOf } from '../utils/sides';
 import { HeartBurst } from './HeartBurst';
 import { usePinchZoom } from '../hooks/usePinchZoom';
 import { prefersReducedMotionNow, pushCraftToast } from '../utils/craftMotion';
+import { savePendingGuestOrder } from '../utils/viewState';
 import { addManyToBag, addToBag } from '../utils/shoppingBag';
 import { dispatchFlyToBag } from '../utils/flyToBag';
 import {
@@ -263,8 +264,8 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
   const waDisplayPrice = pickMultipleMode && pickedCount > 0 ? displayPriceInfo.price : activePriceInfo.price;
 
   useEffect(() => {
-    if (activeImageUrl) prewarmProductImage(activeImageUrl);
-  }, [activeImageUrl]);
+    if (activeImageUrl || liveProduct) prewarmProductImage(activeImageUrl, liveProduct);
+  }, [activeImageUrl, liveProduct]);
 
   const handleSendComboPhoto = async (waOpts: ProductWhatsAppOptions) => {
     if (sendingPhoto) return;
@@ -669,10 +670,64 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
 
   const handleOrderClick = () => {
     if (!canUseCustomerActions) {
-      onClose();
       if (!isOwner && !isService) {
+        if (pickMultipleMode) {
+          if (pickedCount === 0) return;
+          if (isAllPiecesPicked) {
+            savePendingGuestOrder({
+              productId: liveProduct.id,
+              selectedImageUrl: liveProduct.imageUrl
+            });
+          } else if (isSinglePickedInMulti && singlePickedPart && singlePickedPartIdx >= 0) {
+            const label = singlePickedPart.name?.trim() || `Part ${singlePickedPartIdx + 1}`;
+            savePendingGuestOrder({
+              productId: liveProduct.id,
+              productName: `${liveProduct.name} — ${label}`,
+              selectedImageUrl: singlePickedPart.imageUrl,
+              comboPartId: singlePickedPart.id,
+              comboPartName: label,
+              comboPartPrice: singlePickedPart.price
+            });
+          } else if (isCustomMultiSelection) {
+            savePendingGuestOrder({
+              productId: liveProduct.id,
+              productName: `${liveProduct.name} (${pickedCount} Selected Pieces)`,
+              selectedImageUrl: pickedParts[0]?.imageUrl || liveProduct.imageUrl,
+              comboPartPrice: pickedRawTotal,
+              comboSelectedParts: pickedParts.map((p) => ({
+                id: p.id,
+                name: p.name,
+                price: p.price,
+                imageUrl: p.imageUrl
+              }))
+            });
+          } else {
+            savePendingGuestOrder({
+              productId: liveProduct.id,
+              selectedImageUrl: activeImageUrl || liveProduct.imageUrl
+            });
+          }
+        } else if (selectedPart && safeSelectedIdx !== null) {
+          const partLabel = partName || `Part ${safeSelectedIdx + 1}`;
+          savePendingGuestOrder({
+            productId: liveProduct.id,
+            productName: `${liveProduct.name} — ${partLabel}`,
+            selectedImageUrl: selectedPart.imageUrl,
+            comboPartId: selectedPart.id,
+            comboPartName: partLabel,
+            comboPartPrice: selectedPart.price
+          });
+        } else {
+          savePendingGuestOrder({
+            productId: liveProduct.id,
+            selectedImageUrl: activeImageUrl || liveProduct.imageUrl
+          });
+        }
+        onClose();
         setIsCustomerAuthOpen(true);
+        return;
       }
+      onClose();
       return;
     }
     if (pickMultipleMode) {
@@ -865,6 +920,9 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={liveProduct.name}
       onClick={onClose}
       className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-0 sm:p-4 cursor-pointer"
       data-testid="combo-detail"
@@ -1634,7 +1692,7 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
                     product: { ...liveProduct, name: partName ? `${liveProduct.name} (${partName})` : liveProduct.name },
                     price: activePriceInfo.price,
                     sizeRequired: false,
-                    customerName: currentCustomer?.name,
+                    customerName: canUseCustomerActions ? currentCustomer?.name : undefined,
                     isOutOfStock: true,
                     selectedImageUrl: activeImageUrl
                   })}
@@ -1647,7 +1705,7 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
                       product: { ...liveProduct, name: partName ? `${liveProduct.name} (${partName})` : liveProduct.name },
                       price: activePriceInfo.price,
                       sizeRequired: false,
-                      customerName: currentCustomer?.name,
+                      customerName: canUseCustomerActions ? currentCustomer?.name : undefined,
                       isOutOfStock: true,
                       selectedImageUrl: activeImageUrl
                     };
@@ -1669,7 +1727,7 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
                       product: { ...liveProduct, name: partName ? `${liveProduct.name} (${partName})` : liveProduct.name },
                       price: activePriceInfo.price,
                       sizeRequired: false,
-                      customerName: currentCustomer?.name,
+                      customerName: canUseCustomerActions ? currentCustomer?.name : undefined,
                       isOutOfStock: true,
                       selectedImageUrl: activeImageUrl
                     })
@@ -1731,7 +1789,7 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
                     product: { ...liveProduct, name: waDisplayName },
                     price: waDisplayPrice,
                     sizeRequired: false,
-                    customerName: currentCustomer?.name,
+                    customerName: canUseCustomerActions ? currentCustomer?.name : undefined,
                     isOutOfStock: false,
                     selectedImageUrl: activeImageUrl
                   })}
@@ -1744,7 +1802,7 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
                       product: { ...liveProduct, name: waDisplayName },
                       price: waDisplayPrice,
                       sizeRequired: false,
-                      customerName: currentCustomer?.name,
+                      customerName: canUseCustomerActions ? currentCustomer?.name : undefined,
                       isOutOfStock: false,
                       selectedImageUrl: activeImageUrl
                     };
@@ -1768,7 +1826,7 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
                       product: { ...liveProduct, name: waDisplayName },
                       price: waDisplayPrice,
                       sizeRequired: false,
-                      customerName: currentCustomer?.name,
+                      customerName: canUseCustomerActions ? currentCustomer?.name : undefined,
                       isOutOfStock: false,
                       selectedImageUrl: activeImageUrl
                     })
@@ -1784,7 +1842,11 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
                   data-testid="combo-share-button"
                   onClick={async () => {
                     const allProducts = groups.flatMap((g) => g.items || []);
-                    const res = await shareProduct(liveProduct, comboInfo.price, settings?.shopName, allProducts);
+                    const res = await shareProduct(liveProduct, comboInfo.price, settings?.shopName, allProducts, {
+                      selectedImageUrl: activeImageUrl,
+                      shopLogoUrl: settings?.logoUrl,
+                      customerName: canUseCustomerActions ? currentCustomer?.name : undefined
+                    });
                     if (res === 'copied') {
                       pushCraftToast({ title: 'Product link copied!', tone: 'success', durationMs: 2600 });
                     } else if (res === 'failed') {

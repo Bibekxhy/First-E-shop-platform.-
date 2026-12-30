@@ -17,6 +17,8 @@ export interface GalleryPinchOptions<T extends HTMLElement = HTMLElement> {
   onColumnsChange: (nextCols: GridColumnCount) => void;
   enabled?: boolean;
   reducedMotion?: boolean;
+  /** When false (e.g. homepage guest mode or Close Grid Pop-up), pinch switches columns silently with zero HUD pop-up */
+  showHudEnabled?: boolean;
   onPinchStart?: (focalPoint: PinchFocalPoint, container: T, meta?: GalleryPinchCommitMeta) => void;
   onBeforeColumnChange?: (
     focalPoint: PinchFocalPoint,
@@ -40,12 +42,18 @@ export function useGalleryPinchGrid<T extends HTMLElement>({
   onColumnsChange,
   enabled = true,
   reducedMotion = false,
+  showHudEnabled = true,
   onPinchStart,
   onBeforeColumnChange,
   onPinchEnd,
   getHudDurationMs
 }: GalleryPinchOptions<T>) {
   const gridContainerRef = useRef<T | null>(null);
+  const [gridNode, setGridNode] = useState<T | null>(null);
+  const setGridContainerRef = useCallback((node: T | null) => {
+    gridContainerRef.current = node;
+    setGridNode(node);
+  }, []);
   const [isPinching, setIsPinching] = useState(false);
   const [previewScale, setPreviewScale] = useState(1);
   const [previewOrigin, setPreviewOrigin] = useState('center top');
@@ -57,6 +65,7 @@ export function useGalleryPinchGrid<T extends HTMLElement>({
     onColumnsChange,
     enabled,
     reducedMotion,
+    showHudEnabled,
     onPinchStart,
     onBeforeColumnChange,
     onPinchEnd,
@@ -67,6 +76,7 @@ export function useGalleryPinchGrid<T extends HTMLElement>({
     onColumnsChange,
     enabled,
     reducedMotion,
+    showHudEnabled,
     onPinchStart,
     onBeforeColumnChange,
     onPinchEnd,
@@ -76,7 +86,9 @@ export function useGalleryPinchGrid<T extends HTMLElement>({
   const syncPreviewOrigin = useCallback((focalPoint: PinchFocalPoint) => {
     const el = gridContainerRef.current;
     if (!el) return;
-    setPreviewOrigin(computePinchTransformOrigin(focalPoint, el.getBoundingClientRect()));
+    const origin = computePinchTransformOrigin(focalPoint, el.getBoundingClientRect());
+    el.style.transformOrigin = origin;
+    setPreviewOrigin(origin);
   }, []);
 
   useEffect(() => {
@@ -84,7 +96,13 @@ export function useGalleryPinchGrid<T extends HTMLElement>({
   }, [columns]);
 
   useEffect(() => {
-    const el = gridContainerRef.current;
+    if (!showHudEnabled) {
+      setHudVisible(false);
+    }
+  }, [showHudEnabled]);
+
+  useEffect(() => {
+    const el = gridNode ?? gridContainerRef.current;
     if (!el) return;
 
     let pinchActive = false;
@@ -121,6 +139,7 @@ export function useGalleryPinchGrid<T extends HTMLElement>({
     };
 
     const showHud = (cols: GridColumnCount) => {
+      if (!liveRef.current.showHudEnabled) return;
       setHudColumns(cols);
       setHudVisible(true);
       if (hudHideTimer !== null) window.clearTimeout(hudHideTimer);
@@ -161,6 +180,7 @@ export function useGalleryPinchGrid<T extends HTMLElement>({
       focalPoint: PinchFocalPoint,
       meta?: GalleryPinchCommitMeta
     ) => {
+      applyDomPreviewScale(1, true);
       liveRef.current.columns = nextCols;
       liveRef.current.onBeforeColumnChange?.(focalPoint, el, meta);
       liveRef.current.onColumnsChange(nextCols);
@@ -185,7 +205,6 @@ export function useGalleryPinchGrid<T extends HTMLElement>({
         liveRef.current.onPinchStart?.(mid, el);
         markPinchActive(true);
         setIsPinching(true);
-        showHud(liveRef.current.columns);
       }
     };
 
@@ -222,16 +241,22 @@ export function useGalleryPinchGrid<T extends HTMLElement>({
 
       anchorDistance = res.nextAnchorDistance;
       lastStepAt = res.nextLastStepAt;
-      applyDomPreviewScale(res.previewScale, res.changed);
 
       if (res.changed) {
         commitColumns(res.nextCols, mid);
+      } else {
+        applyDomPreviewScale(res.previewScale, false);
       }
     };
 
     const endTouchPinch = (e: TouchEvent) => {
       if (!pinchActive) return;
-      if (e.touches.length >= 2) return;
+      if (e.touches.length === 2) {
+        // Re-anchor cleanly when going from 3+ fingers back to 2 fingers
+        anchorDistance = Math.max(12, touchPairDistance(e.touches[0], e.touches[1]));
+        return;
+      }
+      if (e.touches.length > 2) return;
       pinchActive = false;
       anchorDistance = 0;
       suppressClickUntil = performance.now() + 220;
@@ -270,12 +295,11 @@ export function useGalleryPinchGrid<T extends HTMLElement>({
 
       wheelDeltaAccum = res.nextAccumulatedDeltaY;
       lastStepAt = res.nextLastStepAt;
-      applyDomPreviewScale(res.previewScale, res.changed);
 
       if (res.changed) {
         commitColumns(res.nextCols, pointerFocal);
       } else {
-        showHud(liveRef.current.columns);
+        applyDomPreviewScale(res.previewScale, false);
       }
 
       if (wheelSettleTimer !== null) window.clearTimeout(wheelSettleTimer);
@@ -345,11 +369,12 @@ export function useGalleryPinchGrid<T extends HTMLElement>({
 
       gestureLastScale = res.nextAnchorDistance / 100;
       lastStepAt = res.nextLastStepAt;
-      applyDomPreviewScale(res.previewScale, res.changed);
 
       if (res.changed) {
         const { focal, isSyntheticCenter } = resolveGestureFocal(e);
         commitColumns(res.nextCols, focal, { isSyntheticCenter });
+      } else {
+        applyDomPreviewScale(res.previewScale, false);
       }
     };
 
@@ -402,10 +427,11 @@ export function useGalleryPinchGrid<T extends HTMLElement>({
       if (pinchDatasetClearTimer !== null) window.clearTimeout(pinchDatasetClearTimer);
       liveRef.current.onPinchEnd?.();
     };
-  }, []);
+  }, [gridNode]);
 
   return {
     gridContainerRef,
+    setGridContainerRef,
     isPinching,
     previewScale,
     previewOrigin,

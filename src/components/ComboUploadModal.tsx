@@ -57,6 +57,15 @@ export const ComboUploadModal: React.FC<Props> = ({ isOpen, onClose, defaultSubc
     }
   }, [isOpen, defaultSubcategory]);
 
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const pickMain = async (e: React.ChangeEvent<HTMLInputElement>) => {

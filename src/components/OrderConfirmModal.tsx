@@ -41,6 +41,7 @@ import { useDialogA11y } from '../hooks/useDialogA11y';
 import { SheetGrabHandle, SheetFullScreenButton } from './SheetGrabHandle';
 import PinPickerModal from './PinPickerModal';
 import DeliveryPinCard from './DeliveryPinCard';
+import { requestEditProfileIntent } from './EditProfileModal';
 
 const ORDER_CONFETTI = [
   { cx: '-34px', cy: '-28px', cr: '-45deg', c: '#10b981', d: '40ms' },
@@ -1365,7 +1366,10 @@ export const OrderConfirmModal: React.FC = () => {
                           </div>
                           <button
                             type="button"
-                            onClick={() => setIsEditProfileOpen(true)}
+                            onClick={() => {
+                              requestEditProfileIntent({ tab: 'edit' });
+                              setIsEditProfileOpen(true);
+                            }}
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                           >
                             <Pencil size={11} aria-hidden="true" />

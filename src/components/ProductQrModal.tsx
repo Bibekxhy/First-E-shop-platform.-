@@ -28,12 +28,17 @@ export const ProductQrModal: React.FC<{
 
   useEffect(() => {
     const cleanup = () => document.body.classList.remove('np-qr-printing');
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
     window.addEventListener('afterprint', cleanup);
+    window.addEventListener('keydown', onKeyDown);
     return () => {
       cleanup();
       window.removeEventListener('afterprint', cleanup);
+      window.removeEventListener('keydown', onKeyDown);
     };
-  }, []);
+  }, [onClose]);
 
   const copy = async () => { try { await navigator.clipboard.writeText(url); setCopied(true); window.setTimeout(() => setCopied(false), 1800); } catch { /* ignore */ } };
   const download = () => {

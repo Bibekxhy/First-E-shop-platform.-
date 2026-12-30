@@ -132,6 +132,15 @@ export const DataResetBackupModal: React.FC = () => {
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    if (!isDataResetModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsDataResetModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isDataResetModalOpen, setIsDataResetModalOpen]);
+
   if (!isDataResetModalOpen) return null;
 
   const preview = getShopDataResetPreview();
@@ -291,6 +300,9 @@ export const DataResetBackupModal: React.FC = () => {
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Backup and Data Reset"
       onClick={() => setIsDataResetModalOpen(false)}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-3 sm:p-4 animate-in fade-in duration-150 cursor-pointer overflow-y-auto"
     >

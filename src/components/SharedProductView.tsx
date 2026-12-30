@@ -124,6 +124,7 @@ export const SharedProductView: React.FC = () => {
   const [notFound, setNotFound] = useState<boolean>(false);
   const [activeImageIdx, setActiveImageIdx] = useState<number>(0);
   const [selectedSize, setSelectedSize] = useState<string>('');
+  const [selectedComboPartIdx, setSelectedComboPartIdx] = useState<number | null>(null);
   const [showChart, setShowChart] = useState<boolean>(false);
   const [shareNote, setShareNote] = useState<string | null>(null);
   const [pendingOrderAfterLogin, setPendingOrderAfterLogin] = useState<boolean>(false);
@@ -261,7 +262,13 @@ export const SharedProductView: React.FC = () => {
   useEffect(() => {
     setActiveImageIdx(0);
     setSelectedSize(availableSizes[0] || '');
+    setSelectedComboPartIdx(null);
   }, [product?.id]);
+
+  const selectedComboPart = useMemo(() => {
+    if (selectedComboPartIdx === null || !product || !Array.isArray(product.comboParts)) return null;
+    return product.comboParts[selectedComboPartIdx] || null;
+  }, [product, selectedComboPartIdx]);
 
   // Keep client <head> metadata synchronized with active product
   useEffect(() => {
@@ -278,17 +285,38 @@ export const SharedProductView: React.FC = () => {
     };
   }, [routeKey, product, priceInfo.price, effectiveSettings.shopName, effectiveSettings.logoUrl, allCatalogItems]);
 
-  // Complete queued Order Now immediately after visitor finishes Customer sign-in
-  useEffect(() => {
-    if (!pendingOrderAfterLogin || !isCustomerAuthenticated || !product) return;
-    setPendingOrderAfterLogin(false);
+  const buildOrderPayload = useCallback((): ProductItem | null => {
+    if (!product) return null;
     const chosenImg = galleryImages[activeImageIdx] || galleryImages[0] || product.imageUrl || '';
-    const itemPayload: ProductItem = {
+    if (selectedComboPart && selectedComboPartIdx !== null) {
+      const partLabel = selectedComboPart.name?.trim() || `Piece ${selectedComboPartIdx + 1}`;
+      const partImg = selectedComboPart.imageUrl || chosenImg || product.imageUrl;
+      return {
+        ...product,
+        name: `${product.name} — ${partLabel}`,
+        price: selectedComboPart.price,
+        imageUrl: partImg,
+        images: partImg ? [partImg] : product.images,
+        selectedImageUrl: partImg,
+        comboPartId: selectedComboPart.id,
+        comboPartName: partLabel,
+        ...(selectedSize ? { selectedSize } : {})
+      };
+    }
+    return {
       ...product,
       imageUrl: chosenImg || product.imageUrl,
       selectedImageUrl: chosenImg || product.imageUrl,
       ...(selectedSize ? { selectedSize } : {})
     };
+  }, [product, galleryImages, activeImageIdx, selectedComboPart, selectedComboPartIdx, selectedSize]);
+
+  // Complete queued Order Now immediately after visitor finishes Customer sign-in
+  useEffect(() => {
+    if (!pendingOrderAfterLogin || !isCustomerAuthenticated || !product) return;
+    setPendingOrderAfterLogin(false);
+    const itemPayload = buildOrderPayload();
+    if (!itemPayload) return;
     setActivePortal('customer');
     setCurrentScreen('store');
     setOrderTargetItem(itemPayload);
@@ -303,9 +331,7 @@ export const SharedProductView: React.FC = () => {
     pendingOrderAfterLogin,
     isCustomerAuthenticated,
     product,
-    galleryImages,
-    activeImageIdx,
-    selectedSize,
+    buildOrderPayload,
     setActivePortal,
     setCurrentScreen,
     setOrderTargetItem
@@ -331,19 +357,14 @@ export const SharedProductView: React.FC = () => {
 
   const handleOrderClick = () => {
     if (!product || product.isOutOfStock) return;
-    const chosenImg = galleryImages[activeImageIdx] || galleryImages[0] || product.imageUrl || '';
     if (!isCustomerAuthenticated) {
       setPendingOrderAfterLogin(true);
       setActivePortal('customer');
       setIsCustomerAuthOpen(true);
       return;
     }
-    const itemPayload: ProductItem = {
-      ...product,
-      imageUrl: chosenImg || product.imageUrl,
-      selectedImageUrl: chosenImg || product.imageUrl,
-      ...(selectedSize ? { selectedSize } : {})
-    };
+    const itemPayload = buildOrderPayload();
+    if (!itemPayload) return;
     setActivePortal('customer');
     setCurrentScreen('store');
     setOrderTargetItem(itemPayload);
@@ -358,7 +379,12 @@ export const SharedProductView: React.FC = () => {
 
   const handleShareClick = async () => {
     if (!product) return;
-    const res = await shareProduct(product, priceInfo.price, effectiveSettings.shopName, allCatalogItems);
+    const chosenImg = galleryImages[activeImageIdx] || galleryImages[0] || product.imageUrl || '';
+    const res = await shareProduct(product, priceInfo.price, effectiveSettings.shopName, allCatalogItems, {
+      selectedImageUrl: chosenImg,
+      shopLogoUrl: effectiveSettings.logoUrl,
+      customerName: isCustomerAuthenticated ? currentCustomer?.name : undefined
+    });
     if (res === 'copied') setShareNote('Product link copied!');
     else if (res === 'whatsapp') setShareNote('Opening WhatsApp...');
     else if (res === 'failed') setShareNote('Could not share right now.');
@@ -372,8 +398,8 @@ export const SharedProductView: React.FC = () => {
 
   const currentImg = galleryImages[activeImageIdx] || galleryImages[0] || '';
   useEffect(() => {
-    if (currentImg) prewarmProductImage(currentImg);
-  }, [currentImg]);
+    if (currentImg || product) prewarmProductImage(currentImg, product || undefined);
+  }, [currentImg, product]);
 
   const sizeChart = product
     ? resolveProductSizeChart(product, getCategoryById(itemCategoryId(product))?.name)
@@ -384,7 +410,7 @@ export const SharedProductView: React.FC = () => {
         product,
         price: priceInfo.price,
         size: selectedSize || undefined,
-        customerName: currentCustomer?.name,
+        customerName: isCustomerAuthenticated ? currentCustomer?.name : undefined,
         isOutOfStock: Boolean(product.isOutOfStock),
         selectedImageUrl: currentImg
       }
@@ -726,21 +752,57 @@ export const SharedProductView: React.FC = () => {
 
                 {Array.isArray(product.comboParts) && product.comboParts.length > 0 && (
                   <div className="space-y-2 pt-1">
-                    <span className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      Includes {product.comboParts.length} Items
-                    </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Includes {product.comboParts.length} Items · Tap a piece to order separately
+                      </span>
+                      {selectedComboPartIdx !== null && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedComboPartIdx(null);
+                            setActiveImageIdx(0);
+                          }}
+                          className="text-[11px] font-bold text-[#1d6eed] hover:underline cursor-pointer shrink-0"
+                        >
+                          Order Full Set
+                        </button>
+                      )}
+                    </div>
                     <div className="grid grid-cols-2 gap-2">
-                      {product.comboParts.map((cp, idx) => (
-                        <div key={cp.id || idx} className="flex items-center gap-2 p-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60">
-                          {cp.imageUrl && (
-                            <img src={cp.imageUrl} alt={cp.name || 'Item'} className="w-10 h-10 rounded-lg object-cover shrink-0" />
-                          )}
-                          <div className="min-w-0">
-                            <p className="text-xs font-bold truncate">{cp.name || `Piece ${idx + 1}`}</p>
-                            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">Rs. {formatSharePrice(cp.price)}</p>
-                          </div>
-                        </div>
-                      ))}
+                      {product.comboParts.map((cp, idx) => {
+                        const isPicked = selectedComboPartIdx === idx;
+                        return (
+                          <button
+                            key={cp.id || idx}
+                            type="button"
+                            aria-pressed={isPicked}
+                            onClick={() => {
+                              const nextIdx = isPicked ? null : idx;
+                              setSelectedComboPartIdx(nextIdx);
+                              if (nextIdx !== null && cp.imageUrl) {
+                                const imgMatch = galleryImages.findIndex((u) => u === cp.imageUrl);
+                                if (imgMatch >= 0) setActiveImageIdx(imgMatch);
+                              } else if (nextIdx === null) {
+                                setActiveImageIdx(0);
+                              }
+                            }}
+                            className={`flex items-center gap-2 p-2 rounded-xl border text-left transition-all cursor-pointer ${
+                              isPicked
+                                ? 'border-[#1d6eed] bg-blue-50/80 dark:bg-blue-950/40 ring-1 ring-[#1d6eed]'
+                                : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 hover:border-slate-300 dark:hover:border-slate-700'
+                            }`}
+                          >
+                            {cp.imageUrl && (
+                              <img src={cp.imageUrl} alt={cp.name || 'Item'} className="w-10 h-10 rounded-lg object-cover shrink-0" />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-bold truncate text-slate-900 dark:text-white">{cp.name || `Piece ${idx + 1}`}</p>
+                              <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">Rs. {formatSharePrice(cp.price)}</p>
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -755,7 +817,17 @@ export const SharedProductView: React.FC = () => {
                     className="w-full py-3.5 px-5 rounded-2xl bg-[#1d6eed] hover:bg-[#1558c7] active:scale-[0.99] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer"
                   >
                     <ShoppingCart size={17} />
-                    <span>{isCustomerAuthenticated ? (isCombo(product) ? 'View Set & Order' : 'Order Now') : 'Sign in to Order'}</span>
+                    <span>
+                      {selectedComboPart
+                        ? isCustomerAuthenticated
+                          ? `Order ${selectedComboPart.name || 'Piece'} · Rs. ${formatSharePrice(selectedComboPart.price)}`
+                          : `Sign in to Order ${selectedComboPart.name || 'Piece'}`
+                        : isCustomerAuthenticated
+                        ? isCombo(product)
+                          ? 'Order Full Set'
+                          : 'Order Now'
+                        : 'Sign in to Order'}
+                    </span>
                   </button>
                 )}
 

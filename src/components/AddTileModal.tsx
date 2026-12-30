@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useStore } from '../context/StoreContext';
 import { X, Plus, Sparkles } from 'lucide-react';
 import { CompressingReader } from '../utils/image';
@@ -14,7 +15,21 @@ export const AddTileModal: React.FC<AddTileModalProps> = ({ isOpen, onClose }) =
   const [pngUrl, setPngUrl] = useState<string | null>(null);
   const [error, setError] = useState('');
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    const hadOverflow = document.body.classList.contains('overflow-hidden');
+    document.body.classList.add('overflow-hidden');
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (!hadOverflow) document.body.classList.remove('overflow-hidden');
+    };
+  }, [isOpen, onClose]);
+
+  if (!isOpen || typeof document === 'undefined') return null;
 
   const handlePngUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -62,10 +77,13 @@ export const AddTileModal: React.FC<AddTileModalProps> = ({ isOpen, onClose }) =
     onClose();
   };
 
-  return (
+  return createPortal(
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Add New Category Title"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150 cursor-pointer overflow-y-auto"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150 cursor-pointer overflow-y-auto"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -204,6 +222,7 @@ export const AddTileModal: React.FC<AddTileModalProps> = ({ isOpen, onClose }) =
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

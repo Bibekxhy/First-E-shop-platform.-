@@ -425,18 +425,23 @@ const StoreRoot: React.FC = () => {
 
   // Lock body scroll when any modal overlay or portal dialog is active
   React.useEffect(() => {
+    const canUnlockBody = () =>
+      document.body.dataset.npOwnerToolOpen !== 'true' &&
+      document.body.dataset.npFullViewOpen !== 'true' &&
+      document.body.dataset.npDrawerOpen !== 'true' &&
+      document.body.dataset.npFilterOpen !== 'true';
     if (isModalActive) {
       document.body.dataset.npAppModalOpen = 'true';
       document.body.classList.add('overflow-hidden');
     } else {
       delete document.body.dataset.npAppModalOpen;
-      if (document.body.dataset.npOwnerToolOpen !== 'true' && document.body.dataset.npFullViewOpen !== 'true') {
+      if (canUnlockBody()) {
         document.body.classList.remove('overflow-hidden');
       }
     }
     return () => {
       delete document.body.dataset.npAppModalOpen;
-      if (document.body.dataset.npOwnerToolOpen !== 'true' && document.body.dataset.npFullViewOpen !== 'true') {
+      if (canUnlockBody()) {
         document.body.classList.remove('overflow-hidden');
       }
     };

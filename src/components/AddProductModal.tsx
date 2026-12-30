@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useStore } from '../context/StoreContext';
 import { X, Plus } from 'lucide-react';
 import { ApparelCategory, GenderMode } from '../types/store';
@@ -91,6 +91,15 @@ export const AddProductModal: React.FC = () => {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uploadCategory, isAddProductOpen, productDraft]);
+
+  useEffect(() => {
+    if (!isAddProductOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsAddProductOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isAddProductOpen, setIsAddProductOpen]);
 
   if (!isAddProductOpen) return null;
 

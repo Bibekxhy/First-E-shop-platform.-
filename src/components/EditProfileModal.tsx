@@ -41,6 +41,17 @@ import { SheetGrabHandle } from './SheetGrabHandle';
 
 type CustomerTab = 'overview' | 'edit' | 'security';
 
+interface EditProfileOpenIntent {
+  tab?: CustomerTab;
+  notice?: string;
+}
+
+let pendingEditProfileIntent: EditProfileOpenIntent | null = null;
+
+export const requestEditProfileIntent = (intent: EditProfileOpenIntent): void => {
+  pendingEditProfileIntent = intent;
+};
+
 const INPUT_CLASS =
   'w-full min-h-11 px-3.5 py-2.5 text-sm bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-xl text-zinc-950 dark:text-zinc-50 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 transition-colors focus:outline-none focus:ring-2 focus:ring-zinc-900 dark:focus:ring-zinc-100 focus:border-transparent';
 const LABEL_CLASS = 'block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5';
@@ -68,6 +79,7 @@ export const EditProfileModal: React.FC = () => {
   const isActiveCustomer = currentScreen === 'store' && activePortal === 'customer' && isCustomerAuthenticated && Boolean(currentCustomer);
 
   const [activeTab, setActiveTab] = useState<CustomerTab>('overview');
+  const [editNotice, setEditNotice] = useState('');
   const [securityInitialOpen, setSecurityInitialOpen] = useState<'' | 'pin' | 'email'>('');
 
   const [editName, setEditName] = useState('');
@@ -120,7 +132,10 @@ export const EditProfileModal: React.FC = () => {
 
   useEffect(() => {
     if (isEditProfileOpen) {
-      setActiveTab('overview');
+      const intent = pendingEditProfileIntent;
+      pendingEditProfileIntent = null;
+      setActiveTab(intent?.tab || 'overview');
+      setEditNotice(intent?.notice || '');
       setSecurityInitialOpen('');
       setIsEditingShopName(false);
       setIsChangingOwnerCreds(false);
@@ -906,6 +921,12 @@ export const EditProfileModal: React.FC = () => {
               {/* TAB 2: EDIT DETAILS & NEPAL ADDRESS */}
               {activeTab === 'edit' && (
                 <form onSubmit={handleSaveCustomerInfo} noValidate className="space-y-4">
+                  {editNotice && !phoneError && (
+                    <div role="status" className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs font-medium text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                      <MapPin size={15} className="shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                      <span>{editNotice}</span>
+                    </div>
+                  )}
                   {phoneError && (
                     <div role="alert" className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs font-medium text-rose-700 dark:text-rose-300 flex items-start gap-2">
                       <AlertCircle size={15} className="shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />

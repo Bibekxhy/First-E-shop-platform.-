@@ -652,6 +652,14 @@ export function createAuthActions(deps: AuthActionDeps) {
     if (typeof prefs.closeGridPopup === 'boolean') payload.closeGridPopup = prefs.closeGridPopup;
     if (typeof prefs.gridAnimations === 'boolean') payload.gridAnimations = prefs.gridAnimations;
     if (typeof prefs.gridMusic === 'boolean') payload.gridMusic = prefs.gridMusic;
+    if (
+      prefs.gridColumns === 1 ||
+      prefs.gridColumns === 2 ||
+      prefs.gridColumns === 3 ||
+      prefs.gridColumns === 4
+    ) {
+      payload.gridColumns = prefs.gridColumns;
+    }
     if (Object.keys(payload).length === 0) {
       return { ok: false, error: 'No preference changes specified.' };
     }
@@ -661,10 +669,16 @@ export function createAuthActions(deps: AuthActionDeps) {
       typeof prevCustomer.preferences?.closeGridPopup === 'boolean'
         ? prevCustomer.preferences.closeGridPopup
         : true;
+    const prevRawCols = Number(prevCustomer.preferences?.gridColumns);
+    const prevGridColumns: 1 | 2 | 3 | 4 =
+      prevRawCols === 1 || prevRawCols === 2 || prevRawCols === 3 || prevRawCols === 4
+        ? prevRawCols
+        : 4;
     const prevPrefs: CustomerPreferences = {
       closeGridPopup: prevClosePopup,
       gridAnimations: prevClosePopup ? false : Boolean(prevCustomer.preferences?.gridAnimations),
-      gridMusic: prevClosePopup ? false : Boolean(prevCustomer.preferences?.gridMusic)
+      gridMusic: prevClosePopup ? false : Boolean(prevCustomer.preferences?.gridMusic),
+      gridColumns: prevGridColumns
     };
     const nextClosePopup = payload.closeGridPopup ?? prevPrefs.closeGridPopup;
 
@@ -675,7 +689,7 @@ export function createAuthActions(deps: AuthActionDeps) {
       };
     }
 
-    if (nextClosePopup) {
+    if (nextClosePopup && payload.closeGridPopup === true) {
       payload.gridAnimations = false;
       payload.gridMusic = false;
     }
@@ -683,7 +697,8 @@ export function createAuthActions(deps: AuthActionDeps) {
     const nextPrefs: CustomerPreferences = {
       closeGridPopup: nextClosePopup,
       gridAnimations: nextClosePopup ? false : (payload.gridAnimations ?? prevPrefs.gridAnimations),
-      gridMusic: nextClosePopup ? false : (payload.gridMusic ?? prevPrefs.gridMusic)
+      gridMusic: nextClosePopup ? false : (payload.gridMusic ?? prevPrefs.gridMusic),
+      gridColumns: payload.gridColumns ?? prevPrefs.gridColumns
     };
 
     if (!nextPrefs.gridMusic) {

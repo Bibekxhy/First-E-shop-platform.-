@@ -21,8 +21,16 @@ export const FavouriteProductOverlay: React.FC<{ item: ProductItem; onClose: () 
   const image = (item.imageUrl && item.imageUrl.trim()) || (Array.isArray(item.images) && item.images[0]) || '';
 
   useEffect(() => {
-    if (image) prewarmProductImage(image);
-  }, [image]);
+    if (image || item) prewarmProductImage(image, item);
+  }, [image, item]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   if (isCombo(item)) {
     return <ComboDetailModal product={item} onClose={onClose} />;

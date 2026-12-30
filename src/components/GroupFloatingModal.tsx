@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useStore } from '../context/StoreContext';
 import { X, ZoomIn, ShoppingBag, Check, Trash2, ImagePlus, Loader2, Plus, AlertTriangle } from 'lucide-react';
 import { ProductGroup, ProductItem } from '../types/store';
@@ -8,6 +8,7 @@ import { withoutAnglesAt, withoutBackAt } from '../utils/sides';
 import { useSheetSwipeGesture } from '../hooks/useSheetSwipeGesture';
 import { useLongPress } from '../hooks/useLongPress';
 import { SheetGrabHandle, SheetFullScreenButton } from './SheetGrabHandle';
+import { savePendingGuestOrder } from '../utils/viewState';
 
 const cloneGroup = (group: ProductGroup): ProductGroup => ({
   ...group,
@@ -187,6 +188,24 @@ export const GroupFloatingModal: React.FC = () => {
     isOpen: Boolean(floatingGroup && activeGroup)
   });
 
+  useEffect(() => {
+    if (!floatingGroup || !activeGroup) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setConfirmDeleteChoice(null);
+        setPendingAddedEntries([]);
+        setPendingDeletes([]);
+        setHasUnsavedChanges(false);
+        setSaveSuccess(false);
+        setDraftGroup(null);
+        setSelectedChoiceId(null);
+        setFloatingGroup(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [floatingGroup, activeGroup, setFloatingGroup]);
+
   if (!floatingGroup || !activeGroup) return null;
 
   const currentChoice =
@@ -206,12 +225,17 @@ export const GroupFloatingModal: React.FC = () => {
 
   const handleOrderChoice = (choice: typeof allClothingChoices[0]) => {
     if (choice?.item?.isOutOfStock) return;
+    const designatedImage = choice.imageUrl;
     if (!isCustomerAuthenticated || currentScreen !== 'store' || activePortal !== 'customer') {
+      savePendingGuestOrder({
+        productId: choice.item.id,
+        productName: choice.name,
+        selectedImageUrl: designatedImage
+      });
       setFloatingGroup(null);
       setIsCustomerAuthOpen(true);
       return;
     }
-    const designatedImage = choice.imageUrl;
     setFloatingGroup(null);
     setOrderTargetItem({
       ...choice.item,
@@ -376,6 +400,9 @@ export const GroupFloatingModal: React.FC = () => {
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={activeGroup.name || 'Product Group'}
       onClick={handleCloseWithoutSaving}
       className={`fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-4 animate-in fade-in duration-150 cursor-pointer overflow-y-auto ${sheet.backdropFullScreenClass}`}
     >

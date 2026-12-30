@@ -1,13 +1,14 @@
 /* ============================================================================
  * SAITAMA — "SERIOUS PUNCH · LIVE EARTHQUAKE SHATTER" (GRID 4 WORLD ANIMATION)
- * Future-proof live storefront cracking -> manga impact flash -> rolling dust wall
+ * Future-proof live storefront cracking -> vacuum inhale -> 2-beat sakuga manga
+ * impact -> Serious Punch sky-split & rolling sandstone dust wall
  * ============================================================================ */
 
 @keyframes npSaitamaLiveQuake {
   0%   { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
-  10%  { transform: translate3d(-16px, 11px, 0) scale(1.012) rotate(-0.95deg); }
-  22%  { transform: translate3d(18px, -12px, 0) scale(0.994) rotate(1.05deg); }
-  36%  { transform: translate3d(-15px, 9px, 0) rotate(-0.85deg); }
+  10%  { transform: translate3d(-17px, 12px, 0) scale(1.014) rotate(-1deg); }
+  22%  { transform: translate3d(19px, -13px, 0) scale(0.993) rotate(1.1deg); }
+  36%  { transform: translate3d(-16px, 10px, 0) rotate(-0.9deg); }
   50%  { transform: translate3d(16px, -10px, 0) rotate(0.9deg); }
   64%  { transform: translate3d(-13px, 8px, 0) rotate(-0.75deg); }
   78%  { transform: translate3d(12px, -7px, 0) rotate(0.65deg); }
@@ -18,17 +19,17 @@
 /* Rapid high-frequency tectonic tremor matching the 480..710ms pre-drop vacuum breath */
 @keyframes npSaitamaLiveQuakeTension {
   0%   { transform: translate3d(-5px, 3px, 0) scale(1.003); }
-  20%  { transform: translate3d(6px, -4px, 0) scale(1.006); }
-  40%  { transform: translate3d(-7px, -3px, 0) scale(1.009); }
-  60%  { transform: translate3d(7px, 4px, 0) scale(1.012); }
-  80%  { transform: translate3d(-8px, -4px, 0) scale(1.015); }
-  100% { transform: translate3d(6px, 3px, 0) scale(1.018); }
+  20%  { transform: translate3d(6px, -4px, 0) scale(1.007); }
+  40%  { transform: translate3d(-7px, -3px, 0) scale(1.011); }
+  60%  { transform: translate3d(8px, 4px, 0) scale(1.015); }
+  80%  { transform: translate3d(-9px, -4px, 0) scale(1.019); }
+  100% { transform: translate3d(7px, 3px, 0) scale(1.022); }
 }
 
 @keyframes npSaitamaHeaderQuake {
   0%   { transform: translate3d(0, 0, 0); }
-  14%  { transform: translate3d(-11px, 6px, 0); }
-  28%  { transform: translate3d(12px, -7px, 0); }
+  14%  { transform: translate3d(-12px, 7px, 0); }
+  28%  { transform: translate3d(13px, -7px, 0); }
   46%  { transform: translate3d(-10px, 6px, 0); }
   66%  { transform: translate3d(9px, -5px, 0); }
   84%  { transform: translate3d(-7px, 4px, 0); }
@@ -82,21 +83,281 @@
   animation: npSaitamaAftershockRecoil 1.52s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* ============================================================================
+ * CINEMATIC "SERIOUS SERIES" WIDESCREEN LETTERBOX BARS
+ * ============================================================================ */
+@keyframes npSaitamaLetterboxInTop {
+  0%   { transform: translate3d(0, -100%, 0); opacity: 0; }
+  18%  { transform: translate3d(0, 0, 0); opacity: 0.92; }
+  100% { transform: translate3d(0, 0, 0); opacity: 0.96; }
+}
+
+@keyframes npSaitamaLetterboxInBottom {
+  0%   { transform: translate3d(0, 100%, 0); opacity: 0; }
+  18%  { transform: translate3d(0, 0, 0); opacity: 0.92; }
+  100% { transform: translate3d(0, 0, 0); opacity: 0.96; }
+}
+
+@keyframes npSaitamaLetterboxReleaseTop {
+  0%   { transform: translate3d(0, 0, 0); opacity: 0.96; }
+  38%  { transform: translate3d(0, 0, 0); opacity: 0.9; }
+  100% { transform: translate3d(0, -105%, 0); opacity: 0; }
+}
+
+@keyframes npSaitamaLetterboxReleaseBottom {
+  0%   { transform: translate3d(0, 0, 0); opacity: 0.96; }
+  38%  { transform: translate3d(0, 0, 0); opacity: 0.9; }
+  100% { transform: translate3d(0, 105%, 0); opacity: 0; }
+}
+
+.np-saitama-letterbox-top,
+.np-saitama-letterbox-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: clamp(14px, 3.2vh, 30px);
+  background: linear-gradient(180deg, rgba(10, 7, 6, 0.96), rgba(18, 10, 8, 0.88));
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.np-saitama-letterbox-top {
+  top: 0;
+  border-bottom: 1px solid rgba(251, 191, 36, 0.28);
+  animation: npSaitamaLetterboxInTop 680ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.np-saitama-letterbox-bottom {
+  bottom: 0;
+  border-top: 1px solid rgba(239, 68, 68, 0.32);
+  animation: npSaitamaLetterboxInBottom 680ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.np-saitama-letterbox-top--release {
+  animation: npSaitamaLetterboxReleaseTop 1.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.np-saitama-letterbox-bottom--release {
+  animation: npSaitamaLetterboxReleaseBottom 1.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* ============================================================================
+ * TECTONIC VIGNETTE & 0..100ms WIND-UP AIR-COMPRESSION CONE
+ * ============================================================================ */
 @keyframes npSaitamaQuakeVignette {
   0%   { opacity: 0; }
-  14%  { opacity: 0.78; }
-  68%  { opacity: 0.88; }
+  14%  { opacity: 0.82; }
+  68%  { opacity: 0.9; }
   100% { opacity: 1; }
 }
 
 .np-saitama-quake-vignette {
   background: radial-gradient(
-    circle at 50% 48%,
-    rgba(255, 244, 214, 0) 28%,
-    rgba(24, 14, 8, 0.24) 72%,
-    rgba(12, 8, 5, 0.56) 100%
+    circle at var(--saitama-cx, 50%) var(--saitama-cy, 48%),
+    rgba(255, 244, 214, 0) 26%,
+    rgba(24, 14, 8, 0.26) 70%,
+    rgba(12, 7, 5, 0.62) 100%
   );
   animation: npSaitamaQuakeVignette 710ms ease-out forwards;
+}
+
+@keyframes npSaitamaApproachCone {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(2.2) rotate(-18deg);
+  }
+  50% {
+    opacity: 0.72;
+    transform: translate(-50%, -50%) scale(1.15) rotate(-6deg);
+  }
+  100% {
+    opacity: 0.95;
+    transform: translate(-50%, -50%) scale(0.42) rotate(0deg);
+  }
+}
+
+.np-saitama-approach-cone {
+  position: absolute;
+  top: var(--saitama-cy, 48%);
+  left: var(--saitama-cx, 50%);
+  width: min(88vw, 560px);
+  height: min(88vw, 560px);
+  border-radius: 9999px;
+  border: 3px solid rgba(255, 247, 237, 0.65);
+  box-shadow:
+    0 0 36px rgba(251, 146, 60, 0.42),
+    inset 0 0 42px rgba(254, 243, 199, 0.28);
+  animation: npSaitamaApproachCone 105ms cubic-bezier(0.22, 0.9, 0.32, 1) forwards;
+  will-change: transform, opacity;
+}
+
+/* ============================================================================
+ * 100ms FIST HIT-STOP IMPACT FLASH, KNUCKLE CRATER & 280ms FRACTURE SURGE
+ * ============================================================================ */
+@keyframes npSaitamaPunchHitflash {
+  0%   { opacity: 0; }
+  16%  { opacity: 0.86; }
+  52%  { opacity: 0.44; }
+  100% { opacity: 0; }
+}
+
+.np-saitama-punch-hitflash {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(
+      circle at var(--saitama-cx, 50%) var(--saitama-cy, 48%),
+      rgba(255, 255, 255, 0.95) 0%,
+      rgba(254, 240, 138, 0.62) 22%,
+      rgba(220, 38, 38, 0.28) 54%,
+      rgba(15, 10, 8, 0.48) 100%
+    );
+  animation: npSaitamaPunchHitflash 95ms linear forwards;
+  will-change: opacity;
+}
+
+@keyframes npSaitamaCraterRing {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.25) rotate(-10deg);
+  }
+  14% {
+    opacity: 0.96;
+    transform: translate(-50%, -50%) scale(1.02) rotate(0deg);
+  }
+  70% {
+    opacity: 0.82;
+    transform: translate(-50%, -50%) scale(1.18) rotate(3deg);
+  }
+  100% {
+    opacity: 0.62;
+    transform: translate(-50%, -50%) scale(1.34) rotate(5deg);
+  }
+}
+
+.np-saitama-crater-ring {
+  position: absolute;
+  top: var(--saitama-cy, 48%);
+  left: var(--saitama-cx, 50%);
+  width: min(62vw, 390px);
+  height: min(62vw, 390px);
+  border-radius: 9999px;
+  background:
+    radial-gradient(
+      circle,
+      rgba(255, 251, 235, 0.34) 0%,
+      rgba(234, 88, 12, 0.22) 38%,
+      rgba(18, 10, 6, 0.46) 56%,
+      rgba(239, 68, 68, 0.32) 66%,
+      rgba(0, 0, 0, 0) 76%
+    );
+  box-shadow:
+    inset 0 0 28px rgba(251, 191, 36, 0.5),
+    0 0 24px rgba(185, 28, 28, 0.35);
+  animation: npSaitamaCraterRing 610ms cubic-bezier(0.14, 0.96, 0.26, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes npSaitamaFractureFlash {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.55);
+  }
+  20% {
+    opacity: 0.88;
+    transform: translate(-50%, -50%) scale(1.18);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.95);
+  }
+}
+
+.np-saitama-fracture-flash {
+  position: absolute;
+  top: var(--saitama-cy, 48%);
+  left: var(--saitama-cx, 50%);
+  width: min(82vw, 540px);
+  height: min(82vw, 540px);
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    rgba(254, 240, 138, 0.58) 0%,
+    rgba(239, 68, 68, 0.44) 38%,
+    rgba(220, 38, 38, 0) 72%
+  );
+  animation: npSaitamaFractureFlash 240ms cubic-bezier(0.16, 0.9, 0.28, 1) forwards;
+  will-change: transform, opacity;
+}
+
+/* ============================================================================
+ * 480..710ms PRE-DROP OPM AIR-VACUUM IMPLOSION HALO
+ * ============================================================================ */
+@keyframes npSaitamaVacuumRing {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(2.15) rotate(0deg);
+  }
+  22% {
+    opacity: 0.86;
+    transform: translate(-50%, -50%) scale(1.48) rotate(-14deg);
+  }
+  75% {
+    opacity: 0.96;
+    transform: translate(-50%, -50%) scale(0.54) rotate(-36deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(0.18) rotate(-52deg);
+  }
+}
+
+@keyframes npSaitamaVacuumCore {
+  0% {
+    opacity: 0.15;
+    transform: translate(-50%, -50%) scale(1.45);
+  }
+  65% {
+    opacity: 0.9;
+    transform: translate(-50%, -50%) scale(0.62);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(0.32);
+  }
+}
+
+.np-saitama-vacuum-ring {
+  position: absolute;
+  top: var(--saitama-cy, 48%);
+  left: var(--saitama-cx, 50%);
+  width: min(86vw, 86vh);
+  height: min(86vw, 86vh);
+  border-radius: 9999px;
+  border: 4px dashed rgba(254, 240, 138, 0.82);
+  box-shadow:
+    0 0 28px rgba(239, 68, 68, 0.65),
+    inset 0 0 42px rgba(251, 146, 60, 0.45);
+  animation: npSaitamaVacuumRing 235ms cubic-bezier(0.55, 0.05, 0.85, 0.45) forwards;
+  will-change: transform, opacity;
+}
+
+.np-saitama-vacuum-core {
+  position: absolute;
+  top: var(--saitama-cy, 48%);
+  left: var(--saitama-cx, 50%);
+  width: min(46vw, 300px);
+  height: min(46vw, 300px);
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(251, 191, 36, 0.78) 36%,
+    rgba(220, 38, 38, 0.45) 66%,
+    rgba(220, 38, 38, 0) 100%
+  );
+  animation: npSaitamaVacuumCore 235ms cubic-bezier(0.55, 0.08, 0.82, 0.35) forwards;
+  will-change: transform, opacity;
 }
 
 /* Spiderweb Earthquake Cracks ripping straight across the live frontend starting on exact 100ms impact (610ms -> 710ms) */
@@ -135,12 +396,12 @@
     clip-path: circle(0% at 50% 50%);
   }
   26% {
-    opacity: 0.72;
+    opacity: 0.78;
     transform: translate(-50%, -50%) scale(1.2) rotate(42deg);
     clip-path: circle(56% at 50% 50%);
   }
   100% {
-    opacity: 0.9;
+    opacity: 0.94;
     transform: translate(-50%, -50%) scale(1.5) rotate(44deg);
     clip-path: circle(142% at 50% 50%);
   }
@@ -154,7 +415,7 @@
   height: max(124vw, 124vh);
   max-width: none;
   object-fit: cover;
-  filter: drop-shadow(0 0 8px rgba(249, 115, 22, 0.55)) drop-shadow(0 2px 3px rgba(0, 0, 0, 0.5));
+  filter: drop-shadow(0 0 9px rgba(249, 115, 22, 0.62)) drop-shadow(0 2px 3px rgba(0, 0, 0, 0.56));
   animation: npSaitamaCracksPrimary 610ms cubic-bezier(0.14, 1, 0.28, 1) forwards;
   will-change: transform, clip-path, opacity;
 }
@@ -167,7 +428,7 @@
   height: max(136vw, 136vh);
   max-width: none;
   object-fit: cover;
-  filter: drop-shadow(0 0 6px rgba(234, 88, 12, 0.36));
+  filter: drop-shadow(0 0 7px rgba(234, 88, 12, 0.44));
   /* Fires ~150ms post-impact (~250..280ms total) right on the secondary tectonic crunch */
   animation: npSaitamaCracksSecondary 470ms cubic-bezier(0.16, 1, 0.3, 1) 140ms both;
   will-change: transform, clip-path, opacity;
@@ -189,9 +450,9 @@
   border-radius: 9999px;
   background: radial-gradient(
     circle,
-    rgba(255, 251, 235, 0.88) 0%,
-    rgba(251, 146, 60, 0.54) 32%,
-    rgba(220, 38, 38, 0.24) 58%,
+    rgba(255, 251, 235, 0.9) 0%,
+    rgba(251, 146, 60, 0.56) 32%,
+    rgba(220, 38, 38, 0.28) 58%,
     rgba(220, 38, 38, 0) 76%
   );
   animation: npSaitamaEpicenterGlow 610ms ease-out forwards;
@@ -262,16 +523,35 @@
     transform: translate(-50%, -50%) scale(0.14);
   }
   12% {
-    opacity: 0.96;
+    opacity: 0.98;
     transform: translate(-50%, -50%) scale(0.76);
   }
   55% {
-    opacity: 0.58;
+    opacity: 0.6;
     transform: translate(-50%, -50%) scale(2.35);
   }
   100% {
     opacity: 0;
     transform: translate(-50%, -50%) scale(3.65);
+  }
+}
+
+@keyframes npSaitamaShockwaveAftershock {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.18);
+  }
+  15% {
+    opacity: 0.84;
+    transform: translate(-50%, -50%) scale(0.84);
+  }
+  60% {
+    opacity: 0.42;
+    transform: translate(-50%, -50%) scale(2.65);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(4.05);
   }
 }
 
@@ -307,57 +587,70 @@
 
 /* Ring 3: Secondary crimson tectonic ground-wave timed to the 280ms crack fracture surge */
 .np-saitama-shockwave-ring--seismic {
-  border: 3px solid rgba(220, 38, 38, 0.82);
+  border: 3px solid rgba(220, 38, 38, 0.84);
   box-shadow:
-    0 0 18px rgba(185, 28, 28, 0.58),
-    0 0 38px rgba(251, 191, 36, 0.36),
-    inset 0 0 16px rgba(249, 115, 22, 0.42);
+    0 0 18px rgba(185, 28, 28, 0.62),
+    0 0 38px rgba(251, 191, 36, 0.38),
+    inset 0 0 16px rgba(249, 115, 22, 0.44);
   animation: npSaitamaShockwaveSeismic 440ms cubic-bezier(0.16, 0.9, 0.28, 1) 165ms both;
 }
 
 /* Ring 4: Supersonic detonation ring punching through the rolling dust wall on the 710ms bass drop */
 .np-saitama-shockwave-ring--detonation {
-  border: 7px solid rgba(255, 248, 231, 0.92);
+  border: 7px solid rgba(255, 248, 231, 0.94);
   box-shadow:
-    0 0 34px rgba(245, 158, 11, 0.78),
-    0 0 64px rgba(220, 38, 38, 0.48),
-    inset 0 0 28px rgba(231, 215, 188, 0.55);
+    0 0 34px rgba(245, 158, 11, 0.82),
+    0 0 64px rgba(220, 38, 38, 0.52),
+    inset 0 0 28px rgba(231, 215, 188, 0.58);
   animation: npSaitamaShockwaveDetonation 620ms cubic-bezier(0.14, 0.92, 0.22, 1) 30ms both;
 }
 
-/* Saitama's Serious Punch Red-Gloved Fist Slam (710ms: peaks right at 14% = 100ms impact transient!) */
+/* Ring 5: Secondary golden-crimson aftershock echo trailing behind the detonation ring */
+.np-saitama-shockwave-ring--aftershock {
+  border: 4px solid rgba(251, 191, 36, 0.78);
+  box-shadow:
+    0 0 26px rgba(239, 68, 68, 0.55),
+    inset 0 0 24px rgba(255, 251, 235, 0.36);
+  animation: npSaitamaShockwaveAftershock 760ms cubic-bezier(0.16, 0.9, 0.28, 1) 130ms both;
+}
+
+/* Saitama's Serious Punch Red-Gloved Fist Slam (710ms: peaks with brief hit-stop snap at 14% = 100ms!) */
 @keyframes npSaitamaFistSlam {
   0% {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(0.14) rotate(-14deg);
+    transform: translate(-50%, -50%) scale(0.12) rotate(-16deg);
   }
   7% {
-    opacity: 0.82;
-    transform: translate(-50%, -50%) scale(0.58) rotate(-6deg);
+    opacity: 0.86;
+    transform: translate(-50%, -50%) scale(0.62) rotate(-6deg);
   }
   14% {
     opacity: 1;
-    transform: translate(-50%, -50%) scale(1.26) rotate(3.2deg);
+    transform: translate(-50%, -50%) scale(1.32) rotate(3.6deg);
   }
-  23% {
+  19% {
     opacity: 1;
-    transform: translate(-50%, -50%) scale(0.98) rotate(-2deg);
+    transform: translate(-50%, -50%) scale(1.28) rotate(2.8deg);
   }
-  42% {
+  26% {
     opacity: 1;
-    transform: translate(-50%, -50%) scale(1.07) rotate(1.6deg);
+    transform: translate(-50%, -50%) scale(0.97) rotate(-2.2deg);
+  }
+  44% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.08) rotate(1.8deg);
   }
   68% {
     opacity: 0.98;
-    transform: translate(-50%, -50%) scale(1.03) rotate(-1.2deg);
+    transform: translate(-50%, -50%) scale(1.02) rotate(-1.4deg);
   }
-  90% {
-    opacity: 0.95;
-    transform: translate(-50%, -50%) scale(1.18) rotate(1deg);
+  88% {
+    opacity: 0.96;
+    transform: translate(-50%, -50%) scale(1.22) rotate(1.4deg);
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(1.48) rotate(2.5deg);
+    transform: translate(-50%, -50%) scale(1.56) rotate(3deg);
   }
 }
 
@@ -368,17 +661,21 @@
   width: min(76vw, 430px);
   height: min(76vw, 430px);
   object-fit: contain;
-  filter: drop-shadow(0 12px 32px rgba(185, 28, 28, 0.58)) drop-shadow(0 0 20px rgba(251, 191, 36, 0.6));
+  filter:
+    drop-shadow(0 12px 32px rgba(185, 28, 28, 0.64))
+    drop-shadow(0 0 22px rgba(251, 191, 36, 0.68));
   animation: npSaitamaFistSlam 710ms cubic-bezier(0.12, 0.92, 0.24, 1) forwards;
   will-change: transform, opacity;
 }
 
-/* 2-3 Frame One Punch Man High-Contrast Manga Impact Flash (snaps on exact 710ms bass drop) */
+/* ============================================================================
+ * 2-BEAT ONE PUNCH MAN SAKUGA MANGA IMPACT SEQUENCE (710ms BASS DROP)
+ * ============================================================================ */
 @keyframes npSaitamaMangaImpact {
-  0%   { opacity: 0; }
-  10%  { opacity: 1; }
-  58%  { opacity: 0.96; }
-  100% { opacity: 0; }
+  0%   { opacity: 0; transform: scale(1.04); }
+  12%  { opacity: 1; transform: scale(1); }
+  62%  { opacity: 0.96; transform: scale(1.02); }
+  100% { opacity: 0; transform: scale(1.08); }
 }
 
 .np-saitama-manga-impact {
@@ -386,13 +683,82 @@
   inset: 0;
   background:
     repeating-conic-gradient(
-      from 0deg at 50% 48%,
-      rgba(15, 12, 10, 0.92) 0deg 3.2deg,
-      rgba(255, 252, 245, 0.98) 3.2deg 9.5deg
+      from 0deg at var(--saitama-cx, 50%) var(--saitama-cy, 48%),
+      rgba(12, 10, 9, 0.95) 0deg 2.6deg,
+      rgba(255, 252, 245, 0.99) 2.6deg 8.4deg
     );
   mix-blend-mode: normal;
-  animation: npSaitamaMangaImpact 125ms linear forwards;
-  will-change: opacity;
+  animation: npSaitamaMangaImpact 88ms linear forwards;
+  will-change: transform, opacity;
+}
+
+/* Beat 2: Iconic OPM Crimson-Ink & Blazing Gold Halftone Sakuga Invert Flash */
+@keyframes npSaitamaMangaCrimson {
+  0%   { opacity: 0; transform: scale(0.96); }
+  18%  { opacity: 0.92; transform: scale(1.02); }
+  58%  { opacity: 0.68; transform: scale(1.05); }
+  100% { opacity: 0; transform: scale(1.12); }
+}
+
+.np-saitama-manga-crimson {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(
+      circle at var(--saitama-cx, 50%) var(--saitama-cy, 48%),
+      rgba(255, 255, 255, 0.96) 0%,
+      rgba(250, 204, 21, 0.88) 26%,
+      rgba(220, 38, 38, 0.86) 56%,
+      rgba(15, 10, 9, 0.94) 100%
+    ),
+    repeating-conic-gradient(
+      from 14deg at var(--saitama-cx, 50%) var(--saitama-cy, 48%),
+      rgba(15, 10, 9, 0.45) 0deg 4deg,
+      rgba(255, 251, 235, 0.25) 4deg 11deg
+    );
+  animation: npSaitamaMangaCrimson 115ms linear 58ms both;
+  will-change: transform, opacity;
+}
+
+/* ============================================================================
+ * SERIOUS PUNCH "SKY-SPLIT" ATMOSPHERIC CLEAVE BEAM
+ * ============================================================================ */
+@keyframes npSaitamaSkySplit {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(-8deg) scaleX(0.08) scaleY(0.35);
+  }
+  12% {
+    opacity: 0.96;
+    transform: translate(-50%, -50%) rotate(-8deg) scaleX(1.08) scaleY(1.25);
+  }
+  34% {
+    opacity: 0.78;
+    transform: translate(-50%, -50%) rotate(-8deg) scaleX(1.42) scaleY(0.88);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(-8deg) scaleX(1.85) scaleY(0.18);
+  }
+}
+
+.np-saitama-sky-split {
+  position: absolute;
+  top: var(--saitama-cy, 48%);
+  left: var(--saitama-cx, 50%);
+  width: 145vw;
+  height: clamp(44px, 12vh, 118px);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 251, 235, 0) 0%,
+    rgba(251, 191, 36, 0.35) 26%,
+    rgba(255, 255, 255, 0.95) 50%,
+    rgba(251, 146, 60, 0.38) 74%,
+    rgba(255, 251, 235, 0) 100%
+  );
+  filter: blur(2px);
+  animation: npSaitamaSkySplit 780ms cubic-bezier(0.14, 0.92, 0.24, 1) 75ms both;
+  will-change: transform, opacity;
 }
 
 /* Warm Sandstone Dense Core Veil (100% opaque 0.13s..0.46s post-drop so atomic Grid 4 swap is completely seamless) */
@@ -410,7 +776,7 @@
   position: absolute;
   inset: 0;
   background: radial-gradient(
-    circle at 50% 48%,
+    circle at var(--saitama-cx, 50%) var(--saitama-cy, 48%),
     #e7d7bc 0%,
     #d4be9c 44%,
     #b89e7b 78%,
@@ -526,30 +892,57 @@
   will-change: transform, opacity;
 }
 
-/* Subtle Heroic Red-Gold Grid 4 Accent while keeping the live storefront 100% native & future-proof */
-#np-app-shell.np-saitama-active [data-grid-col-btn="4"] {
-  background: linear-gradient(135deg, #dc2626, #f59e0b) !important;
-  border-color: rgba(251, 191, 36, 0.85) !important;
-  color: #ffffff !important;
-  box-shadow: 0 0 12px rgba(239, 68, 68, 0.42), inset 0 0 6px rgba(254, 240, 138, 0.35) !important;
+/* ============================================================================
+ * SETTLED GRID 4 HEROIC ACCENT (100% LIGHT & DARK THEME COMPATIBLE)
+ * ============================================================================ */
+@keyframes npSaitamaBadgePulse {
+  0%, 100% {
+    box-shadow: 0 0 12px rgba(239, 68, 68, 0.44), inset 0 0 6px rgba(254, 240, 138, 0.38);
+  }
+  50% {
+    box-shadow: 0 0 18px rgba(245, 158, 11, 0.68), inset 0 0 9px rgba(255, 251, 235, 0.56);
+  }
 }
 
+#np-app-shell.np-saitama-active [data-grid-col-btn="4"] {
+  background: linear-gradient(135deg, #dc2626, #f59e0b) !important;
+  border-color: rgba(251, 191, 36, 0.9) !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.44), inset 0 0 6px rgba(254, 240, 138, 0.38) !important;
+  animation: npSaitamaBadgePulse 3.2s ease-in-out infinite;
+}
+
+/* Subtle crimson-gold heroic hairline along the sticky header bottom while settled in Saitama Grid 4 */
+#np-app-shell.np-saitama-active > header {
+  box-shadow: 0 2px 0 -0.5px rgba(220, 38, 38, 0.55), 0 4px 16px -4px rgba(245, 158, 11, 0.28);
+}
+
+/* Reduced-motion / Animations OFF safety kill-switch */
 :is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-live-quake,
 :is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-live-quake--tension,
 :is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-header-quake,
 :is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-header-quake--tension,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-letterbox-top,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-letterbox-bottom,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-approach-cone,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-punch-hitflash,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-crater-ring,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-fracture-flash,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-vacuum-ring,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-vacuum-core,
 :is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-cracks-primary,
 :is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-cracks-secondary,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-epicenter-glow,
 :is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-shockwave-ring,
 :is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-fist-slam,
 :is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-manga-impact,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-manga-crimson,
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-sky-split,
 :is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-dust-veil,
 :is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-dust-core,
 :is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-dust-left,
-:is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-dust-right {
+:is(html.np-no-animations, html.np-no-anim-transitions) .np-saitama-dust-right,
+:is(html.np-no-animations, html.np-no-anim-transitions) #np-app-shell.np-saitama-active [data-grid-col-btn="4"] {
   animation: none !important;
   will-change: auto !important;
 }
-
-
-

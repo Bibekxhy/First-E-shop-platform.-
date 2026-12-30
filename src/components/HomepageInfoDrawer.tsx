@@ -332,6 +332,24 @@ export const HomepageInfoDrawer: React.FC<HomepageInfoDrawerProps> = ({ open, on
     };
   }, []);
 
+  useEffect(() => {
+    const active = open || isOpeningFromEdge;
+    if (!active) return;
+    document.body.dataset.npDrawerOpen = 'true';
+    document.body.classList.add('overflow-hidden');
+    return () => {
+      delete document.body.dataset.npDrawerOpen;
+      if (
+        document.body.dataset.npAppModalOpen !== 'true' &&
+        document.body.dataset.npOwnerToolOpen !== 'true' &&
+        document.body.dataset.npFullViewOpen !== 'true' &&
+        document.body.dataset.npFilterOpen !== 'true'
+      ) {
+        document.body.classList.remove('overflow-hidden');
+      }
+    };
+  }, [open, isOpeningFromEdge]);
+
   if (!open && !isOpeningFromEdge) return null;
 
   const shopName = (settings.shopName || SHOP.fallbackShopName).trim();
@@ -473,7 +491,7 @@ export const HomepageInfoDrawer: React.FC<HomepageInfoDrawerProps> = ({ open, on
         </div>
 
         {/* Scrollable Content */}
-        <div className="relative z-10 flex-1 overflow-y-auto px-5 py-5 space-y-6">
+        <div className="relative z-10 flex-1 overflow-y-auto overscroll-contain px-5 py-5 space-y-6">
           {/* Guide Video */}
           <section className="space-y-2.5">
             <h2 className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">

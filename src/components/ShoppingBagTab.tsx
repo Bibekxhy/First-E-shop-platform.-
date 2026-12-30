@@ -33,6 +33,7 @@ import { deliveryFeeOf } from '../utils/delivery';
 import { dispatchFlyToBag } from '../utils/flyToBag';
 import { RollingNumber } from './CraftMotionPrimitives';
 import DeliveryPinCard from './DeliveryPinCard';
+import { requestEditProfileIntent } from './EditProfileModal';
 
 interface ShoppingBagTabProps {
   onCloseModal: () => void;
@@ -264,6 +265,10 @@ export const ShoppingBagTab: React.FC<ShoppingBagTabProps> = ({
         currentCustomer.phone?.trim()
     );
     if (!addressReady) {
+      requestEditProfileIntent({
+        tab: 'edit',
+        notice: 'Please add your phone number, district, and municipality to place your order.'
+      });
       setIsCustomerOrdersOpen(false);
       setIsEditProfileOpen(true);
       return;
@@ -622,6 +627,7 @@ export const ShoppingBagTab: React.FC<ShoppingBagTabProps> = ({
             <button
               type="button"
               onClick={() => {
+                requestEditProfileIntent({ tab: 'edit' });
                 setIsCustomerOrdersOpen(false);
                 setIsEditProfileOpen(true);
               }}

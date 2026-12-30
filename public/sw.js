@@ -5,7 +5,7 @@
 // (/api/sync, /api/auth/*, /api/orders), or /assets/* JS/CSS bundles here — doing so breaks iframe
 // auth redirects and can serve stale HTML/chunk hashes across deployments.
 
-const IMAGE_CACHE = 'np-images-v24';
+const IMAGE_CACHE = 'np-images-v26';
 const PUBLIC_API_CACHE = 'np-public-api-v1';
 const ACTIVE_CACHES = new Set([IMAGE_CACHE, PUBLIC_API_CACHE]);
 const MAX_IMAGE_ENTRIES = 480;
@@ -110,17 +110,13 @@ self.addEventListener('fetch', (event) => {
         path.startsWith('/assets/category-audio/') ||
         path.startsWith('/assets/audio/') ||
         path.startsWith('/assets/sale-themes/') ||
-        path.startsWith('/assets/banners/') ||
         path.startsWith('/assets/decor-particles/') ||
         path.startsWith('/assets/decor-headers/') ||
         path.startsWith('/assets/icons/') ||
-        path.startsWith('/assets/brand-') ||
         path === '/assets/product-fallback.svg' ||
         path === '/assets/chatbot-mascot.png' ||
         path === '/assets/sale-banner.jpg' ||
-        path === '/assets/notification-badge.png' ||
-        path === '/brand-favicon.ico' ||
-        path === '/favicon.ico'));
+        path === '/assets/notification-badge.png'));
   if (!isCacheableVisual) return;
 
   event.respondWith(
@@ -156,7 +152,7 @@ self.addEventListener('push', (event) => {
   const title = data.title || 'Store Notification';
   const options = {
     body: data.body || '',
-    icon: data.icon || '/assets/brand-icon-192.png',
+    icon: data.icon || '/assets/brand-icon-192.png?v=5',
     badge: data.badge || '/assets/notification-badge.png?v=4',
     tag: data.tag || undefined,
     renotify: false,

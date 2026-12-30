@@ -212,7 +212,9 @@ export const SaitamaWorldOverlay: React.FC<SaitamaWorldOverlayProps> = ({
 
   const [phase, setPhase] = useState<SaitamaPhase>('idle');
   const [quakeStage, setQuakeStage] = useState<QuakeStage>('approach');
+  const [fractureLanded, setFractureLanded] = useState<boolean>(false);
   const [burstKey, setBurstKey] = useState<number>(0);
+  const [fractureKey, setFractureKey] = useState<number>(0);
   const [gridCenter, setGridCenter] = useState<{ cx: string; cy: string; xRatio: number; yRatio: number }>({
     cx: '50%',
     cy: '50%',
@@ -301,6 +303,7 @@ export const SaitamaWorldOverlay: React.FC<SaitamaWorldOverlayProps> = ({
     }
     const fallbackStartMs = performance.now();
     let impactTriggered = false;
+    let fractureTriggered = false;
     let tensionTriggered = false;
 
     const step = (nowMs: number) => {
@@ -333,6 +336,19 @@ export const SaitamaWorldOverlay: React.FC<SaitamaWorldOverlayProps> = ({
         if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
           try {
             navigator.vibrate([42, 18, 24]);
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+
+      if (!fractureTriggered && elapsedMs >= SAITAMA_PUNCH_TIMING.secondaryFractureMs) {
+        fractureTriggered = true;
+        setFractureLanded(true);
+        setFractureKey((k) => k + 1);
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          try {
+            navigator.vibrate([20]);
           } catch {
             /* ignore */
           }
@@ -385,6 +401,7 @@ export const SaitamaWorldOverlay: React.FC<SaitamaWorldOverlayProps> = ({
       if (abortBlast) cancelWorldBlast('saitama');
       applyImmediateWorldSurface('saitama', false);
       setQuakeStage('approach');
+      setFractureLanded(false);
       setPhase('idle');
       notifySurface(false);
     },
@@ -403,6 +420,7 @@ export const SaitamaWorldOverlay: React.FC<SaitamaWorldOverlayProps> = ({
         stopQuakeSyncLoop();
         setLiveFrontendQuake('off');
         setQuakeStage('approach');
+        setFractureLanded(false);
         setGridCenter(resolveLiveGridCenter());
         // Ensure assets are decoded urgently right as Grid 4 is tapped
         void waitForWorldImagesDecoded([
@@ -558,12 +576,14 @@ export const SaitamaWorldOverlay: React.FC<SaitamaWorldOverlayProps> = ({
 
   const impactLanded = quakeStage === 'impact' || quakeStage === 'tension';
 
-  // Hold rock-shard physics until the exact 100ms fist collision so debris NEVER erupts during 0..50ms pre-strike silence
+  // Full 5-stage Canvas2D choreography synced to exact audio waveform milestones
   const particleMode: SaitamaParticleMode =
     phase === 'quake'
-      ? impactLanded
+      ? quakeStage === 'tension'
+        ? 'tension'
+        : quakeStage === 'impact'
         ? 'quake'
-        : 'idle'
+        : 'approach'
       : phase === 'dust-blast'
       ? 'blast'
       : 'ambient';
@@ -575,7 +595,7 @@ export const SaitamaWorldOverlay: React.FC<SaitamaWorldOverlayProps> = ({
 
   return (
     <>
-      {/* 1. LIVE EARTHQUAKE CRACKING, SHOCKWAVE RIPPLE RINGS & SERIOUS PUNCH FIST STAGE */}
+      {/* 1. LIVE EARTHQUAKE CRACKING, VACUUM INHALE, SHOCKWAVE RINGS & SERIOUS PUNCH FIST STAGE */}
       {phase === 'quake' && (
         <div
           key={`saitama-quake-${burstKey}`}
@@ -588,9 +608,18 @@ export const SaitamaWorldOverlay: React.FC<SaitamaWorldOverlayProps> = ({
           {/* Subtle atmospheric tectonic shadow vignette around edges so cracks pop on both Light & Dark themes */}
           <div className="absolute inset-0 np-saitama-quake-vignette" />
 
-          {/* Spiderweb fissures, molten epicenter & expanding shockwave ripple rings ignite strictly at exact 100ms collision */}
+          {/* 0..100ms Wind-up air-compression cone converging straight into the live grid center */}
+          {quakeStage === 'approach' && <div className="np-saitama-approach-cone" />}
+
+          {/* Spiderweb fissures, hit-stop flash, crater halo & expanding shockwave rings ignite strictly at exact 100ms collision */}
           {impactLanded && (
             <>
+              {/* Razor-brief 1-2 frame One Punch Man fist hit-stop flash */}
+              <div className="np-saitama-punch-hitflash" />
+
+              {/* Scorched pressure crater ring stamped directly behind the colliding knuckles */}
+              <div className="np-saitama-crater-ring" />
+
               {/* Primary full-viewport spiderweb earthquake cracks over the real live storefront */}
               <img
                 src={saitamaAnim.assets.cracks}
@@ -609,6 +638,9 @@ export const SaitamaWorldOverlay: React.FC<SaitamaWorldOverlayProps> = ({
                 className="np-saitama-cracks-secondary"
               />
 
+              {/* Molten fissure heat surge pulsing right on the 280ms secondary fracture crunch */}
+              {fractureLanded && <div className="np-saitama-fracture-flash" />}
+
               {/* Molten crimson-gold pressure flash bleeding through grid center epicenter */}
               <div className="np-saitama-epicenter-glow" />
 
@@ -621,6 +653,14 @@ export const SaitamaWorldOverlay: React.FC<SaitamaWorldOverlayProps> = ({
             </>
           )}
 
+          {/* 480..710ms Pre-drop OPM vacuum breath: collapsing pressure halo & compressed crimson-gold core */}
+          {quakeStage === 'tension' && (
+            <>
+              <div className="np-saitama-vacuum-ring" />
+              <div className="np-saitama-vacuum-core" />
+            </>
+          )}
+
           {/* Saitama's Serious Punch Red-Gloved Fist slamming straight into the live grid center (peaks at 100ms) */}
           <img
             src={saitamaAnim.assets.fist}
@@ -630,10 +670,14 @@ export const SaitamaWorldOverlay: React.FC<SaitamaWorldOverlayProps> = ({
             data-testid="saitama-serious-fist"
             className="np-saitama-fist-slam"
           />
+
+          {/* Cinematic Serious Series obsidian widescreen letterbox bars */}
+          <div className="np-saitama-letterbox-top" />
+          <div className="np-saitama-letterbox-bottom" />
         </div>
       )}
 
-      {/* 2. MANGA IMPACT FRAME + DETONATION SHOCKWAVE + 3-LAYER ROLLING DUST & SMOKE WALL */}
+      {/* 2. 2-BEAT MANGA SAKUGA IMPACT + SKY-SPLIT BEAM + 3-LAYER ROLLING DUST & SMOKE WALL */}
       {phase === 'dust-blast' && (
         <div
           key={`saitama-dust-${burstKey}`}
@@ -642,11 +686,14 @@ export const SaitamaWorldOverlay: React.FC<SaitamaWorldOverlayProps> = ({
           style={epicenterVars}
           className="fixed inset-0 z-[66] pointer-events-none select-none overflow-hidden"
         >
-          {/* 2-3 frame One Punch Man high-contrast black & white manga impact flash on exact 710ms bass drop */}
+          {/* Beat 1: High-contrast black & white One Punch Man radial manga speed-line impact frame */}
           <div
             data-testid="saitama-impact-frame"
             className="np-saitama-manga-impact"
           />
+
+          {/* Beat 2: Crimson-ink & blazing gold halftone sakuga flash bridging into the dust detonation */}
+          <div className="np-saitama-manga-crimson" />
 
           {/* Warm dense sandstone opaque core veil (strictly guarantees 100% hidden swap across all aspect ratios) */}
           <div className="np-saitama-dust-veil" />
@@ -678,16 +725,25 @@ export const SaitamaWorldOverlay: React.FC<SaitamaWorldOverlayProps> = ({
             className="np-saitama-dust-right"
           />
 
-          {/* Supersonic detonation shockwave ring punching outward through the billowing dust storm */}
+          {/* Iconic One Punch Man Serious Punch "Sky-Split" pressure cleave beam slicing across the parting dust */}
+          <div className="np-saitama-sky-split" />
+
+          {/* Supersonic detonation shockwave ring + secondary aftershock echo punching through the dust storm */}
           <div className="np-saitama-shockwave-ring np-saitama-shockwave-ring--detonation" />
+          <div className="np-saitama-shockwave-ring np-saitama-shockwave-ring--aftershock" />
+
+          {/* Cinematic letterbox bars smoothly releasing as the dust storm parts */}
+          <div className="np-saitama-letterbox-top np-saitama-letterbox-top--release" />
+          <div className="np-saitama-letterbox-bottom np-saitama-letterbox-bottom--release" />
         </div>
       )}
 
-      {/* 3. REAL-TIME TUMBLING CONCRETE CHUNKS, ANIME SMOKE PUFFS & SCROLL-TRACKED DUST MOTES */}
+      {/* 3. REAL-TIME ANIME SPEED-LINES, VACUUM INHALE, TUMBLING CONCRETE CHUNKS & SCROLL-TRACKED DUST */}
       <SaitamaParticleCanvas
         active
         mode={particleMode}
         burstKey={burstKey}
+        fractureKey={fractureKey}
         debrisSpritesUrl={saitamaAnim.assets.debrisSprites}
         epicenterX={gridCenter.xRatio}
         epicenterY={gridCenter.yRatio}

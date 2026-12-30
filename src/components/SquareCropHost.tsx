@@ -35,6 +35,14 @@ const CropScreen: React.FC<{ job: NonNullable<ReturnType<typeof getCropSnapshot>
     return () => ro?.disconnect();
   }, []);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) finishCurrent(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [busy]);
+
   const v = clampView(view, w, h);
   const scale = (box / Math.min(w, h)) * v.zoom; // screen px per picture px
   const set = (n: View) => setView(clampView(n, w, h));
@@ -82,7 +90,7 @@ const CropScreen: React.FC<{ job: NonNullable<ReturnType<typeof getCropSnapshot>
   const total = remaining + 1;
 
   return (
-    <div className="fixed inset-0 z-[90] bg-black/80 flex items-center justify-center p-3" role="dialog" aria-label="Crop picture" data-testid="crop-screen">
+    <div className="fixed inset-0 z-[90] bg-black/80 flex items-center justify-center p-3" role="dialog" aria-modal="true" aria-label="Crop picture" data-testid="crop-screen">
       <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-2xl p-4 space-y-3 max-h-[96vh] overflow-y-auto">
         <div className="flex items-center justify-between gap-2">
           <div>

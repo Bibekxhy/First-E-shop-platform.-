@@ -51,6 +51,26 @@ export const ServiceAuthModal: React.FC = () => {
     }
   }, [isServiceAuthOpen]);
 
+  useEffect(() => {
+    if (!isServiceAuthOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsServiceAuthOpen(false);
+        setStaffId('');
+        setPasskeyInput('');
+        setStep('login');
+        clearErrors();
+        setSuccessMsg('');
+        if (!isServiceLoggedIn) {
+          setActivePortal('customer');
+          setCurrentScreen('welcome');
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isServiceAuthOpen, isServiceLoggedIn, setIsServiceAuthOpen, setActivePortal, setCurrentScreen]);
+
   if (!isServiceAuthOpen) return null;
 
   const handleClose = () => {
@@ -271,6 +291,9 @@ export const ServiceAuthModal: React.FC = () => {
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Service Staff Sign In"
       onClick={handleClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-in fade-in duration-150 cursor-pointer overflow-y-auto"
     >

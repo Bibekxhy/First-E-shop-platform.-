@@ -21,20 +21,22 @@ A clothing-shop website for one shopkeeper: customers browse and order (cash on 
 ## Folder map
 | Folder | What is in it |
 |---|---|
-| `server.ts` | the server entry (about 1,800 lines): creates the shared in-memory store, saving, sessions, then **wires** everything together by calling the `register…Routes(app, {...})` functions. It should stay mostly wiring. |
-| `src/server/routes/` | the HTTP endpoints, one file per area: `orderssync.ts` (sync, orders, settings, groups), `auth.ts`, `catalog.ts`, `stock.ts`, `ai.ts`, `chatmessages.ts`, `customeraccounts.ts`, `ownercustomers.ts`, `ownermail.ts`, `ownerreset.ts`, `push.ts`, `profilephotos.ts`, `integration.ts` (the phone-app API under `/api/v1/…`) |
-| `src/server/` (other files) | server logic those routes use: order pricing and expiry, login guard, security headers, sessions, stock holds, the order "wait for the cloud copy" middleware (`orderCloudHold.ts`), profile photos |
+| `server.ts` | the server entry (~3,520 lines): creates the shared in-memory store, saving, sessions, then **wires** everything together by calling the `register…Routes(app, {...})` functions. It should stay mostly wiring. |
+| `src/server/routes/` | the 17 HTTP endpoint modules, one file per area: `orderssync.ts` (sync, orders, settings, groups), `auth.ts`, `catalog.ts`, `stock.ts`, `ai.ts`, `chatmessages.ts`, `customeraccounts.ts`, `media.ts`, `ownerapproval.ts`, `ownercustomers.ts`, `ownermail.ts`, `ownerreset.ts`, `profilephotos.ts`, `promos.ts`, `publicSeo.ts`, `push.ts`, `integration.ts` (the phone-app API under `/api/v1/…`) |
+| `src/server/` (other files) | server logic those routes use: order pricing and expiry, login guard, security headers, sessions, stock holds, the order "wait for the cloud copy" middleware (`orderCloudHold.ts`), profile photos, SEO engine, realtime hub |
 | `src/ops/` | operations: health checks, error log, backups, e-mail queue, crash-loop guard, self-repair agents, the Ops-center API. `src/ops/durable/` is the **cloud copy** (Firestore mirror, restore, reset protection) |
+| `src/db/` | optional Supabase persistence & storage mirror layer (`supabaseRepo.ts`, `supabaseStorage.ts`, `supabaseWriteQueue.ts`) |
 | `src/chatbot/` | the shop assistant: the widget (`ChatbotWidget.tsx`) and `server/` (providers Gemini, then Grok, then OpenRouter; fixed FAQ answers; reply cache; topic filter) |
 | `src/auth/` | owner and manager login storage (`credentialStore.ts`) |
 | `src/integration/` | the machine-readable description of the app for the phone app and tools (OpenAPI spec, page and feature registry) |
 | `src/payments/` | online payments code. **Switched off**: the shop is cash on delivery only (`PAYMENTS.md`) |
-| `src/components/` | the screens and dialogs (React). The biggest are listed under "Rough edges" |
-| `src/context/StoreContext.tsx` | the front end's single shared state and its calls to the server |
-| `src/utils/`, `src/hooks/`, `src/data/`, `src/types/` | helpers, hooks, static data (locations, themes, sizes), shared TypeScript types |
+| `src/components/` | the 131 React screens, dialogs, portals, lazy `StaffModals`, and 6 lazy anime Grid-4 world overlays (including Saitama Serious Punch). The biggest are listed under "Rough edges" |
+| `src/styles/` | 9 lazy-loaded CSS sheets (`worlds/*.css`, `customGridHud.css`, `ownerEditModal.css`) kept off the initial storefront boot bundle |
+| `src/context/` | `StoreContext.tsx` (~3,013 lines) plus extracted typed action modules (`storeAuthActions.ts`, `storeOrderActions.ts`, `storeCatalogActions.ts`, `storeCategoryActions.ts`, `storeDirectChatActions.ts`, `storeBackupActions.ts`, `storeSanitizers.ts`, `storeTypes.ts`) |
+| `src/utils/`, `src/hooks/`, `src/data/`, `src/types/` | helpers (including `worldFxBridge.ts`, `worldBlastOrchestrator.ts`, `customGridAudio.ts`), hooks (`useGalleryPinchGrid`, `useSwipeNav`, `useSheetSwipeGesture`), static data (locations, themes, sizes, custom grid packs), shared TypeScript types |
 | `src/shopConfig.ts` | **everything specific to one shop** (name, starting contact details). See `NEW_SHOP.md` |
-| `public/` | files served as they are: icons, sounds, the service worker (`sw.js`), the web manifest |
-| `scripts/` | tests (`test_*`), rehearsals (`rehearsal_*`), CI helpers (`ci/`), manual tools (`manual/`, plus one-off scripts), and `export_clean_copy.mjs` (a copy of the code with no history, for a new shop or a buyer) |
+| `public/` | files served as they are: icons, sounds, world WebP/MP3 assets, the service worker (`sw.js`), the web manifest |
+| `scripts/` | 179 tests (`test_*`), 15-suite regression shield (`npm test`), 1,054-actor simulation, rehearsals (`rehearsal_*`), CI helpers (`ci/`), manual tools, and `export_clean_copy.mjs` (a copy of the code with no history, for a new shop or a buyer) |
 | `.github/workflows/` | CI: `shop-checks.yml`, `rehearsals.yml`, `uptime.yml`, `audit.yml` |
 | `docs/OPERATIONS.md` | what protects the data and what to do when something goes wrong |
 
@@ -65,8 +67,8 @@ A clothing-shop website for one shopkeeper: customers browse and order (cash on 
 Server settings are environment variables; `.env.example` lists the main ones. Worth knowing: `DATA_DIR`, `SESSION_SECRET`, `OWNER_PASSWORD` and `SERVICE_PASSKEY` (there is no built-in default password), `OPS_DURABLE_DISABLE` (no cloud copy), `ORDER_CLOUD_WAIT_SECONDS`, `PROFILE_PHOTOS_ENABLED` (customer profile photos are off by default). Shop-specific values are in `src/shopConfig.ts`, not in environment variables.
 
 ## Rough edges (honest list)
-- A few front-end files are very large: `StoreContext.tsx` (about 4,400 lines, all front-end state and server calls), `CustomerServicePortal.tsx`, `ProductCatalog.tsx`, `OwnerHubPortal.tsx`, `OperationsCenterModal.tsx`, `SlideMenuDrawer.tsx`, `OwnerProfileModal.tsx`. They work, but splitting them is risky because the screens have little automatic testing; do it one file at a time and only with a reason.
-- TypeScript is not in strict mode and `any` is used about 1,250 times. New files should be written as if strict mode were on.
-- `server.ts` is still long because it holds the shared state and all the wiring. New endpoints belong in `src/server/routes/`.
+- A few front-end files are still large: `ProductCatalog.tsx` (~3,166 lines), `CustomerServicePortal.tsx` (~3,055 lines), `StoreContext.tsx` (~3,013 lines, with 8 extracted action/helper modules), and `OwnerHubPortal.tsx` (~2,222 lines, with heavy tools lazy-split per tool in `StaffModals.tsx`). Splitting them further should be done one cohesive area at a time and verified with `npm test`.
+- TypeScript enforces 6 strictness flags (`strictFunctionTypes`, `strictBindCallApply`, `noImplicitThis`, `noImplicitOverride`, `noFallthroughCasesInSwitch`, `forceConsistentCasingInFileNames`) on both client and server, while `strictNullChecks` remains gradual for legacy files. New files should be written cleanly typed with zero `any`.
+- `server.ts` (~3,520 lines) still holds the shared state and route wiring (`publicSeo.ts` and `media.ts` have been extracted). New endpoints belong in `src/server/routes/`.
 - `scripts/` also holds some one-off tools nothing runs automatically (`diagnose.js`, `verify-security.js`, `verify-reset-email-smtp.mjs`, `generate-sample-catalog.ts`, `ops_premigration_backup.mjs`, `remove_payments.mjs`). They are kept for reference.
 - The AI Studio session that also edits this repo may change files directly. CI will tell you if a rule above was broken.

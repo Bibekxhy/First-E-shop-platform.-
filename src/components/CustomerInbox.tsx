@@ -170,6 +170,18 @@ export const InboxBell: React.FC = () => {
     isOpen: open
   });
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+        if (unread.length) markInboxRead(unread.map((m) => m.id));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, unread, markInboxRead]);
+
   if (!currentCustomer?.customerNumber) return null;
 
   return (

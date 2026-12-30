@@ -1,10 +1,8 @@
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { SHOP } from '../shopConfig';
 import { useStore } from '../context/StoreContext';
 import { itemCategoryId } from '../data/categories';
-import { Menu, LogIn, ChevronLeft, ChevronRight, ShoppingBag, Loader2 } from 'lucide-react';
-import { HomepageInfoDrawer } from './HomepageInfoDrawer';
-import { HomepageHangingBanner } from './HomepageHangingBanner';
+import { Menu, LogIn, ChevronLeft, ChevronRight, ShoppingBag, ArrowRight } from 'lucide-react';
 import { CatalogSkeleton } from './CatalogSkeleton';
 import { LazyProductImage } from './LazyProductImage';
 import { useLongPress } from '../hooks/useLongPress';
@@ -18,8 +16,10 @@ import { resolvePageDecor } from '../data/pageDecorThemes';
 import type { ProductItem } from '../types/store';
 
 const ProductCatalog = lazyNamed(() => import('./ProductCatalog'), 'ProductCatalog');
+const HomepageInfoDrawer = lazyNamed(() => import('./HomepageInfoDrawer'), 'HomepageInfoDrawer');
+const HomepageHangingBanner = lazyNamed(() => import('./HomepageHangingBanner'), 'HomepageHangingBanner');
 
-const AVAILABLE_DETAIL_DELAY_MS = 320;
+const FEATURED_STRIP_LIMIT = 12;
 
 export const WelcomeScreen: React.FC = () => {
   const {
@@ -32,14 +32,24 @@ export const WelcomeScreen: React.FC = () => {
   } = useStore();
 
   const [isInfoOpen, setIsInfoOpen] = useState(false);
-  const [openingProductId, setOpeningProductId] = useState<string | null>(null);
+  const [mountDrawer, setMountDrawer] = useState(false);
+  const [mountHangingBanner, setMountHangingBanner] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const stripRef = useRef<HTMLDivElement>(null);
-  const openDetailTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(id);
+  }, []);
+
+  // Defer mounting non-LCP homepage overlays until after initial paint settles
+  useEffect(() => {
+    const drawerTimer = window.setTimeout(() => setMountDrawer(true), 1200);
+    const bannerTimer = window.setTimeout(() => setMountHangingBanner(true), 3500);
+    return () => {
+      window.clearTimeout(drawerTimer);
+      window.clearTimeout(bannerTimer);
+    };
   }, []);
 
   const decor = useMemo(() => resolvePageDecor(settings, now), [settings, now]);
@@ -60,9 +70,11 @@ export const WelcomeScreen: React.FC = () => {
     [allCategories]
   );
 
-  // All available (in-stock) products displayed horizontally directly beneath the fixed header
-  const availableProducts = useMemo(() => {
+  // All available (in-stock) products, with on-sale items surfaced first in the top showcase
+  const { availableProducts, featuredStripProducts } = useMemo(() => {
     const out: ProductItem[] = [];
+    const onSale: ProductItem[] = [];
+    const regular: ProductItem[] = [];
     const seen = new Set<string>();
     for (const group of groups) {
       for (const item of group.items || []) {
@@ -72,41 +84,46 @@ export const WelcomeScreen: React.FC = () => {
         if (hiddenCategoryIds.has(catId)) continue;
         seen.add(item.id);
         out.push(item);
+        const info = getPriceInfo(item);
+        if (info.onSale && info.percentOff > 0) {
+          onSale.push(item);
+        } else {
+          regular.push(item);
+        }
       }
     }
-    return out;
-  }, [groups, hiddenCategoryIds]);
+    const ordered = [...onSale, ...regular];
+    return {
+      availableProducts: out,
+      featuredStripProducts: ordered.slice(0, FEATURED_STRIP_LIMIT)
+    };
+  }, [groups, hiddenCategoryIds, getPriceInfo]);
 
   const openSignIn = () => {
     setIsCustomerAuthOpen(true);
   };
 
-  const cancelPendingDetailOpen = useCallback(() => {
-    if (openDetailTimerRef.current !== null) {
-      window.clearTimeout(openDetailTimerRef.current);
-      openDetailTimerRef.current = null;
+  const scrollToCatalog = (activateSale = false) => {
+    if (activateSale) {
+      window.dispatchEvent(new CustomEvent('np-homepage-jump-sale'));
     }
-    setOpeningProductId(null);
-  }, []);
+    const target = document.getElementById('homepage-catalog-section');
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
-  useEffect(() => () => cancelPendingDetailOpen(), [cancelPendingDetailOpen]);
-
+  // Instant product detail open (zero artificial click delay)
   const openHorizontalProduct = (item: ProductItem) => {
-    cancelPendingDetailOpen();
-    setOpeningProductId(item.id);
-    openDetailTimerRef.current = window.setTimeout(() => {
-      openDetailTimerRef.current = null;
-      setOpeningProductId(null);
-      window.dispatchEvent(
-        new CustomEvent('np-open-full-view', {
-          detail: {
-            productId: item.id,
-            initialImageIndex: 0,
-            skipDelay: true
-          }
-        })
-      );
-    }, AVAILABLE_DETAIL_DELAY_MS);
+    window.dispatchEvent(
+      new CustomEvent('np-open-full-view', {
+        detail: {
+          productId: item.id,
+          initialImageIndex: 0,
+          skipDelay: true
+        }
+      })
+    );
   };
 
   const {
@@ -115,7 +132,6 @@ export const WelcomeScreen: React.FC = () => {
     cancel: cancelStripLongPress
   } = useLongPress<string>(
     (productId) => {
-      cancelPendingDetailOpen();
       window.dispatchEvent(
         new CustomEvent('np-open-full-view', {
           detail: {
@@ -134,7 +150,6 @@ export const WelcomeScreen: React.FC = () => {
   );
 
   const scrollStrip = (dir: -1 | 1) => {
-    cancelPendingDetailOpen();
     const el = stripRef.current;
     if (!el) return;
     el.scrollBy({ left: dir * Math.max(260, el.clientWidth * 0.72), behavior: 'smooth' });
@@ -196,7 +211,10 @@ export const WelcomeScreen: React.FC = () => {
           <div className="flex items-center justify-start">
             <button
               type="button"
-              onClick={() => setIsInfoOpen(true)}
+              onClick={() => {
+                setMountDrawer(true);
+                setIsInfoOpen(true);
+              }}
               aria-label="Open store information"
               aria-expanded={isInfoOpen}
               className={`min-w-11 min-h-11 -ml-1.5 rounded-xl flex items-center justify-center active:scale-95 transition-all cursor-pointer ${
@@ -291,21 +309,32 @@ export const WelcomeScreen: React.FC = () => {
         <HeaderDecorTrim theme={decor.theme} active={decor.hasHeaderBg} className="absolute inset-x-0 bottom-0 z-10" />
       </header>
 
-      {/* Homepage-Only Hanging Sign Banner(s) Emerging From Inside the Header */}
-      <HomepageHangingBanner onSignIn={openSignIn} />
+      {/* Deferred Homepage Hanging Banner (loads lazily after initial paint, appears only after dwell) */}
+      {mountHangingBanner && (
+        <Suspense fallback={null}>
+          <HomepageHangingBanner
+            onSignIn={openSignIn}
+            onExploreOffer={() => scrollToCatalog(true)}
+          />
+        </Suspense>
+      )}
 
-      {/* Left-Side Store Information Slider (Contact Details & Social Media) */}
-      <HomepageInfoDrawer
-        open={isInfoOpen}
-        onOpen={() => setIsInfoOpen(true)}
-        onClose={() => setIsInfoOpen(false)}
-        onSignIn={openSignIn}
-      />
+      {/* Lazy-Loaded Left-Side Store Information Slider (Contact Details & Social Media) */}
+      {(mountDrawer || isInfoOpen) && (
+        <Suspense fallback={null}>
+          <HomepageInfoDrawer
+            open={isInfoOpen}
+            onOpen={() => setIsInfoOpen(true)}
+            onClose={() => setIsInfoOpen(false)}
+            onSignIn={openSignIn}
+          />
+        </Suspense>
+      )}
 
       {/* Main Content Offset Below Fixed Header */}
       <main className="relative z-10 flex-1 pt-14 sm:pt-16">
         {/* =========================================================================
-            HORIZONTAL ALL AVAILABLE PRODUCTS SHOWCASE
+            CURATED HORIZONTAL AVAILABLE PRODUCTS SHOWCASE
             ========================================================================= */}
         <section
           aria-label="Available Products"
@@ -339,7 +368,7 @@ export const WelcomeScreen: React.FC = () => {
                 )}
               </div>
 
-              {availableProducts.length > 3 && (
+              {featuredStripProducts.length > 3 && (
                 <div className="hidden sm:flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
@@ -361,7 +390,7 @@ export const WelcomeScreen: React.FC = () => {
               )}
             </div>
 
-            {catalogLoading && availableProducts.length === 0 ? (
+            {catalogLoading && featuredStripProducts.length === 0 ? (
               <div className="flex flex-nowrap gap-3 overflow-hidden" role="status" aria-busy="true" aria-label="Loading available products">
                 {Array.from({ length: 6 }).map((_, idx) => (
                   <div
@@ -375,23 +404,21 @@ export const WelcomeScreen: React.FC = () => {
                   </div>
                 ))}
               </div>
-            ) : availableProducts.length > 0 ? (
+            ) : featuredStripProducts.length > 0 ? (
               <div
                 ref={stripRef}
                 onScroll={() => {
-                  cancelPendingDetailOpen();
                   cancelStripLongPress();
                 }}
                 data-testid="homepage-horizontal-products"
                 className="flex flex-nowrap items-stretch gap-2.5 sm:gap-3 overflow-x-auto pb-1.5 snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden touch-pan-x touch-pan-y overscroll-x-contain"
               >
-                {availableProducts.map((item, idx) => {
+                {featuredStripProducts.map((item, idx) => {
                   const thumb =
                     (Array.isArray(item.images) && item.images.find(Boolean)) ||
                     item.imageUrl ||
                     '';
                   const priceInfo = getPriceInfo(item);
-                  const isOpening = openingProductId === item.id;
                   const isHoldingStrip = holdingStripId === item.id;
                   const stripLongPressHandlers = getStripLongPressHandlers(item.id);
 
@@ -403,9 +430,8 @@ export const WelcomeScreen: React.FC = () => {
                       data-allow-long-press="true"
                       {...stripLongPressHandlers}
                       onClick={() => openHorizontalProduct(item)}
-                      aria-busy={isOpening}
-                      className={`group w-32 sm:w-40 md:w-44 shrink-0 snap-start text-left bg-white dark:bg-slate-900 rounded-xl border p-2 transition-all duration-200 flex flex-col cursor-pointer ${
-                        isOpening || isHoldingStrip
+                      className={`group w-32 sm:w-40 md:w-44 shrink-0 snap-start text-left bg-white dark:bg-slate-900 rounded-xl border p-2 transition-all duration-150 flex flex-col cursor-pointer active:scale-[0.98] ${
+                        isHoldingStrip
                           ? 'scale-[0.98] border-[#1d6eed] ring-2 ring-[#1d6eed]/40 shadow-md'
                           : 'border-slate-200/90 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-md'
                       }`}
@@ -429,16 +455,6 @@ export const WelcomeScreen: React.FC = () => {
                         {priceInfo.onSale && priceInfo.percentOff > 0 && (
                           <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-black font-mono tabular-nums leading-none">
                             {priceInfo.percentOff}% OFF
-                          </span>
-                        )}
-                        {isOpening && (
-                          <span
-                            aria-hidden="true"
-                            className="absolute inset-0 bg-black/20 backdrop-blur-[1px] flex items-center justify-center"
-                          >
-                            <span className="w-8 h-8 rounded-full bg-white/95 dark:bg-slate-900/95 shadow-md flex items-center justify-center text-[#1d6eed]">
-                              <Loader2 size={16} className="animate-spin" />
-                            </span>
                           </span>
                         )}
                       </div>
@@ -467,6 +483,24 @@ export const WelcomeScreen: React.FC = () => {
                     </button>
                   );
                 })}
+
+                {availableProducts.length > FEATURED_STRIP_LIMIT && (
+                  <button
+                    type="button"
+                    onClick={() => scrollToCatalog(false)}
+                    className="w-32 sm:w-40 md:w-44 shrink-0 snap-start rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/60 hover:border-[#1d6eed] dark:hover:border-blue-400 hover:bg-blue-50/40 dark:hover:bg-slate-800/80 p-3 flex flex-col items-center justify-center gap-2 text-center transition-colors cursor-pointer"
+                  >
+                    <span className="w-9 h-9 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-[#1d6eed] dark:text-blue-400 shadow-2xs">
+                      <ArrowRight size={17} aria-hidden="true" />
+                    </span>
+                    <span className="text-xs font-extrabold text-slate-900 dark:text-white leading-tight">
+                      Browse All
+                    </span>
+                    <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      {availableProducts.length} in stock
+                    </span>
+                  </button>
+                )}
               </div>
             ) : (
               <p className="text-xs text-slate-500 dark:text-slate-400 pt-10 pb-4 text-center">
@@ -479,7 +513,7 @@ export const WelcomeScreen: React.FC = () => {
         {/* =========================================================================
             VERTICAL PRODUCT CARDS, CATEGORIES & FILTERS (BANNER-FREE DIRECT PRICING)
             ========================================================================= */}
-        <section id="homepage-catalog-section" aria-label="Product Catalog" className="w-full">
+        <section id="homepage-catalog-section" aria-label="Product Catalog" className="w-full scroll-mt-16 sm:scroll-mt-20">
           <Suspense fallback={<CatalogSkeleton columns={2} />}>
             <ProductCatalog guestMode />
           </Suspense>
@@ -488,3 +522,4 @@ export const WelcomeScreen: React.FC = () => {
     </div>
   );
 };
+

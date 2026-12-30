@@ -28,6 +28,20 @@ export const DeleteConfirmModal: React.FC = () => {
     setIsDeleting(false);
   }, [pendingDeleteProduct?.id]);
 
+  useEffect(() => {
+    if (!pendingDeleteProduct) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isDeleting) {
+        setIsConfirmed(false);
+        setErrorMessage(null);
+        setSuccessMessage(null);
+        setPendingDeleteProduct(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingDeleteProduct, isDeleting, setPendingDeleteProduct]);
+
   if (!pendingDeleteProduct) return null;
 
   const handleCancel = () => {

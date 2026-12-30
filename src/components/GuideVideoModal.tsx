@@ -145,10 +145,17 @@ export const GuideVideoModal: React.FC<GuideVideoModalProps> = ({
   }, [resolvedVideoUrl, guide.durationSeconds, defaultCaption]);
 
   useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.fullscreenElement) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
     return () => {
+      window.removeEventListener('keydown', onKeyDown);
       if (downloadResetRef.current) window.clearTimeout(downloadResetRef.current);
     };
-  }, []);
+  }, [onClose]);
 
   useEffect(() => {
     if (!moreMenuOpen) return;

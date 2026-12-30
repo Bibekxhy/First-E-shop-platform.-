@@ -656,8 +656,8 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
   const [sendingPhoto, setSendingPhoto] = useState(false);
 
   useEffect(() => {
-    if (activeImageUrl) prewarmProductImage(activeImageUrl);
-  }, [activeImageUrl]);
+    if (activeImageUrl || item) prewarmProductImage(activeImageUrl, item);
+  }, [activeImageUrl, item]);
 
   const handleSendPhotoViaWhatsApp = async () => {
     if (sendingPhoto) return;
@@ -686,7 +686,11 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
 
   const handleShare = async () => {
     const allProducts = groups.flatMap((g) => g.items || []);
-    const res = await shareProduct(item, priceInfo.price, settings?.shopName, allProducts);
+    const res = await shareProduct(item, priceInfo.price, settings?.shopName, allProducts, {
+      selectedImageUrl: activeImageUrl,
+      shopLogoUrl: settings?.logoUrl,
+      customerName: canUseCustomerBag ? currentCustomer?.name : undefined
+    });
     if (res === 'copied') setShareNote('Product link copied!');
     else if (res === 'whatsapp') setShareNote('Opening WhatsApp…');
     else if (res === 'failed') setShareNote('Could not share right now.');

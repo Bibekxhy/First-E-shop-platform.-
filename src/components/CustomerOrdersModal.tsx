@@ -10,6 +10,7 @@ import TrackDelivery from './TrackDelivery';
 import ShareMyLocation from './ShareMyLocation';
 import DeliveryPinCard from './DeliveryPinCard';
 import PinPickerModal from './PinPickerModal';
+import { requestEditProfileIntent } from './EditProfileModal';
 import { askForLocationButton } from '../utils/locationNeeded';
 import { OrderPayBox } from '../payments/OrderPayBox'; // [payments]
 import { DeliveryProgressBar } from './DeliveryProgressBar';
@@ -603,6 +604,7 @@ export const CustomerOrdersModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
+                    requestEditProfileIntent({ tab: 'edit' });
                     setIsCustomerOrdersOpen(false);
                     setIsEditProfileOpen(true);
                   }}

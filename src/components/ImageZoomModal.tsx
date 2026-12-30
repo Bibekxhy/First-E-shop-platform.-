@@ -27,10 +27,12 @@ import { getCategoryById, itemCategoryId } from '../data/categories';
 import { resolveProductSizeChart } from '../utils/sizeChart';
 import { SizeChartModal } from './SizeChartModal';
 import { shareProduct } from '../utils/shareProduct';
+import { prewarmProductImage } from '../utils/whatsapp';
 import { useFavourites } from '../hooks/useFavourites';
 import { useLongPress } from '../hooks/useLongPress';
 import { usePinchZoom } from '../hooks/usePinchZoom';
 import { HeartBurst } from './HeartBurst';
+import { savePendingGuestOrder } from '../utils/viewState';
 
 export const ImageZoomModal: React.FC = () => {
   const {
@@ -43,6 +45,7 @@ export const ImageZoomModal: React.FC = () => {
     getPriceInfo,
     currentScreen,
     activePortal,
+    currentCustomer,
     isCustomerAuthenticated,
     isOwnerLoggedIn,
     isServiceLoggedIn,
@@ -113,6 +116,12 @@ export const ImageZoomModal: React.FC = () => {
   const safeCustomerFrameIdx =
     customerFrames.length > 0 ? ((customerFrameIdx % customerFrames.length) + customerFrames.length) % customerFrames.length : 0;
   const activeCustomerFrame = customerFrames[safeCustomerFrameIdx];
+  const activeShareImageUrl =
+    (useCustomerAngleMode && activeCustomerFrame?.url) ||
+    activeAngle.url ||
+    images[currentIndex] ||
+    zoomedImage?.product?.imageUrl ||
+    '';
 
   // every new picture starts on its front; preload remaining angles so tap cycling is instant
   useEffect(() => {
@@ -127,6 +136,13 @@ export const ImageZoomModal: React.FC = () => {
       }
     });
   }, [currentIndex, zoomedImage?.product?.id]);
+
+  // Prewarm active image blob & product reference code so mobile Share attaches the real photo and code immediately
+  useEffect(() => {
+    if (activeShareImageUrl || zoomedImage?.product) {
+      prewarmProductImage(activeShareImageUrl, zoomedImage?.product);
+    }
+  }, [activeShareImageUrl, zoomedImage?.product]);
 
   const MAX_ZOOM = 4.5;
   const swipeCount = useCustomerAngleMode ? customerFrames.length : images.length;
@@ -368,6 +384,15 @@ export const ImageZoomModal: React.FC = () => {
     e.target.value = '';
   };
 
+  useEffect(() => {
+    if (!zoomedImage) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') handleClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [zoomedImage, handleClose]);
+
   if (!zoomedImage || (rawImages.length === 0)) return null;
   // A combo opens its own view: main picture + total on top, every part with its price underneath
   if (zoomedImage.product && Array.isArray(zoomedImage.product.comboParts) && zoomedImage.product.comboParts.length > 0 && !zoomedImage.viewOnly) {
@@ -386,6 +411,9 @@ export const ImageZoomModal: React.FC = () => {
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={zoomedImage.title || product?.name || 'Product Details'}
       onClick={handleClose}
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 backdrop-blur-sm p-2 sm:p-4 animate-in fade-in duration-150 cursor-pointer"
     >
@@ -775,7 +803,15 @@ export const ImageZoomModal: React.FC = () => {
                         data-testid="zoom-modal-share-btn"
                         onClick={async () => {
                           const allProducts = groups.flatMap((g) => g.items || []);
-                          const res = await shareProduct(product, priceInfo.price, settings?.shopName, allProducts);
+                          const senderCustomerName =
+                            isCustomerAuthenticated && currentScreen === 'store' && activePortal === 'customer'
+                              ? currentCustomer?.name
+                              : undefined;
+                          const res = await shareProduct(product, priceInfo.price, settings?.shopName, allProducts, {
+                            selectedImageUrl: activeShareImageUrl,
+                            shopLogoUrl: settings?.logoUrl,
+                            customerName: senderCustomerName
+                          });
                           if (res === 'copied') setShareNote('Product link copied');
                           else if (res === 'whatsapp') setShareNote('Opening WhatsApp...');
                           else if (res === 'failed') setShareNote('Could not share');
@@ -822,11 +858,6 @@ export const ImageZoomModal: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => {
-                          if (!isCustomerAuthenticated || currentScreen !== 'store' || activePortal !== 'customer') {
-                            handleClose();
-                            setIsCustomerAuthOpen(true);
-                            return;
-                          }
                           const activeSlideIdx = useCustomerAngleMode && activeCustomerFrame ? activeCustomerFrame.slideIdx : currentIndex;
                           const selectedChoiceImage =
                             images[activeSlideIdx] ||
@@ -834,6 +865,15 @@ export const ImageZoomModal: React.FC = () => {
                             (product.imageUrl && product.imageUrl.trim()) ||
                             (Array.isArray(product.images) && product.images.length > 0 && product.images[0] ? product.images[0].trim() : '') ||
                             product.imageUrl;
+                          if (!isCustomerAuthenticated || currentScreen !== 'store' || activePortal !== 'customer') {
+                            savePendingGuestOrder({
+                              productId: product.id,
+                              selectedImageUrl: selectedChoiceImage
+                            });
+                            handleClose();
+                            setIsCustomerAuthOpen(true);
+                            return;
+                          }
                           handleClose();
                           setOrderTargetItem({
                             ...product,

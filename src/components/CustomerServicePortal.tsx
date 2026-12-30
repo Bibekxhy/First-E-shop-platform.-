@@ -411,6 +411,7 @@ export const CustomerServicePortal: React.FC = () => {
 
   const {
     gridContainerRef,
+    setGridContainerRef,
     isPinching,
     previewScale,
     previewOrigin,
@@ -1490,7 +1491,7 @@ export const CustomerServicePortal: React.FC = () => {
         )}
 
         <div
-          ref={gridContainerRef}
+          ref={setGridContainerRef}
           data-testid="mgr-orders-grid"
           hidden={statusFilter === 'stock' && stockSelecting}
           className={`${multi ? 'grid items-stretch' : 'space-y-3 min-w-0 max-w-full'} ${

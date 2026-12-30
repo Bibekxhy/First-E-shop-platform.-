@@ -19,9 +19,6 @@ import {
 
 export type UpcomingFeatureTarget = 'animations' | 'music' | 'both';
 
-const COMING_SOON_POPUP_IMAGE = '/assets/custom-grid-popup.webp';
-let comingSoonImagePreloaded = false;
-
 function formatPackList(names: string[]): string {
   if (names.length === 0) return 'supported grids';
   if (names.length === 1) return names[0];
@@ -64,14 +61,6 @@ export const CustomerSettingsPanel: React.FC<CustomerSettingsPanelProps> = ({
   const activeHasWorldAnim = hasCustomGridWorldAnimation(activePack);
   const activeHasAudio = hasCustomGridAudio(activePack);
   const bothSupported = activeHasWorldAnim && activeHasAudio;
-
-  useEffect(() => {
-    if (bothSupported || comingSoonImagePreloaded || typeof window === 'undefined') return;
-    comingSoonImagePreloaded = true;
-    const img = new window.Image();
-    img.decoding = 'async';
-    img.src = COMING_SOON_POPUP_IMAGE;
-  }, [bothSupported]);
 
   useEffect(() => {
     if (!lockedByClosePopup && lockHint) {
@@ -478,7 +467,6 @@ export const CustomerComingSoonDialog: React.FC<ComingSoonDialogProps> = ({
   onClose,
 }) => {
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const [imgFailed, setImgFailed] = useState(false);
   const isOpen = target !== null;
 
   useDialogA11y({
@@ -486,12 +474,6 @@ export const CustomerComingSoonDialog: React.FC<ComingSoonDialogProps> = ({
     containerRef: dialogRef,
     onClose,
   });
-
-  useEffect(() => {
-    if (isOpen) {
-      setImgFailed(false);
-    }
-  }, [isOpen]);
 
   if (!isOpen || typeof document === 'undefined') return null;
 
@@ -510,58 +492,33 @@ export const CustomerComingSoonDialog: React.FC<ComingSoonDialogProps> = ({
         onClick={(e) => e.stopPropagation()}
         className="relative w-[min(90vw,480px,calc(82dvh_*_1.96))] aspect-[1780/908] rounded-2xl bg-white shadow-[0_24px_64px_-12px_rgba(15,23,42,0.52)] ring-1 ring-black/5 animate-in fade-in zoom-in-95 duration-200 select-none focus:outline-none"
       >
-        <h3 id="customer-coming-soon-title" className="sr-only">
-          Coming Soon
-        </h3>
-        <p id="customer-coming-soon-desc" className="sr-only">
-          Something exciting is on its way.
-        </p>
-
-        {!imgFailed ? (
-          <>
-            <div className="absolute inset-0 overflow-hidden rounded-2xl bg-white">
-              <img
-                src={COMING_SOON_POPUP_IMAGE}
-                alt="Coming Soon — Something exciting is on its way."
-                referrerPolicy="no-referrer"
-                draggable={false}
-                decoding="async"
-                onError={() => setImgFailed(true)}
-                className="absolute max-w-none pointer-events-none select-none w-[151.01%] h-[166.52%] -left-[25.51%] -top-[33.26%]"
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close Coming Soon pop-up"
-              data-testid="customer-coming-soon-close"
-              className="absolute left-[94.58%] top-[10.46%] -translate-x-1/2 -translate-y-1/2 w-10 h-10 sm:w-11 sm:h-11 rounded-full hover:bg-slate-900/[0.06] active:bg-slate-900/[0.12] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
-            />
-          </>
-        ) : (
-          <div className="absolute inset-0 rounded-2xl bg-white flex flex-col items-center justify-center px-8 py-6 text-center">
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close Coming Soon pop-up"
-              data-testid="customer-coming-soon-close"
-              className="absolute top-3 right-3 w-10 h-10 rounded-full text-slate-600 hover:text-slate-900 hover:bg-slate-900/[0.06] active:bg-slate-900/[0.12] flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
-            >
-              <X size={20} strokeWidth={1.75} />
-            </button>
-            <span className="text-2xl sm:text-3xl font-medium tracking-[0.2em] text-neutral-900">
-              COMING SOON
-            </span>
-            <span
-              aria-hidden="true"
-              className="mt-4 mb-4 block w-24 h-[2px] bg-[#0F4D36]"
-            />
-            <span className="text-sm sm:text-base font-light text-neutral-600">
-              Something exciting is on its way.
-            </span>
-          </div>
-        )}
+        <div className="absolute inset-0 rounded-2xl bg-white flex flex-col items-center justify-center px-8 py-6 text-center">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Coming Soon pop-up"
+            data-testid="customer-coming-soon-close"
+            className="absolute top-3 right-3 w-10 h-10 rounded-full text-slate-600 hover:text-slate-900 hover:bg-slate-900/[0.06] active:bg-slate-900/[0.12] flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
+          >
+            <X size={20} strokeWidth={1.75} />
+          </button>
+          <h3
+            id="customer-coming-soon-title"
+            className="text-2xl sm:text-3xl font-medium tracking-[0.2em] text-neutral-900"
+          >
+            COMING SOON
+          </h3>
+          <span
+            aria-hidden="true"
+            className="mt-4 mb-4 block w-24 h-[2px] bg-[#0F4D36]"
+          />
+          <p
+            id="customer-coming-soon-desc"
+            className="text-sm sm:text-base font-light text-neutral-600"
+          >
+            Something exciting is on its way.
+          </p>
+        </div>
       </div>
     </div>,
     document.body

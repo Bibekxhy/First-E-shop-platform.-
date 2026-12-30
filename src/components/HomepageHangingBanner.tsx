@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { Sparkles, X } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { resolvePageDecor } from '../data/pageDecorThemes';
 import { HeaderFestiveParticles } from './PageDecorAtmosphere';
@@ -34,7 +34,7 @@ const HANGING_PLAQUES = [
     border: '#fbbf24',
     cord: '#f59e0b',
     titleColor: '#fde68a',
-    subColor: '#fef2f2',
+    subColor: '#fef2ff',
     glow: 'rgba(220, 38, 38, 0.28)'
   },
   {
@@ -55,11 +55,12 @@ const HANGING_PLAQUES = [
   }
 ] as const;
 
-const INITIAL_START_MS = 600;
-const SLIDE_DOWN_MS = 1400;
+const DISMISS_STORAGE_KEY = 'np_homepage_banner_dismissed_v1';
+const INITIAL_START_MS = 12000;
+const SLIDE_DOWN_MS = 1200;
 const VISIBLE_HOLD_MS = 5000;
-const SLIDE_UP_MS = 1200;
-const NEXT_BANNER_INTERVAL_MS = 10000;
+const SLIDE_UP_MS = 1000;
+const NEXT_BANNER_INTERVAL_MS = 24000;
 
 type BannerPhase = 'hidden' | 'entering' | 'visible' | 'retracting';
 
@@ -73,23 +74,43 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
   onExploreOffer,
 }) => {
   const { settings } = useStore();
+  const [dismissed, setDismissed] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem(DISMISS_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [bannerIndex, setBannerIndex] = useState(0);
   const [phase, setPhase] = useState<BannerPhase>('hidden');
   const [now, setNow] = useState(() => Date.now());
 
+  const handleDismiss = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setDismissed(true);
+    setPhase('hidden');
+    try {
+      sessionStorage.setItem(DISMISS_STORAGE_KEY, '1');
+    } catch {
+      /* ignore */
+    }
+  };
+
   // Refresh clock gently so scheduled/expiring discounts update live
   useEffect(() => {
+    if (dismissed) return;
     const id = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [dismissed]);
 
   const decor = useMemo(() => resolvePageDecor(settings, now), [settings, now]);
   const showDualThemedBars = decor.isDiscountLive || decor.active;
   const palette = decor.hangingBarPalette;
 
-  // Continuous cycle:
-  // slide down slowly (1.4s) -> remain visible (5s) -> retract into header (1.2s) -> wait (10s) -> next plaque style
+  // Calm cycle starting only after >=12s dwell (no arrival interruption):
+  // slide down (1.2s) -> remain visible (5s) -> retract into header (1s) -> rest (24s) -> next plaque style
   useEffect(() => {
+    if (dismissed) return;
     let cancelled = false;
     const timers: number[] = [];
 
@@ -129,16 +150,18 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
       cancelled = true;
       timers.forEach((id) => window.clearTimeout(id));
     };
-  }, []);
+  }, [dismissed]);
+
+  if (dismissed) return null;
 
   const plaque = HANGING_PLAQUES[bannerIndex % HANGING_PLAQUES.length];
   const isShown = phase === 'entering' || phase === 'visible';
   const isRetracting = phase === 'retracting';
 
   const motionClass = isShown
-    ? 'translate-y-0 duration-[1400ms] ease-out'
+    ? 'translate-y-0 duration-[1200ms] ease-out'
     : isRetracting
-    ? '-translate-y-[118%] duration-[1200ms] ease-in'
+    ? '-translate-y-[118%] duration-[1000ms] ease-in'
     : '-translate-y-[118%] duration-0';
 
   const handleOfferClick = () => {
@@ -158,7 +181,7 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
         data-testid="homepage-hanging-banner-layer"
         className="fixed top-14 sm:top-16 inset-x-0 z-[35] pointer-events-none flex justify-center overflow-hidden pb-4"
       >
-        <div className={`will-change-transform transition-transform ${motionClass}`}>
+        <div className={`relative will-change-transform transition-transform flex items-end gap-1.5 ${motionClass}`}>
           <button
             type="button"
             onClick={onSignIn}
@@ -175,7 +198,7 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
               <span className="w-[2px] h-2.5 sm:h-3 rounded-b-full" style={{ backgroundColor: plaque.cord }} />
             </div>
             <div
-              className="px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-xl border-[1.5px] text-center transition-transform duration-300 group-hover:scale-[1.03] group-active:scale-[0.98]"
+              className="px-4 py-1.5 sm:py-2 rounded-xl border-[1.5px] text-center transition-transform duration-300 group-hover:scale-[1.03] group-active:scale-[0.98]"
               style={{
                 background: plaque.bg,
                 borderColor: plaque.border,
@@ -196,6 +219,16 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
               </span>
             </div>
           </button>
+          {isShown && (
+            <button
+              type="button"
+              onClick={handleDismiss}
+              aria-label="Dismiss sign-in banner"
+              className="pointer-events-auto mb-0.5 w-9 h-9 rounded-full bg-slate-900/75 hover:bg-slate-900 text-white border border-white/25 shadow-md flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+            >
+              <X size={15} strokeWidth={2.5} aria-hidden="true" />
+            </button>
+          )}
         </div>
       </div>
     );
@@ -297,7 +330,7 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
         </div>
 
         {/* Right-Repositioned Sign-In Hanging Sign — uses the exact same custom header BG */}
-        <div className={`will-change-transform transition-transform ${motionClass}`}>
+        <div className={`relative will-change-transform transition-transform flex items-end gap-1.5 ${motionClass}`}>
           <button
             type="button"
             onClick={onSignIn}
@@ -349,7 +382,7 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
               <span className="w-[2px] h-1.5 rounded-b-full" style={{ backgroundColor: palette.accent }} />
             </div>
             <div
-              className="px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-xl border text-center transition-transform duration-300 group-hover:scale-[1.03] group-active:scale-[0.98]"
+              className="px-3 sm:px-3.5 py-1 sm:py-1.5 rounded-xl border text-center transition-transform duration-300 group-hover:scale-[1.03] group-active:scale-[0.98]"
               style={{
                 background: palette.bg,
                 borderColor: palette.border,
@@ -370,6 +403,16 @@ export const HomepageHangingBanner: React.FC<HomepageHangingBannerProps> = ({
               </span>
             </div>
           </button>
+          {isShown && (
+            <button
+              type="button"
+              onClick={handleDismiss}
+              aria-label="Dismiss homepage banners"
+              className="pointer-events-auto mb-0.5 w-9 h-9 rounded-full bg-slate-900/75 hover:bg-slate-900 text-white border border-white/25 shadow-md flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+            >
+              <X size={15} strokeWidth={2.5} aria-hidden="true" />
+            </button>
+          )}
         </div>
       </div>
     </div>

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Timer, X, AlertCircle, Tag } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import {
@@ -119,7 +120,9 @@ export const StickySaleBar: React.FC<StickySaleBarProps> = ({
   }
   const timeLeft = saleLive && sale?.endsAt ? formatSaleCountdown(sale.endsAt - now) : '';
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <div
       role="region"
       aria-label="Active sale countdown bar"
@@ -171,6 +174,7 @@ export const StickySaleBar: React.FC<StickySaleBarProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

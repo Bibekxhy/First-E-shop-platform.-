@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import '../styles/customGridHud.css';
 import {
   getCustomGridPackById,
@@ -456,7 +457,9 @@ export const CustomerGridPopupHud: React.FC<CustomerGridPopupHudProps> = ({
       );
     };
 
-    return (
+    if (typeof document === 'undefined') return null;
+
+    return createPortal(
       <div
         role="status"
         aria-live="polite"
@@ -522,11 +525,14 @@ export const CustomerGridPopupHud: React.FC<CustomerGridPopupHudProps> = ({
           </div>
         </div>
         <span className="sr-only">{colLabel}</span>
-      </div>
+      </div>,
+      document.body
     );
   }
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <div
       role="status"
       aria-live="polite"
@@ -559,6 +565,7 @@ export const CustomerGridPopupHud: React.FC<CustomerGridPopupHudProps> = ({
           </span>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

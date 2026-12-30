@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { X } from 'lucide-react';
 import type { ProductItem } from '../types/store';
 import { copyText } from '../utils/clipboard';
@@ -12,6 +12,14 @@ import { consumeModalOriginStyle } from '../utils/craftMotion';
  */
 export const ProductCodeDetailsModal: React.FC<{ product: ProductItem; onClose: () => void }> = ({ product, onClose }) => {
   const originStyle = useMemo(() => consumeModalOriginStyle(), [product.id]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const row = (what: 'code' | 'name', label: string, value: string, mono: boolean) => (
     <div className="space-y-1">
