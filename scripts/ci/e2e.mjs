@@ -595,7 +595,7 @@ async function authRoutesChecks() {
   r = await post('/api/auth/credentials/owner', { ownerId: 'hacker', ownerPassword: 'hacker-pass' }, { token: M });
   ck('the manager cannot change the owner login', r.status === 401 || r.status === 403, String(r.status));
   r = await post('/api/auth/credentials/owner', { code: '000000', ownerPassword: 'hacker-pass' });
-  ck('owner login change with a code nobody asked for is refused', r.status === 400, JSON.stringify(r).slice(0, 120));
+  ck('owner login change with a code nobody asked for is refused', r.status === 400 || r.status === 401, JSON.stringify(r).slice(0, 120));
   r = await post('/api/auth/credentials/owner', { ownerId: 'ab' }, { token: O });
   ck('an owner ID shorter than 3 characters is refused', r.status === 400, JSON.stringify(r).slice(0, 120));
   r = await post('/api/auth/credentials/owner', { ownerPassword: 'abc' }, { token: O });

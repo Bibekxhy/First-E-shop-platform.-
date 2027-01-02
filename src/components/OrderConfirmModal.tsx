@@ -19,9 +19,11 @@ import {
   Pencil,
   Palette,
   Truck,
-  Calendar
+  Calendar,
+  Check
 } from 'lucide-react';
-import { acquireSheetDepth, consumeModalOriginStyle, pushCraftToast } from '../utils/craftMotion';
+import { acquireSheetDepth, consumeModalOriginStyle, prefersReducedMotionNow, pushCraftToast } from '../utils/craftMotion';
+import { isAnimationClassDisabled } from '../utils/animations';
 import { addManyToBag, addToBag } from '../utils/shoppingBag';
 import { CopyTickButton, RollingNumber } from './CraftMotionPrimitives';
 import {
@@ -111,6 +113,8 @@ export const OrderConfirmModal: React.FC = () => {
   const [sizePopTick, setSizePopTick] = useState(0);
   const [promoErrorShakeTick, setPromoErrorShakeTick] = useState(0);
   const [promoCelebrateTick, setPromoCelebrateTick] = useState(0);
+  const [addedToBagFeedback, setAddedToBagFeedback] = useState(false);
+  const bagCloseTimerRef = useRef<number | null>(null);
   const [originStyle, setOriginStyle] = useState<React.CSSProperties | undefined>(undefined);
   const resolveSavedDistrict = (raw?: string | null): string => {
     const normalized = estimateDeliveryForDistrict(raw)?.district;
@@ -139,9 +143,21 @@ export const OrderConfirmModal: React.FC = () => {
   );
 
   useEffect(() => {
+    if (bagCloseTimerRef.current !== null) {
+      window.clearTimeout(bagCloseTimerRef.current);
+      bagCloseTimerRef.current = null;
+    }
+    setAddedToBagFeedback(false);
     if (!orderTargetItem) return;
     setOriginStyle(consumeModalOriginStyle());
-    return acquireSheetDepth();
+    const releaseDepth = acquireSheetDepth();
+    return () => {
+      if (bagCloseTimerRef.current !== null) {
+        window.clearTimeout(bagCloseTimerRef.current);
+        bagCloseTimerRef.current = null;
+      }
+      releaseDepth();
+    };
   }, [orderTargetItem]);
 
   const handleRequestNotif = async () => {
@@ -535,6 +551,7 @@ export const OrderConfirmModal: React.FC = () => {
   };
 
   const handleAddToBag = () => {
+    if (addedToBagFeedback) return;
     if (!currentCustomer || !isCustomerAuthenticated || isActiveOwner) {
       setOrderTargetItem(null);
       if (!isActiveOwner) setIsCustomerAuthOpen(true);
@@ -576,7 +593,7 @@ export const OrderConfirmModal: React.FC = () => {
             : {})
         });
 
-    if (previewRect && finalImage) {
+    if (result.addedUnits > 0 && previewRect && finalImage) {
       dispatchFlyToBag({
         imageUrl: finalImage,
         fromRect: {
@@ -594,6 +611,19 @@ export const OrderConfirmModal: React.FC = () => {
       tone: result.capped ? 'warning' : 'success',
       durationMs: 2600
     });
+
+    if (result.addedUnits > 0) {
+      setAddedToBagFeedback(true);
+      const motionDisabled =
+        prefersReducedMotionNow() ||
+        isAnimationClassDisabled(settings, 'np-add-bag-liquid-bounce', 'flyToBag');
+      bagCloseTimerRef.current = window.setTimeout(() => {
+        bagCloseTimerRef.current = null;
+        setAddedToBagFeedback(false);
+        setOrderTargetItem(null);
+      }, motionDisabled ? 200 : 600);
+      return;
+    }
 
     setOrderTargetItem(null);
   };
@@ -1519,10 +1549,22 @@ export const OrderConfirmModal: React.FC = () => {
                     type="button"
                     data-testid="add-to-bag-btn"
                     onClick={handleAddToBag}
-                    className="shrink-0 min-h-11 px-3.5 sm:px-4 bg-white dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-slate-700 text-[#1d6eed] dark:text-blue-400 border border-[#1d6eed]/40 dark:border-blue-500/40 font-bold text-xs sm:text-sm rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 whitespace-nowrap"
+                    className={`relative overflow-hidden shrink-0 min-h-11 px-3.5 sm:px-4 font-bold text-xs sm:text-sm rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 whitespace-nowrap ${
+                      addedToBagFeedback
+                        ? 'bg-emerald-600 text-white border border-emerald-600 np-add-bag-liquid-bounce'
+                        : 'bg-white dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-slate-700 text-[#1d6eed] dark:text-blue-400 border border-[#1d6eed]/40 dark:border-blue-500/40'
+                    }`}
                   >
-                    <ShoppingBag size={15} aria-hidden="true" />
-                    <span>Add to Bag</span>
+                    {addedToBagFeedback && <span aria-hidden="true" className="np-add-bag-liquid-sheen" />}
+                    {addedToBagFeedback ? (
+                      <Check size={15} aria-hidden="true" className="relative z-10 shrink-0 np-add-bag-icon-liquid" />
+                    ) : (
+                      <ShoppingBag size={15} aria-hidden="true" className="relative z-10 shrink-0" />
+                    )}
+                    <span className="relative z-10 inline-grid place-items-center">
+                      <span className={`col-start-1 row-start-1 ${addedToBagFeedback ? 'invisible' : ''}`}>Add to Bag</span>
+                      <span className={`col-start-1 row-start-1 ${addedToBagFeedback ? '' : 'invisible'}`}>Added</span>
+                    </span>
                   </button>
                   <button
                     type="button"

@@ -44,6 +44,8 @@ export interface DurableDeps {
   /** the running server reads the login-key files again (after a restore from the keys backup) */
   reloadKeys?: () => void;
   jobsAllowed?: () => boolean;                   // false while crash-loop safe mode is on
+  /** Returns false while primary Supabase hydration is still in flight so bundled local workspace files are never pushed to cloud before live state loads. */
+  isPrimaryHydrated?: () => boolean;
   retryFailedEmails?: () => number;
   autoRestoreWhenEmpty?: boolean;                // OPS_AUTO_RESTORE_EMPTY (default off: a restore needs the owner's approval)
   store?: DurableStore;                          // tests inject the in-memory store
@@ -208,12 +210,18 @@ export const createDurable = async (deps: DurableDeps) => {
   let lastGrowthAlert: string | null = null;
   try { const l = listLocalBackups(localBackups)[0]; if (l) lastBackup = { name: l.name, at: fs.statSync(path.join(localBackups, l.name)).mtime.toISOString(), counts: null, verified: null }; } catch { /* none yet */ }
 
-  const runSync = async (force = false) => (mirror ? mirror.sync(snapshot(), force) : { ok: false, wrote: 0, error: 'durable store not configured' });
+  const isHydrationReady = () => (deps.isPrimaryHydrated ? deps.isPrimaryHydrated() : true);
+  const runSync = async (force = false) => {
+    if (!mirror) return { ok: false, wrote: 0, error: 'durable store not configured' };
+    if (!isHydrationReady()) return { ok: false, wrote: 0, error: 'waiting for live database hydration before syncing cloud mirror' };
+    return mirror.sync(snapshot(), force);
+  };
 
   // Push right now (not in 5 minutes): used the moment a login changes or a customer registers, so a host restart seconds later cannot lose it.
   let pushing: Promise<any> | null = null; let pushAgain = false;
   const pushNow = (why: string): Promise<{ ok: boolean; note: string }> => {
     if (!mirror || !store || process.env.OPS_DURABLE_DISABLE === '1') return Promise.resolve({ ok: false, note: 'no cloud copy' });
+    if (!isHydrationReady()) return Promise.resolve({ ok: false, note: 'skipped push before live database hydration finished' });
     if (pushing) { pushAgain = true; return pushing; }
     pushing = (async () => {
       let last = 'not tried';
@@ -378,6 +386,7 @@ export const createDurable = async (deps: DurableDeps) => {
   /** SAFE action: reconciles a paused cloud sync by backing up locally, merging cloud data additively, advancing stale version counters, releasing the pause, and syncing cleanly. */
   const reconcilePausedSync = async (by = 'cloud-sync-repair'): Promise<{ ok: boolean; wrote: number; error?: string; customersAdded?: number; ordersAdded?: number; itemsAdded?: number }> => {
     if (!store || !mirror) return { ok: false, wrote: 0, error: 'durable store not configured' };
+    if (!isHydrationReady()) return { ok: false, wrote: 0, error: 'waiting for live database hydration before reconciling cloud mirror' };
     const st = mirror.status();
     const live = deps.getShared();
     const [cloud, verDoc] = await Promise.all([mirror.pull(), store.getDoc('meta', 'versions').catch(() => null)]);
@@ -395,25 +404,30 @@ export const createDurable = async (deps: DurableDeps) => {
     if (Array.isArray((cloud as any).feedback) && (cloud as any).feedback.length) { (live as any).feedback = [...(Array.isArray(prevFeedback) ? prevFeedback : [])]; mergeFeedback((live as any).feedback, (cloud as any).feedback); }
 
     const liveWasUnset = live.groups === null && (live.gv || 0) === 0;
-    const cloudCatalogNewer = (cloud.gv || 0) > (live.gv || 0);
+    const cloudCatalogNewer = (cloud.gv || 0) > (live.gv || 0) || (cloudVer.gv || 0) > (live.gv || 0);
     let cat = { groups: Array.isArray(live.groups) ? live.groups : [], addedGroups: 0, addedItems: 0 };
-    if (liveWasUnset || (wasEmpty && (live.gv || 0) <= 1 && cloudCatalogNewer)) {
-      cat = mergeCatalogAdditive(live.groups, cloud.groups, true);
-      if (cat.groups.length || (cloud.groups && cloud.groups.length)) live.groups = cat.groups;
-    } else if (cloudCatalogNewer && Array.isArray(cloud.groups) && cloud.groups.length > 0 && (!Array.isArray(live.groups) || live.groups.length === 0)) {
+    if (cloudCatalogNewer && Array.isArray(cloud.groups)) {
+      // Cloud catalog is newer than local snapshot: trust cloud catalog directly (including deletions / empty catalog).
+      live.groups = cloud.groups;
+      cat = { groups: cloud.groups, addedGroups: 0, addedItems: 0 };
+    } else if (liveWasUnset && Array.isArray(cloud.groups)) {
       cat = mergeCatalogAdditive(live.groups, cloud.groups, true);
       live.groups = cat.groups;
     }
 
     if (cloud.settings && typeof cloud.settings === 'object') {
-      if (!live.settings) {
-        live.settings = { ...cloud.settings };
-      } else if (wasEmpty && (cloud.sv || 0) > (live.sv || 0)) {
+      const cloudSettingsNewer = (cloud.sv || 0) > (live.sv || 0) || (cloudVer.sv || 0) > (live.sv || 0);
+      if (!live.settings || cloudSettingsNewer || wasEmpty) {
         const keep: any = {};
-        for (const k of ['ownerPasswordHash', 'servicePasskeyHash', 'ownerId', 'serviceId', 'recoveryEmail']) {
-          if (live.settings[k] !== undefined && live.settings[k] !== '') keep[k] = live.settings[k];
+        if (live.settings) {
+          for (const k of ['ownerPasswordHash', 'servicePasskeyHash', 'ownerId', 'serviceId', 'recoveryEmail']) {
+            if ((!cloud.settings[k] || cloud.settings[k] === '') && live.settings[k] !== undefined && live.settings[k] !== '') {
+              keep[k] = live.settings[k];
+            }
+          }
         }
-        live.settings = { ...cloud.settings, ...live.settings, ...keep };
+        // Live cloud settings take precedence over stale bundled local values
+        live.settings = { ...(live.settings || {}), ...cloud.settings, ...keep };
       } else {
         const merged: any = { ...live.settings };
         for (const [k, v] of Object.entries(cloud.settings)) {

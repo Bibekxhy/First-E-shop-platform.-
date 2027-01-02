@@ -270,6 +270,11 @@ export function registerIntegrationRoutes(app: any, deps: IntegrationRoutesDeps)
   const productRow = (it: any, g: any) => ({
     id: String(it.id), code: String(it.code || ''), name: String(it.name || ''), price: Number(it.price) || 0,
     category: String(it.category || g?.category || ''), subcategory: String(it.subcategory || ''),
+    gender: String(it.gender || g?.gender || ''),
+    description: String(it.description || ''),
+    availableSizes: Array.isArray(it.availableSizes) ? it.availableSizes : [],
+    hidden: Boolean(it.hidden),
+    lowStockCount: Number.isFinite(Number(it.lowStockCount)) ? Number(it.lowStockCount) : null,
     isOutOfStock: Boolean(it.isOutOfStock), isCombo: Array.isArray(it.comboParts) && it.comboParts.length > 0,
     imageCount: Array.isArray(it.images) && it.images.length ? it.images.filter(Boolean).length : (it.imageUrl ? 1 : 0),
     imageUrl: typeof it.imageUrl === 'string' && !it.imageUrl.startsWith('data:') ? it.imageUrl : ''
@@ -286,7 +291,7 @@ export function registerIntegrationRoutes(app: any, deps: IntegrationRoutesDeps)
     return res.json({ ok: true, total: hit.length, offset, limit, products: hit.slice(offset, offset + limit) });
   });
 
-  // Change ONE product (name, price, out of stock). It never rewrites the catalog, so a phone with old data cannot wipe other products.
+  // Change ONE product (name, price, out of stock, description, sizes, category, subcategory, gender, hidden, lowStockCount). It never rewrites the catalog, so a client with old data cannot wipe other products.
   app.patch('/api/v1/integration/products/:id', requireRole('owner'), async (req: any, res: any) => {
     const id = String(req.params.id);
     const body = req.body || {};
@@ -305,6 +310,40 @@ export function registerIntegrationRoutes(app: any, deps: IntegrationRoutesDeps)
       if (Array.isArray(item.comboParts) && item.comboParts.length > 0) return res.status(400).json({ ok: false, error: 'A combo price is the total of its parts, so change the parts instead.' });
       patch.price = Math.round(pr);
     }
+    if (body.description !== undefined) {
+      patch.description = String(body.description ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, 1200);
+    }
+    const rawSizes = body.availableSizes !== undefined ? body.availableSizes : body.sizes;
+    if (rawSizes !== undefined) {
+      if (!Array.isArray(rawSizes)) return res.status(400).json({ ok: false, error: 'availableSizes must be a list of size strings.' });
+      patch.availableSizes = rawSizes.map((x: any) => String(x).trim().slice(0, 16)).filter(Boolean).slice(0, 30);
+    }
+    if (body.category !== undefined) {
+      const c = String(body.category ?? '').replace(/[\u0000-\u001F\u007F<>]/g, '').trim().slice(0, 80);
+      if (!c) return res.status(400).json({ ok: false, error: 'category cannot be empty.' });
+      patch.category = c;
+    }
+    if (body.subcategory !== undefined) {
+      patch.subcategory = String(body.subcategory ?? '').replace(/[\u0000-\u001F\u007F<>]/g, '').trim().slice(0, 80);
+    }
+    if (body.gender !== undefined) {
+      const g = String(body.gender || '').trim().toLowerCase();
+      if (g !== 'men' && g !== 'women' && g !== 'unisex') return res.status(400).json({ ok: false, error: 'gender must be men, women, or unisex.' });
+      patch.gender = g;
+    }
+    if (body.hidden !== undefined) {
+      if (typeof body.hidden !== 'boolean') return res.status(400).json({ ok: false, error: 'hidden must be true or false.' });
+      patch.hidden = body.hidden;
+    }
+    if (body.lowStockCount !== undefined) {
+      if (body.lowStockCount === null || body.lowStockCount === '' || body.lowStockCount === 0) {
+        patch.lowStockCount = undefined;
+      } else {
+        const lsc = Number(body.lowStockCount);
+        if (!Number.isInteger(lsc) || lsc < 1 || lsc > 999) return res.status(400).json({ ok: false, error: 'lowStockCount must be null or a whole number from 1 to 999.' });
+        patch.lowStockCount = lsc;
+      }
+    }
     if (body.isOutOfStock !== undefined && typeof body.isOutOfStock !== 'boolean') return res.status(400).json({ ok: false, error: 'isOutOfStock must be true or false.' });
     if (body.isOutOfStock === false && waitingFor(shared.orders, id).length > 0) return res.status(409).json({ ok: false, error: 'Customers are waiting for this product. Use Restock so they are told.' });
     if (Object.keys(patch).length === 0 && body.isOutOfStock === undefined) return res.status(400).json({ ok: false, error: 'Nothing to change.' });
@@ -312,11 +351,18 @@ export function registerIntegrationRoutes(app: any, deps: IntegrationRoutesDeps)
     const prevGv = shared.gv;
     const prevItem = { ...item };
     Object.assign(item, patch);
+    if (patch.lowStockCount === undefined && body.lowStockCount !== undefined) delete item.lowStockCount;
     if (patch.name !== undefined) {
       shared.groups = assignProductSlugs(shared.groups as any).groups as any;
     }
-    if (body.isOutOfStock !== undefined) setProductStock(id, body.isOutOfStock); // bumps gv + tells open screens itself
-    if (Object.keys(patch).length) { shared.gv++; repriceOpenOrders(); }
+    const stockChanged = body.isOutOfStock !== undefined && Boolean(item.isOutOfStock) !== body.isOutOfStock;
+    if (stockChanged) {
+      item.isOutOfStock = body.isOutOfStock;
+      if (body.isOutOfStock) item.oosCount = (Number(item.oosCount) || 0) + 1;
+      else delete item.autoOutOfStock;
+    }
+    const catalogChanged = Object.keys(patch).length > 0 || stockChanged;
+    if (catalogChanged) shared.gv++;
     const restorePatch = () => {
       for (const k of Object.keys(item)) delete item[k];
       Object.assign(item, prevItem);
@@ -337,7 +383,10 @@ export function registerIntegrationRoutes(app: any, deps: IntegrationRoutesDeps)
         return res.status(500).json({ ok: false, error: 'Could not save right now. Please try again.' });
       }
     }
-    if (Object.keys(patch).length) broadcastRealtimeSync({ gv: shared.gv, type: 'groups' });
+    if (Object.keys(patch).length) repriceOpenOrders();
+    if (catalogChanged) {
+      broadcastRealtimeSync({ gv: shared.gv, type: 'groups' });
+    }
     return res.json({ ok: true, gv: shared.gv, product: productRow(item, group) });
   });
 

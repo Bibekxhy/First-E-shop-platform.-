@@ -1885,43 +1885,46 @@ export async function runStage2BootstrapOnBoot(opts: {
       }
     } catch { /* non-fatal */ }
 
-    const [pSettings, pProducts, pOrders, pCustomers] = await Promise.all([
+    const [pSettings, pGroups, pProducts, pOrders, pCustomers, pCreds] = await Promise.all([
       probeTableCount(client, 'store_settings'),
+      probeTableCount(client, 'product_groups'),
       probeTableCount(client, 'products'),
       probeTableCount(client, 'orders'),
-      probeTableCount(client, 'customers')
+      probeTableCount(client, 'customers'),
+      probeTableCount(client, 'staff_credentials')
     ]);
 
     const settingsCount = pSettings.count ?? 0;
+    const groupsCount = pGroups.count ?? 0;
     const productsCount = pProducts.count ?? 0;
     const ordersCount = pOrders.count ?? 0;
     const customersCount = pCustomers.count ?? 0;
+    const credsCount = pCreds.count ?? 0;
+
+    // Fail closed if any probe failed so an unreachable/transiently failing table is never treated as empty.
+    const anyProbeFailed =
+      pSettings.count === null ||
+      pGroups.count === null ||
+      pProducts.count === null ||
+      pOrders.count === null ||
+      pCustomers.count === null ||
+      pCreds.count === null;
 
     const isFreshEmptySchema =
-      settingsCount === 0 && productsCount === 0 && ordersCount === 0 && customersCount === 0;
+      !anyProbeFailed &&
+      settingsCount === 0 &&
+      groupsCount === 0 &&
+      productsCount === 0 &&
+      ordersCount === 0 &&
+      customersCount === 0 &&
+      credsCount === 0;
 
     if (!isFreshEmptySchema) {
-      const verify = await verifySupabaseMigration({ dataDir: opts.dataDir, env });
-      if (verify.mismatches.length > 0) {
-        log(`[supabase] detected ${verify.mismatches.length} mismatch(es) on boot — running Stage 2 reconcile backfill...`);
-        const reconcile = await runSupabaseBackfill({ dataDir: opts.dataDir, dryRun: false, source: 'stage2-reconcile', env });
-        log(
-          reconcile.ok
-            ? `[supabase] Stage 2 reconcile SUCCEEDED (seqSynced=${reconcile.sequenceSynced})`
-            : `[supabase] Stage 2 reconcile FINISHED WITH ERRORS: seqSynced=${reconcile.sequenceSynced}, errors=${reconcile.errors.length}`
-        );
-        return;
-      }
       log(
-        `[supabase] already populated (settings=${settingsCount}, products=${productsCount}, orders=${ordersCount}, customers=${customersCount}); verify=MATCH`
+        anyProbeFailed
+          ? '[supabase] table probe inconclusive on boot; skipping automatic backfill to protect live shop data.'
+          : `[supabase] live database already populated (settings=${settingsCount}, groups=${groupsCount}, products=${productsCount}, orders=${ordersCount}, customers=${customersCount}, creds=${credsCount}); skipping boot backfill so live shop data always takes precedence over bundled workspace files.`
       );
-      try {
-        const outPath = path.join(opts.dataDir, 'supabase_backfill_report.json');
-        fs.writeFileSync(outPath + '.tmp', JSON.stringify({ source: 'boot-verify', ...verify }, null, 2));
-        fs.renameSync(outPath + '.tmp', outPath);
-      } catch {
-        /* non-fatal */
-      }
       return;
     }
 

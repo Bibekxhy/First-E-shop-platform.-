@@ -64,8 +64,8 @@ app.post('/api/auth/logout'
 app.use('/api/auth/session', sessionBlacklistGuard);
 app.get('/api/auth/session'
 app.post('/api/auth/setup-owner'
-app.post('/api/auth/credentials/owner'
-app.post('/api/auth/credentials/service'
+app.post('/api/auth/credentials/owner', requireRole('owner')
+app.post('/api/auth/credentials/service', requireRole('owner', 'service')
 app.get('/owner-approve'
 app.post('/owner-approve'
 app.post('/api/auth/owner-approval/status'
@@ -92,6 +92,7 @@ app.post('/api/customers/reset-pin'
 app.post('/api/customers/set-email'
 app.post('/api/customers/change-pin'
 app.post('/api/customers/update'
+app.post('/api/customers/preferences'
 app.get('/api/owner/push-keys', requireRole('owner')
 app.get('/api/owner/push/stats', requireRole('owner')
 app.post('/api/owner/push/sale-broadcast', requireRole('owner')
@@ -150,6 +151,45 @@ app.get('/api/promos/usage/:code', requireSignedIn
 app.post('/api/promos/check', requireSignedIn
 app.post('/api/chat/messages', requireSignedIn
 app.post('/api/chat/read', requireSignedIn
+app.get('/api/v1/integration/agent-capabilities', requireRole('owner', 'service')
+app.get('/api/v1/integration/settings', requireRole('owner')
+app.patch('/api/v1/integration/settings', requireRole('owner')
+app.get('/api/v1/integration/sales', requireRole('owner')
+app.post('/api/v1/integration/sales/activate', requireRole('owner')
+app.post('/api/v1/integration/sales/stop', requireRole('owner')
+app.patch('/api/v1/integration/page-decor', requireRole('owner')
+app.get('/api/v1/integration/categories', requireRole('owner')
+app.post('/api/v1/integration/categories', requireRole('owner')
+app.put('/api/v1/integration/categories/reorder', requireRole('owner')
+app.patch('/api/v1/integration/categories/:id', requireRole('owner')
+app.delete('/api/v1/integration/categories/:id', requireRole('owner')
+app.post('/api/v1/integration/categories/:id/restore', requireRole('owner')
+app.get('/api/v1/integration/messages', requireRole('owner', 'service')
+app.get('/api/v1/integration/messages/:customerNumber', requireRole('owner', 'service')
+app.post('/api/v1/integration/messages/:customerNumber/reply', requireRole('owner', 'service')
+app.post('/api/v1/integration/messages/:customerNumber/read', requireRole('owner', 'service')
+app.post('/api/v1/integration/groups', requireRole('owner')
+app.patch('/api/v1/integration/groups/:id', requireRole('owner')
+app.delete('/api/v1/integration/groups/:id', requireRole('owner')
+app.get('/api/v1/integration/promos', requireRole('owner')
+app.post('/api/v1/integration/promos', requireRole('owner')
+app.patch('/api/v1/integration/promos/:id', requireRole('owner')
+app.delete('/api/v1/integration/promos/:id', requireRole('owner')
+app.get('/api/v1/integration/feedback', requireRole('owner')
+app.patch('/api/v1/integration/feedback/:id', requireRole('owner')
+app.delete('/api/v1/integration/feedback/:id', requireRole('owner')
+app.get('/api/v1/integration/reports', requireRole('owner')
+app.delete('/api/v1/integration/reports/:id', requireRole('owner')
+app.get('/api/v1/integration/blacklist', requireRole('owner')
+app.post('/api/v1/integration/blacklist', requireRole('owner')
+app.delete('/api/v1/integration/blacklist', requireRole('owner')
+app.get('/api/v1/integration/sales/ledger', requireRole('owner')
+app.get('/api/v1/integration/trash', requireRole('owner')
+app.post('/api/v1/integration/trash/:id/restore', requireRole('owner')
+app.post('/api/v1/integration/batch', requireRole('owner', 'service')
+app.get('/api/v1/mcp', requireMcpAuth
+app.delete('/api/v1/mcp', requireMcpAuth
+app.post('/api/v1/mcp', requireMcpAuth
 app.use('/api/chat'
 [registerChatbotRoutes]
 [registerOpsRoutes]
@@ -176,6 +216,7 @@ app.get('/api/ops/supabase/verify', requireRole('owner')
 app.use('/api/v1/integration', integrationRouter);
 app.get('/api/v1/openapi.json'
 app.get('/api/og/product-image/:key'
+app.get('/api/public/product-share-code/:key'
 app.get('/api/public/products/:key'
 app.get('/api/public/catalog'
 app.get('/robots.txt'
@@ -198,10 +239,12 @@ app.get('/manifest.webmanifest'
 app.use(staticGzip(distDir));
 app.use('/assets', express.static(path.join(publicDir, 'assets'), { maxAge: '1d', immutable: false }));
 app.use('/assets', express.static(distAssetsDir, { maxAge: '1y', immutable: true }));
-app.use('/guide', express.static(path.join(publicDir, 'guide'), { maxAge: '1d', immutable: false }));
+app.use('/guide', createGuideVideoRangeMiddleware(path.join(publicDir, 'guide')));
+app.use('/guide', express.static(path.join(publicDir, 'guide'), { maxAge: 0, etag: true, lastModified: true }));
 app.get('/theme-init.js'
 app.use(express.static(distDir, { maxAge: '1h', index: false }));
 app.use(vite.middlewares);
+app.use('/guide', createGuideVideoRangeMiddleware(path.join(distDir, 'guide')));
 app.use(staticGzip(distDir));
 app.use(express.static(distDir, { maxAge: '1h' }));
 app.use('/assets'

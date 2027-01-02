@@ -78,6 +78,8 @@ export const OwnerSeoLaunchModal: React.FC<{ initialOpen?: boolean }> = ({ initi
   const [loadingAudit, setLoadingAudit] = useState(false);
 
   // Editable SEO draft
+  const [canonicalBaseUrl, setCanonicalBaseUrl] = useState('');
+  const [customDomainsInput, setCustomDomainsInput] = useState('');
   const [siteTitle, setSiteTitle] = useState('');
   const [metaDescription, setMetaDescription] = useState('');
   const [keywords, setKeywords] = useState('');
@@ -115,6 +117,8 @@ export const OwnerSeoLaunchModal: React.FC<{ initialOpen?: boolean }> = ({ initi
   useEffect(() => {
     if (!isOpen) return;
     const seo = settings?.seo || {};
+    setCanonicalBaseUrl(seo.canonicalBaseUrl || '');
+    setCustomDomainsInput(Array.isArray(seo.customDomains) ? seo.customDomains.join(', ') : '');
     setSiteTitle(seo.siteTitle || '');
     setMetaDescription(seo.metaDescription || '');
     setKeywords(seo.keywords || '');
@@ -130,7 +134,16 @@ export const OwnerSeoLaunchModal: React.FC<{ initialOpen?: boolean }> = ({ initi
   const fetchServerAudit = async () => {
     setLoadingAudit(true);
     try {
-      const res = await fetch('/api/owner/seo/audit', { credentials: 'include' });
+      const headers: Record<string, string> = {};
+      try {
+        const tok = sessionStorage.getItem('np_session_token');
+        if (tok) headers.Authorization = `Bearer ${tok}`;
+      } catch { /* ignore storage access errors */ }
+      const res = await fetch('/api/owner/seo/audit', {
+        headers,
+        credentials: 'include',
+        cache: 'no-store'
+      });
       if (res.ok) {
         const data = (await res.json()) as ServerSeoAuditResponse;
         if (data?.ok) setServerAudit(data);
@@ -165,10 +178,21 @@ export const OwnerSeoLaunchModal: React.FC<{ initialOpen?: boolean }> = ({ initi
     return out;
   }, [groups]);
 
+  const parsedCustomDomains = useMemo(
+    () =>
+      customDomainsInput
+        .split(/[\s,;]+/)
+        .map((s) => s.trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase())
+        .filter(Boolean),
+    [customDomainsInput]
+  );
+
   const previewSettings = useMemo(() => {
     const cleanToken = extractClientGscToken(gscInput);
     const nextSeo: StoreSeoSettings = {
       ...(settings?.seo || {}),
+      canonicalBaseUrl: canonicalBaseUrl.trim(),
+      customDomains: parsedCustomDomains,
       siteTitle: siteTitle.trim(),
       metaDescription: metaDescription.trim(),
       keywords: keywords.trim(),
@@ -183,13 +207,20 @@ export const OwnerSeoLaunchModal: React.FC<{ initialOpen?: boolean }> = ({ initi
       ...settings,
       seo: nextSeo
     };
-  }, [settings, siteTitle, metaDescription, keywords, titleSuffix, gscInput, returnDays, deliveryMinDays, deliveryMaxDays, launchChecklist]);
+  }, [settings, canonicalBaseUrl, parsedCustomDomains, siteTitle, metaDescription, keywords, titleSuffix, gscInput, returnDays, deliveryMinDays, deliveryMaxDays, launchChecklist]);
 
   const effectiveOrigin = useMemo(() => {
+    const trimmed = canonicalBaseUrl.trim();
+    if (trimmed) {
+      try {
+        const u = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+        if (u.protocol === 'https:' || u.protocol === 'http:') return u.origin;
+      } catch { /* fall through */ }
+    }
     if (serverAudit?.origin) return serverAudit.origin;
     if (typeof window !== 'undefined') return window.location.origin;
     return 'https://yourshop.com.np';
-  }, [serverAudit?.origin]);
+  }, [canonicalBaseUrl, serverAudit?.origin]);
 
   const displayDomain = useMemo(() => {
     try {
@@ -224,6 +255,8 @@ export const OwnerSeoLaunchModal: React.FC<{ initialOpen?: boolean }> = ({ initi
     setSaveFeedback(null);
     const cleanedToken = extractClientGscToken(gscInput);
     const nextSeo: StoreSeoSettings = {
+      canonicalBaseUrl: canonicalBaseUrl.trim(),
+      customDomains: parsedCustomDomains,
       siteTitle: siteTitle.trim(),
       metaDescription: metaDescription.trim(),
       keywords: keywords.trim(),
@@ -242,7 +275,7 @@ export const OwnerSeoLaunchModal: React.FC<{ initialOpen?: boolean }> = ({ initi
       if (cleanedToken !== gscInput.trim() && cleanedToken) {
         setGscInput(cleanedToken);
       }
-      setSaveFeedback({ tone: 'ok', text: 'SEO settings saved and live on all pages.' });
+      setSaveFeedback({ tone: 'ok', text: 'SEO & custom domain settings saved to the live database.' });
       void fetchServerAudit();
     } catch {
       setSaveFeedback({ tone: 'err', text: 'Could not save SEO settings. Please try again.' });
@@ -498,6 +531,45 @@ export const OwnerSeoLaunchModal: React.FC<{ initialOpen?: boolean }> = ({ initi
         {activeTab === 'identity' && (
           <div className="space-y-4">
             {/* Google Search Console Verification Card */}
+            {/* Custom Live Domain Protection */}
+            <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 p-4 space-y-3">
+              <div>
+                <h3 className="text-xs font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
+                  <Globe size={14} className="text-emerald-600 dark:text-emerald-400" />
+                  <span>Live Custom Domains (Protected Across Republishes)</span>
+                </h3>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  Stored directly in your live database so republishing from AI Studio never resets your custom domain for SEO, sitemaps, emails, or payment links.
+                </p>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-semibold text-zinc-700 dark:text-zinc-300">
+                    Primary Custom Domain
+                  </label>
+                  <input
+                    type="text"
+                    value={canonicalBaseUrl}
+                    onChange={(e) => setCanonicalBaseUrl(e.target.value)}
+                    placeholder="https://www.yourshop.com.np"
+                    className="w-full h-10 px-3 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono text-zinc-900 dark:text-zinc-100 outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-semibold text-zinc-700 dark:text-zinc-300">
+                    Additional Allowed Domains (comma-separated)
+                  </label>
+                  <input
+                    type="text"
+                    value={customDomainsInput}
+                    onChange={(e) => setCustomDomainsInput(e.target.value)}
+                    placeholder="yourshop.com.np, shop.yourbrand.com"
+                    className="w-full h-10 px-3 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono text-zinc-900 dark:text-zinc-100 outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+            </div>
+
             <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-4 space-y-2.5">
               <div className="flex items-start justify-between gap-3">
                 <div>

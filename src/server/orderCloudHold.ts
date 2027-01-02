@@ -12,17 +12,28 @@ export interface CloudHoldDeps {
   pushNow: (why: string) => Promise<{ ok: boolean; note?: string }>;
   /** the orders version counter: it goes up whenever any order changes (accepted, delivered, cancelled …), so those are held too */
   getVersion?: () => number;
+  /** returns true when orders are already committed transactionally to an authoritative cloud DB (e.g. Supabase PostgreSQL RPCs) */
+  isAlreadyDurable?: () => boolean;
   /** longest wait in milliseconds before the answer goes out anyway */
   waitMs: number;
   log?: (message: string) => void;
 }
 
 export const createOrderCloudHold = (deps: CloudHoldDeps) => (req: Request, res: Response, next: NextFunction): void => {
+  // Fast path: skip O(N) orders Set allocation and mirror wait when hold is disabled
+  // or when the route commits orders transactionally directly into Supabase PostgreSQL.
+  if (deps.waitMs <= 0 || deps.isAlreadyDurable?.()) {
+    next();
+    return;
+  }
   const before = new Set(deps.getOrders().map((o) => String(o?.id)));
   const versionBefore = deps.getVersion ? deps.getVersion() : null;
   const sendJson = res.json.bind(res);
   (res as any).json = (body: any) => {
     (res as any).json = sendJson; // only the first answer is held
+    if ((res as any).locals?.cloudCommitted === true) {
+      return sendJson(body);
+    }
     let created = false;
     if (body && body.ok && deps.waitMs > 0) {
       try { created = deps.getOrders().some((o) => !before.has(String(o?.id))) || (versionBefore !== null && deps.getVersion!() !== versionBefore); } catch { created = false; }

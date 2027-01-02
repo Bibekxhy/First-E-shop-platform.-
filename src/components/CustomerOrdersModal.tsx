@@ -51,6 +51,7 @@ import {
   SmoothAccordion
 } from './CraftMotionPrimitives';
 import { getBagTotalCount, useShoppingBag } from '../utils/shoppingBag';
+import { usePendingOrderOutbox } from '../utils/pendingOrderQueue';
 import { ShoppingBagTab } from './ShoppingBagTab';
 
 type BagTab = 'bag' | 'pending' | 'completed' | 'cancelled' | 'all';
@@ -165,6 +166,15 @@ export const CustomerOrdersModal: React.FC = () => {
     setTabDriftTick((t) => t + 1);
     setViewFilter(next);
   };
+
+  const pendingOutbox = usePendingOrderOutbox();
+  const queuedOutboxById = useMemo(() => {
+    const map = new Map<string, (typeof pendingOutbox)[number]>();
+    for (const entry of pendingOutbox) {
+      if (entry.attempts > 0) map.set(entry.orderId, entry);
+    }
+    return map;
+  }, [pendingOutbox]);
 
   const pendingOrders = useMemo(
     () => customerOrders.filter((o) => o.status === 'pending'),
@@ -808,6 +818,25 @@ export const CustomerOrdersModal: React.FC = () => {
                           )}
                         </div>
                       </div>
+
+                      {(() => {
+                        const queuedEntry = batch.orders.map((bo) => queuedOutboxById.get(bo.id)).find(Boolean);
+                        if (!queuedEntry) return null;
+                        return (
+                          <div className="flex items-center justify-between gap-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/70 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+                            <span className="font-medium leading-snug">
+                              Saved on this device · {queuedEntry.lastError || 'Will send automatically once connected'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => window.dispatchEvent(new CustomEvent('np-retry-pending-orders'))}
+                              className="shrink-0 px-2.5 py-1 rounded-lg font-bold bg-amber-600 text-white hover:bg-amber-700 transition-colors cursor-pointer"
+                            >
+                              Retry
+                            </button>
+                          </div>
+                        );
+                      })()}
 
                       {/* Collapsed Compact Preview for Older Delivered / Cancelled Orders */}
                       {!isExpanded && (

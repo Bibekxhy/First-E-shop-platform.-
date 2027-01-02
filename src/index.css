@@ -1051,6 +1051,41 @@ html.np-no-anim-transitions .np-home-theme-img {
   100% { transform: scale(1) rotate(0deg); }
 }
 
+@keyframes npAddBagLiquidBounce {
+  0% { transform: scale3d(1, 1, 1) translate3d(0, 0, 0); }
+  18% { transform: scale3d(1.09, 0.87, 1) translate3d(0, 1.5px, 0); }
+  38% { transform: scale3d(0.93, 1.1, 1) translate3d(0, -2.5px, 0); }
+  58% { transform: scale3d(1.05, 0.95, 1) translate3d(0, 0.5px, 0); }
+  76% { transform: scale3d(0.985, 1.022, 1) translate3d(0, -0.5px, 0); }
+  90% { transform: scale3d(1.01, 0.992, 1) translate3d(0, 0, 0); }
+  100% { transform: scale3d(1, 1, 1) translate3d(0, 0, 0); }
+}
+
+@keyframes npAddBagLiquidSheen {
+  0% {
+    opacity: 0;
+    transform: translate3d(-135%, 0, 0) skewX(-22deg);
+  }
+  22% {
+    opacity: 0.95;
+  }
+  75% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(235%, 0, 0) skewX(-22deg);
+  }
+}
+
+@keyframes npAddBagIconLiquid {
+  0% { transform: scale3d(0.45, 1.38, 1) rotate(-10deg); opacity: 0.4; }
+  34% { transform: scale3d(1.24, 0.82, 1) rotate(6deg); opacity: 1; }
+  62% { transform: scale3d(0.93, 1.09, 1) rotate(-3deg); opacity: 1; }
+  82% { transform: scale3d(1.04, 0.97, 1) rotate(1deg); opacity: 1; }
+  100% { transform: scale3d(1, 1, 1) rotate(0deg); opacity: 1; }
+}
+
 .np-fly-bag-token {
   animation: npFlyToBagArc 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: transform, opacity;
@@ -1071,15 +1106,45 @@ html.np-no-anim-transitions .np-home-theme-img {
   will-change: transform;
 }
 
+.np-add-bag-liquid-bounce {
+  animation: npAddBagLiquidBounce 600ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+.np-add-bag-liquid-sheen {
+  position: absolute;
+  inset: -12% 0;
+  width: 58%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.42) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: npAddBagLiquidSheen 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.np-add-bag-icon-liquid {
+  animation: npAddBagIconLiquid 540ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: center center;
+  will-change: transform, opacity;
+}
+
 :is(html.np-no-animations, html.np-no-anim-fly-to-bag) .np-fly-bag-token,
-:is(html.np-no-animations, html.np-no-anim-fly-to-bag) .np-bag-land-ring {
+:is(html.np-no-animations, html.np-no-anim-fly-to-bag) .np-bag-land-ring,
+:is(html.np-no-animations, html.np-no-anim-fly-to-bag) .np-add-bag-liquid-sheen {
   animation: none !important;
   display: none !important;
   will-change: auto !important;
 }
 
 :is(html.np-no-animations, html.np-no-anim-fly-to-bag) .np-bag-land-bounce,
-:is(html.np-no-animations, html.np-no-anim-fly-to-bag) .np-bag-icon-squish {
+:is(html.np-no-animations, html.np-no-anim-fly-to-bag) .np-bag-icon-squish,
+:is(html.np-no-animations, html.np-no-anim-fly-to-bag) .np-add-bag-liquid-bounce,
+:is(html.np-no-animations, html.np-no-anim-fly-to-bag) .np-add-bag-icon-liquid {
   animation: none !important;
   transform: none !important;
   will-change: auto !important;
@@ -2407,8 +2472,14 @@ html.np-no-anim-transitions .np-home-theme-img {
   .np-bag-stepper-morph,
   .np-promo-shimmer-sweep::after,
   .np-promo-confetti-dot,
-  .np-ptr-spin {
+  .np-ptr-spin,
+  .np-add-bag-liquid-bounce,
+  .np-add-bag-liquid-sheen,
+  .np-add-bag-icon-liquid {
     animation: none !important;
+  }
+  .np-add-bag-liquid-sheen {
+    display: none !important;
   }
   html[data-np-sheet-depth="true"] #np-app-shell {
     transform: none !important;

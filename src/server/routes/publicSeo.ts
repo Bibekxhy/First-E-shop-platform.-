@@ -343,8 +343,9 @@ export function registerPublicSeoRoutes(app: express.Express, deps: PublicSeoRou
   // ─────────────────────────────────────────────────────────────────────────────
   // Google Search, Bing, AI Search (/llms.txt), Sitemap, Robots, Shopping Feed & Category Public SEO Routes
   // ─────────────────────────────────────────────────────────────────────────────
-  app.get('/robots.txt', (req, res) => {
-    const origin = resolvePublicOrigin(req);
+  app.get('/robots.txt', async (req, res) => {
+    await ensureSupabaseHydrated();
+    const origin = resolvePublicOrigin(req, process.env.APP_URL, shared.settings);
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600');
     return res.send(buildRobotsTxt(origin));
@@ -352,7 +353,7 @@ export function registerPublicSeoRoutes(app: express.Express, deps: PublicSeoRou
 
   app.get('/llms.txt', async (req, res) => {
     await ensureSupabaseHydrated();
-    const origin = resolvePublicOrigin(req);
+    const origin = resolvePublicOrigin(req, process.env.APP_URL, shared.settings);
     const ver = computePublicStoreVersion(shared);
     const cacheKey = `llms:${origin}`;
     const cached = seoDocPublicCache.get(ver, cacheKey);
@@ -389,7 +390,7 @@ export function registerPublicSeoRoutes(app: express.Express, deps: PublicSeoRou
 
   app.get('/sitemap.xml', async (req, res) => {
     await ensureSupabaseHydrated();
-    const origin = resolvePublicOrigin(req);
+    const origin = resolvePublicOrigin(req, process.env.APP_URL, shared.settings);
     const ver = computePublicStoreVersion(shared);
     const cacheKey = `sitemap:${origin}`;
     const cached = seoDocPublicCache.get(ver, cacheKey);
@@ -427,7 +428,7 @@ export function registerPublicSeoRoutes(app: express.Express, deps: PublicSeoRou
 
   app.get('/feeds/google-shopping.xml', async (req, res) => {
     await ensureSupabaseHydrated();
-    const origin = resolvePublicOrigin(req);
+    const origin = resolvePublicOrigin(req, process.env.APP_URL, shared.settings);
     const ver = computePublicStoreVersion(shared);
     const cacheKey = `shopping:${origin}`;
     const cached = seoDocPublicCache.get(ver, cacheKey);
@@ -629,7 +630,7 @@ export function registerPublicSeoRoutes(app: express.Express, deps: PublicSeoRou
   // Owner Only: Live SEO Readiness & Catalog Audit endpoint
   app.get('/api/owner/seo/audit', requireRole('owner'), async (req, res) => {
     await ensureSupabaseHydrated();
-    const origin = resolvePublicOrigin(req);
+    const origin = resolvePublicOrigin(req, process.env.APP_URL, shared.settings);
     const appUrl = String(process.env.APP_URL || '').trim();
     const reviewCountsByProduct = summaryByProduct(shared.feedback || []);
     const report = auditStoreSeo({

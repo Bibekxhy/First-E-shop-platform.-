@@ -44,6 +44,7 @@ import { HeartBurst } from './HeartBurst';
 import { LazyProductImage } from './LazyProductImage';
 import { usePinchZoom } from '../hooks/usePinchZoom';
 import { useDialogA11y } from '../hooks/useDialogA11y';
+import { useLiquidBagBounce } from '../hooks/useLiquidBagBounce';
 import { consumeModalOriginStyle, prefersReducedMotionNow, pushCraftToast } from '../utils/craftMotion';
 import { addManyToBag, addToBag } from '../utils/shoppingBag';
 import { dispatchFlyToBag } from '../utils/flyToBag';
@@ -156,6 +157,17 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
     !isActiveOwner &&
     !isActiveService;
   const canShowFavourite = showFavourite !== undefined ? showFavourite : canUseCustomerBag;
+  const {
+    bounceTick: bagBounceTick,
+    isBouncing: isBagBouncing,
+    isAddedVisual: isBagAddedVisual,
+    trigger: triggerBagBounce,
+    reset: resetBagBounce
+  } = useLiquidBagBounce(780);
+
+  useEffect(() => {
+    resetBagBounce();
+  }, [item.id, resetBagBounce]);
 
   const frames = useMemo(() => {
     const list = allAnglesOfProduct(item);
@@ -818,16 +830,19 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
       });
     }
 
-    if (btnRect && flyImg) {
-      dispatchFlyToBag({
-        imageUrl: flyImg,
-        fromRect: {
-          left: btnRect.left,
-          top: btnRect.top,
-          width: btnRect.width,
-          height: btnRect.height
-        }
-      });
+    if (result.addedUnits > 0) {
+      triggerBagBounce();
+      if (btnRect && flyImg) {
+        dispatchFlyToBag({
+          imageUrl: flyImg,
+          fromRect: {
+            left: btnRect.left,
+            top: btnRect.top,
+            width: btnRect.width,
+            height: btnRect.height
+          }
+        });
+      }
     }
 
     pushCraftToast({
@@ -1608,14 +1623,31 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
                 disabled={combo && pickMultipleMode && pickedCount === 0}
                 aria-label="Add to shopping bag"
                 title="Add to Bag"
-                className={`shrink-0 h-12 px-4 rounded-xl border text-sm font-bold flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+                className={`relative overflow-hidden shrink-0 h-12 px-4 rounded-xl border text-sm font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
                   combo && pickMultipleMode && pickedCount === 0
                     ? 'border-slate-200 dark:border-slate-800 text-slate-400 cursor-not-allowed'
+                    : isBagAddedVisual
+                    ? 'border-emerald-600 bg-emerald-600 text-white cursor-pointer'
                     : 'border-[#1d6eed]/40 dark:border-blue-500/40 bg-white dark:bg-slate-900 text-[#1d6eed] dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-slate-800 cursor-pointer active:scale-[0.98]'
-                }`}
+                } ${isBagBouncing ? 'np-add-bag-liquid-bounce' : ''}`}
               >
-                <ShoppingBag size={17} className="shrink-0" />
-                <span>Add to Bag</span>
+                {isBagAddedVisual && bagBounceTick > 0 && (
+                  <span key={bagBounceTick} aria-hidden="true" className="np-add-bag-liquid-sheen" />
+                )}
+                {isBagAddedVisual ? (
+                  <Check
+                    key={bagBounceTick}
+                    size={17}
+                    aria-hidden="true"
+                    className="relative z-10 shrink-0 np-add-bag-icon-liquid"
+                  />
+                ) : (
+                  <ShoppingBag size={17} aria-hidden="true" className="relative z-10 shrink-0" />
+                )}
+                <span className="relative z-10 inline-grid place-items-center">
+                  <span className={`col-start-1 row-start-1 ${isBagAddedVisual ? 'invisible' : ''}`}>Add to Bag</span>
+                  <span className={`col-start-1 row-start-1 ${isBagAddedVisual ? '' : 'invisible'}`}>Added</span>
+                </span>
               </button>
             )}
             <button
@@ -1973,13 +2005,22 @@ export const ProductFullViewModal: React.FC<ProductFullViewModalProps> = ({
             disabled={combo && pickMultipleMode && pickedCount === 0}
             aria-label="Add to shopping bag"
             title="Add to Bag"
-            className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 transition-all ${
+            className={`relative overflow-hidden w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
               combo && pickMultipleMode && pickedCount === 0
                 ? 'border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 text-slate-400 cursor-not-allowed'
+                : isBagAddedVisual
+                ? 'border-emerald-600 bg-emerald-600 text-white cursor-pointer'
                 : 'border-[#1d6eed]/40 dark:border-blue-500/40 bg-blue-50/70 dark:bg-slate-900 text-[#1d6eed] dark:text-blue-400 cursor-pointer active:scale-95'
-            }`}
+            } ${isBagBouncing ? 'np-add-bag-liquid-bounce' : ''}`}
           >
-            <ShoppingBag size={18} />
+            {isBagAddedVisual && bagBounceTick > 0 && (
+              <span key={bagBounceTick} aria-hidden="true" className="np-add-bag-liquid-sheen" />
+            )}
+            {isBagAddedVisual ? (
+              <Check key={bagBounceTick} size={18} aria-hidden="true" className="relative z-10 np-add-bag-icon-liquid" />
+            ) : (
+              <ShoppingBag size={18} aria-hidden="true" className="relative z-10" />
+            )}
           </button>
         )}
 

@@ -40,6 +40,8 @@ import { isSupabaseConfigured, sanitizeErr } from '../../db/supabaseAdmin.ts';
 import { flushPendingImageUploads } from '../../db/supabaseStorage.ts';
 import { enqueueSupabaseWrite } from '../../db/supabaseWriteQueue.ts';
 import {
+  fetchRemoteCatalogVersion,
+  fetchLiveCatalogFromSupabase,
   syncCatalogToSupabase,
   setProductStockInSupabase,
   saveSettingsAndVersionsToSupabase,
@@ -124,6 +126,50 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
   let lastSyncPurgeAt = 0;
   let cachedCustomerStatsAt = 0;
   let cachedCustomerStatsVal: any = null;
+  let lastRemoteCatalogCheckAt = 0;
+  let lastForceCatalogRefreshAt = 0;
+  let liveCatalogRefreshInFlight: Promise<boolean> | null = null;
+
+  const refreshLiveCatalogFromSupabase = async (opts: { force?: boolean } = {}): Promise<boolean> => {
+    if (!isSupabaseConfigured()) return false;
+    const now = Date.now();
+    if (liveCatalogRefreshInFlight) return liveCatalogRefreshInFlight;
+    if (opts.force) {
+      if (now - lastForceCatalogRefreshAt < 2500) return false;
+      lastForceCatalogRefreshAt = now;
+    } else {
+      if (now - lastRemoteCatalogCheckAt < 15_000) return false;
+      lastRemoteCatalogCheckAt = now;
+    }
+    const task = (async () => {
+      try {
+        const localGv = Number(shared.gv) || 0;
+        if (!opts.force) {
+          const remoteGv = await fetchRemoteCatalogVersion();
+          if (remoteGv === null || remoteGv <= localGv) return false;
+        }
+        const live = await fetchLiveCatalogFromSupabase();
+        const prevJson = JSON.stringify(shared.groups || []);
+        const nextJson = JSON.stringify(live.groups || []);
+        const groupsChanged = prevJson !== nextJson;
+        const remoteGv = live.gv !== null ? live.gv : localGv;
+        if (!groupsChanged && remoteGv <= localGv) return false;
+        shared.groups = live.groups;
+        shared.gv = remoteGv > localGv ? remoteGv : (groupsChanged ? localGv + 1 : localGv);
+        persistShared();
+        broadcastRealtimeSync({ gv: shared.gv, type: 'groups' });
+        console.log(`[supabase] refreshed live catalog (gv ${localGv} -> ${shared.gv}, ${live.groups.length} group(s), reason=${opts.force ? 'checkout-drift' : 'gv-behind'})`);
+        return true;
+      } catch (err) {
+        console.warn('[supabase] live catalog refresh failed:', sanitizeErr(err));
+        return false;
+      } finally {
+        liveCatalogRefreshInFlight = null;
+      }
+    })();
+    liveCatalogRefreshInFlight = task;
+    return task;
+  };
 
   // O(1) memoized order indexes rebuilt only when shared.ov / shared.orders reference / length changes
   let orderIdxRef: any = null;
@@ -191,6 +237,9 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
     if (nowMs - lastSyncPurgeAt >= 30_000) {
       lastSyncPurgeAt = nowMs;
       purgeExpiredOrders();
+    }
+    if (isSupabaseConfigured() && nowMs - lastRemoteCatalogCheckAt >= 15_000) {
+      void refreshLiveCatalogFromSupabase({ force: false });
     }
     const session = getSessionFromRequest(req);
     const role = session?.role || 'customer';
@@ -338,8 +387,6 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
     if (!Array.isArray(rawGroups)) return res.status(400).json({ ok: false, error: 'groups must be an array' });
     const prevGroups = shared.groups;
     const prevGv = shared.gv;
-    const prevOrders = Array.isArray(shared.orders) ? shared.orders.map((ord: any) => ({ ...ord })) : shared.orders;
-    const prevOv = shared.ov;
 
     const groups = normalizeComboGroups(rawGroups); // a combo's price is always the total of its parts
     const codedGroups = assignProductCodes(externalizePhotos(groups)).groups; // every product keeps/gets a unique code
@@ -348,7 +395,6 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
     if (keptOut.length) console.warn(`[stock] catalog save tried to clear out-of-stock on ${keptOut.length} product(s) with waiting customers; kept`);
     shared.groups = nextGroups;
     shared.gv++;
-    repriceOpenOrders();
 
     if (isSupabaseConfigured()) {
       try {
@@ -358,12 +404,11 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
         console.warn('[supabase] /api/groups sync failed:', sanitizeErr(err));
         shared.groups = prevGroups;
         shared.gv = prevGv;
-        shared.orders = prevOrders;
-        shared.ov = prevOv;
         return res.status(500).json({ ok: false, error: 'Could not save the catalog right now. Please try again.' });
       }
     }
 
+    repriceOpenOrders();
     void trash.add(diffDeleted(prevGroups as any, nextGroups as any, 'owner')); // anything the owner deleted goes to the recycle bin first (local file, then the cloud)
     persistShared();
     broadcastRealtimeSync({ gv: shared.gv, type: 'groups' });
@@ -696,6 +741,81 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
     return out.length ? out : null;
   };
 
+  // Strict variant for new customer orders: never silently drops a missing/hidden product from a multi-item order.
+  const priceCustomerItemsChecked = (
+    items: any
+  ): { ok: true; items: any[] } | { ok: false; missingNames: string[]; empty: boolean } => {
+    if (!Array.isArray(items) || items.length === 0) return { ok: false, missingNames: [], empty: true };
+    const catalog = getCatalogMap();
+    const out: any[] = [];
+    const missingNames: string[] = [];
+    for (const raw of items) {
+      const product = catalog.get(String(raw?.productId));
+      if (!product || product.__hidden) {
+        const label = typeof raw?.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 80) : 'This item';
+        missingNames.push(label);
+        continue;
+      }
+      let base = Number(product.price);
+      if (raw?.comboPartId && Array.isArray(product.comboParts)) {
+        const part = product.comboParts.find((p: any) => String(p?.id) === String(raw.comboPartId));
+        if (!part) {
+          const label = typeof raw?.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 80) : String(product.name || 'This item');
+          missingNames.push(label);
+          continue;
+        }
+        base = Number(part.price);
+      }
+      if (!isFinite(base) || base < 0) {
+        missingNames.push(String(product.name || 'This item'));
+        continue;
+      }
+      const price = computePrice(base, product.__cat, shared.settings as any, Date.now(), { productId: String(product.id), subcategory: product.__sub }).price;
+      const quantity = Math.min(99, Math.max(1, Math.floor(Number(raw?.quantity) || 1)));
+      out.push({ ...raw, price, quantity });
+    }
+    if (missingNames.length > 0) return { ok: false, missingNames, empty: false };
+    if (!out.length) return { ok: false, missingNames: [], empty: true };
+    return { ok: true, items: out };
+  };
+
+  const formatMissingProductMessage = (names: string[]): string => {
+    const clean = Array.from(new Set(names.map((n) => String(n || '').trim()).filter((n) => n && !/^(prod_|item-)/i.test(n))));
+    if (clean.length === 1) {
+      return `${clean[0]} is no longer available in the shop. We refreshed the catalog so you can browse what's available.`;
+    }
+    if (clean.length > 1) {
+      return `${clean.slice(0, 3).join(', ')} are no longer available in the shop. We refreshed the catalog so you can browse what's available.`;
+    }
+    return "This item is no longer available in the shop. We refreshed the catalog so you can browse what's available.";
+  };
+
+  const isMissingProductRpcError = (rpcRes: any): boolean => {
+    const errText = String(rpcRes?.error || '');
+    return Number(rpcRes?.status) === 404 || /product\s+.+\s+no longer exists/i.test(errText);
+  };
+
+  const isOutOfStockRpcError = (rpcRes: any): boolean => {
+    return String(rpcRes?.code || '') === 'OUT_OF_STOCK' || /out of stock/i.test(String(rpcRes?.error || ''));
+  };
+
+  const formatRpcPlaceOrderError = (rpcRes: any, orderItems: any[]): string => {
+    if (isMissingProductRpcError(rpcRes)) {
+      const match = /product\s+(\S+)\s+no longer exists/i.exec(String(rpcRes?.error || ''));
+      const missingId = match ? match[1] : '';
+      const matchedItem = missingId
+        ? (Array.isArray(orderItems) ? orderItems.find((it: any) => String(it?.productId || '') === missingId) : null)
+        : null;
+      const label = matchedItem?.name ? String(matchedItem.name) : '';
+      return formatMissingProductMessage(label ? [label] : (Array.isArray(orderItems) ? orderItems.map((it: any) => String(it?.name || '')).filter(Boolean) : []));
+    }
+    const names = (rpcRes as any)?.names;
+    if (Array.isArray(names) && names.length) {
+      return `${names.slice(0, 3).join(', ')} ${names.length > 1 ? 'are' : 'is'} out of stock right now, so the order was not placed.`;
+    }
+    return String(rpcRes?.error || 'Could not place the order right now.');
+  };
+
   // Prices of orders that are NOT accepted yet follow the shop's current price, but only ever DOWN (a sale started after the customer ordered).
   // Once the manager accepts an order its prices are locked (acceptedAt) and nothing here touches it again.
   const currentUnitPrice = (productId: any, comboPartId?: any): number | null => {
@@ -782,6 +902,7 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
       return false;
     }, // [payments]
     orders: () => shared.orders as any[], // [payments]
+    getSettings: () => shared.settings, // [payments]
     commit: async (changedOrders?: any[], isSettledPaid?: boolean) => { // [payments]
       shared.ov++;
       if (!(await saveDiskAsync())) return false;
@@ -896,6 +1017,8 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
         }))
       : shared.promos;
     let changed = false;
+    let catalogRefreshNeeded = false;
+    let catalogRefreshed = false;
     const nowIso = new Date().toISOString();
     const acceptEvents: any[] = [];
     const packingEvents: any[] = [];
@@ -903,7 +1026,17 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
     const refused: Array<{ id: string; message: string }> = [];
     let forbiddenAttempts = 0;
     const syncedOrders: any[] = [];
-    const pendingCreates: Array<{ order: any; acctKeys: string[]; requestedId: string }> = [];
+    const pendingCreates: Array<{
+      order: any;
+      acctKeys: string[];
+      requestedId: string;
+      gapKey: string;
+      prevLastOrderAt: number | null;
+      hadPromo: boolean;
+      stockBackup?: Map<string, any>;
+      lowStockBackup?: Record<string, number> | null;
+      stockMutation?: { groupsChanged?: boolean; settingsChanged?: boolean; touchedProductIds?: string[] };
+    }> = [];
     const pendingEdits: Array<{ cur: any; updated: any; cancelNow: boolean; releasePromo: boolean; stockBackup?: Map<string, any>; lowStockBackup?: Record<string, number> | null }> = [];
     const staffUpdates: any[] = [];
     const repricedOnAccept: any[] = [];
@@ -1099,8 +1232,18 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
             ...(stockEditRes.changed ? { stockBackup: editStockBackup, lowStockBackup: editLowStockBackup } : {})
           });
         } else {
-          const pricedItems = priceCustomerItems(o.items);
-          if (!pricedItems) continue;
+          const checkedItems = priceCustomerItemsChecked(o.items);
+          if (!checkedItems.ok) {
+            if (!checkedItems.empty) catalogRefreshNeeded = true;
+            refused.push({
+              id: String(o.id),
+              message: checkedItems.empty
+                ? 'Your order has no valid items. Please try again.'
+                : formatMissingProductMessage(checkedItems.missingNames)
+            });
+            continue;
+          }
+          const pricedItems = checkedItems.items;
           // a product the shop marked out of stock cannot be ordered (an old screen, a saved cart or the chat may still offer it)
           const soldOut = pricedItems.map((it: any) => findProduct(String(it.productId))).filter((p: any) => p && p.isOutOfStock);
           if (soldOut.length) {
@@ -1183,13 +1326,22 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
           }
 
           // Option B: validate live limited stock and reserve atomically before committing promo or order
+          const createStockBackup = new Map<string, any>();
+          const createLowStockBackup = shared.settings?.categorySale?.lowStockMap
+            ? { ...shared.settings.categorySale.lowStockMap }
+            : null;
+          for (const it of pricedItems) {
+            if (it?.productId) snapshotProductForRollback(createStockBackup, String(it.productId));
+          }
           const stockReserveDraft: any = { items: pricedItems };
           const stockReserveRes = validateAndReserveStockForOrder(shared, stockReserveDraft, findProduct);
           if (!stockReserveRes.ok) {
             refused.push({ id: String(o.id), message: stockReserveRes.error || 'Not enough stock left for this order.' });
             continue;
           }
-          recordStockMutation(stockReserveRes);
+          if (!isSupabaseConfigured()) {
+            recordStockMutation(stockReserveRes);
+          }
 
           if (matchedPromo && matchedPromoEval) {
             matchedPromo.usedCount = (Number(matchedPromo.usedCount) || 0) + 1;
@@ -1215,6 +1367,7 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
             shared.pv = (Number(shared.pv) || 0) + 1;
           }
 
+          const prevLastOrderAtVal = lastOrderAt.has(gapKey) ? (lastOrderAt.get(gapKey) ?? null) : null;
           recordLastOrderAt(gapKey, Date.now());
           // a token is never shared by two orders: the server checks all orders, the phone only knows its own
           const tk = ensureUniqueTokens(pricedItems, o.orderToken, getActiveTokensSet());
@@ -1245,7 +1398,15 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
           };
           shared.orders.unshift(createdOrder);
           syncedOrders.push(createdOrder);
-          pendingCreates.push({ order: createdOrder, acctKeys, requestedId: String(o.id) });
+          pendingCreates.push({
+            order: createdOrder,
+            acctKeys,
+            requestedId: String(o.id),
+            gapKey,
+            prevLastOrderAt: prevLastOrderAtVal,
+            hadPromo: Boolean(matchedPromo && matchedPromoEval),
+            ...(stockReserveRes.changed ? { stockBackup: createStockBackup, lowStockBackup: createLowStockBackup, stockMutation: stockReserveRes } : {})
+          });
         }
         changed = true;
         continue;
@@ -1347,6 +1508,27 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
       }
     }
 
+    let committedCount = 0;
+    const committedProductIds = new Set<string>();
+    const rollbackPendingCreate = (pc: (typeof pendingCreates)[number]) => {
+      const co = pc.order;
+      shared.orders = shared.orders.filter((x: any) => x !== co);
+      invalidateOrderIndexes();
+      const si = syncedOrders.indexOf(co);
+      if (si !== -1) syncedOrders.splice(si, 1);
+      releasePromoUsage(co);
+      if (pc.prevLastOrderAt === null) lastOrderAt.delete(pc.gapKey);
+      else lastOrderAt.set(pc.gapKey, pc.prevLastOrderAt);
+      if (pc.stockBackup) {
+        const overlapsCommitted = Array.from(pc.stockBackup.keys()).some((pid) => committedProductIds.has(pid));
+        if (overlapsCommitted) {
+          recordStockMutation(releaseStockForOrder(shared, co, findProduct, { force: true }));
+        } else {
+          restoreProductSnapshot(pc.stockBackup, pc.lowStockBackup ?? null);
+        }
+      }
+    };
+
     if (changed) {
       invalidateOrderIndexes();
       if (isSupabaseConfigured()) {
@@ -1376,40 +1558,36 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
               nowIso
             }));
             if (!rpcRes.skipped && !rpcRes.ok) {
-              shared.orders = shared.orders.filter((x: any) => x !== co);
-              invalidateOrderIndexes();
-              const si = syncedOrders.indexOf(co);
-              if (si !== -1) syncedOrders.splice(si, 1);
-              releasePromoUsage(co);
-              recordStockMutation(releaseStockForOrder(shared, co, findProduct, { force: true }));
-              const names = (rpcRes as any).names;
-              const msg = rpcRes.error || (Array.isArray(names) && names.length
-                ? `${names.slice(0, 3).join(', ')} is out of stock right now, so the order was not placed.`
-                : 'Could not place the order right now.');
-              refused.push({ id: pc.requestedId, message: msg });
-            } else if (!rpcRes.skipped && rpcRes.ok) {
-              const oldId = co.id;
-              if (rpcRes.orderId && rpcRes.orderId !== co.id) {
-                co.id = rpcRes.orderId;
-                invalidateOrderIndexes();
+              rollbackPendingCreate(pc);
+              if (isMissingProductRpcError(rpcRes) || isOutOfStockRpcError(rpcRes)) {
+                catalogRefreshNeeded = true;
               }
-              if (rpcRes.orderNumber != null) co.orderNumber = Number(rpcRes.orderNumber);
-              if (co.promoCode) {
-                const pr = (shared.promos || []).find((p: any) => normalizePromoCode(p?.code) === normalizePromoCode(co.promoCode));
-                const red = pr?.redemptions?.find((r: any) => String(r?.orderId || '') === String(oldId));
-                if (red) {
-                  red.orderId = co.id;
-                  if (rpcRes.orderNumber != null) red.orderNumber = Number(rpcRes.orderNumber);
+              refused.push({ id: pc.requestedId, message: formatRpcPlaceOrderError(rpcRes, co.items || []) });
+            } else {
+              committedCount++;
+              if (pc.stockMutation) {
+                recordStockMutation(pc.stockMutation);
+                for (const pid of pc.stockMutation.touchedProductIds || []) committedProductIds.add(pid);
+              }
+              if (!rpcRes.skipped && rpcRes.ok) {
+                const oldId = co.id;
+                if (rpcRes.orderId && rpcRes.orderId !== co.id) {
+                  co.id = rpcRes.orderId;
+                  invalidateOrderIndexes();
+                }
+                if (rpcRes.orderNumber != null) co.orderNumber = Number(rpcRes.orderNumber);
+                if (co.promoCode) {
+                  const pr = (shared.promos || []).find((p: any) => normalizePromoCode(p?.code) === normalizePromoCode(co.promoCode));
+                  const red = pr?.redemptions?.find((r: any) => String(r?.orderId || '') === String(oldId));
+                  if (red) {
+                    red.orderId = co.id;
+                    if (rpcRes.orderNumber != null) red.orderNumber = Number(rpcRes.orderNumber);
+                  }
                 }
               }
             }
           } catch (err) {
-            shared.orders = shared.orders.filter((x: any) => x !== co);
-            invalidateOrderIndexes();
-            const si = syncedOrders.indexOf(co);
-            if (si !== -1) syncedOrders.splice(si, 1);
-            releasePromoUsage(co);
-            recordStockMutation(releaseStockForOrder(shared, co, findProduct, { force: true }));
+            rollbackPendingCreate(pc);
             if (err instanceof CheckoutBusyError) {
               res.setHeader('Retry-After', String(err.retryAfterSeconds));
               return res.status(err.status).json({ ok: false, busy: true, error: err.message });
@@ -1448,6 +1626,8 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
               shared.promos = prevPromosSnap;
               shared.pv = prevPvSnap;
               refused.push({ id: String(uo.id), message: rpcRes.error || 'This order can no longer be changed.' });
+            } else {
+              committedCount++;
             }
           } catch (err) {
             const idxRestore = shared.orders.findIndex((x: any) => x.id === uo.id);
@@ -1482,6 +1662,7 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
             if (repricedOnAccept.length > 0) {
               await syncRepricedOrdersInSupabase(repricedOnAccept);
             }
+            committedCount += staffUpdates.length;
           } catch (err) {
             console.warn('[supabase] rpcStaffUpdateOrders failed:', sanitizeErr(err));
             if (prevOrdersSnap) shared.orders = prevOrdersSnap;
@@ -1493,14 +1674,34 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
             return res.status(500).json({ ok: false, error: 'Could not save the order update right now. Please try again.' });
           }
         }
+      } else {
+        committedCount = pendingCreates.length + pendingEdits.length + staffUpdates.length;
       }
 
+      if (committedCount === 0) {
+        shared.pv = prevPvSnap;
+        shared.promos = prevPromosSnap;
+        changed = false;
+      }
+    }
+
+    if (catalogRefreshNeeded) {
+      if (isSupabaseConfigured()) {
+        await refreshLiveCatalogFromSupabase({ force: true });
+      }
+      catalogRefreshed = true;
+    }
+
+    if (changed) {
       shared.ov++;
       if (stockGroupsChanged) shared.gv = (Number(shared.gv) || 0) + 1;
       if (stockSettingsChanged) shared.sv = (Number(shared.sv) || 0) + 1;
       invalidateOrderIndexes();
       // When Supabase PostgreSQL has already committed the order transactionally, coalesce local JSON mirror flushes in the background
       // so 1,000+ simultaneous checkouts do not block waiting on full-array JSON serialization.
+      if (isSupabaseConfigured()) {
+        if (res.locals) res.locals.cloudCommitted = true;
+      }
       if (isSupabaseConfigured() && !isStaffActor && pendingCreates.length + pendingEdits.length > 0) {
         persistShared();
       } else if (!(await saveDiskAsync())) {
@@ -1700,14 +1901,17 @@ export function registerOrdersAndSyncRoutes(app: any, deps: OrdersAndSyncRoutesD
     return res.json({
       ok: true,
       ov: shared.ov,
+      ...(catalogRefreshed ? { catalogRefreshed: true } : {}),
       ...(refused.length ? { refused } : {}),
       ...(syncedOrders.length ? { syncedOrders } : {})
     });
   };
   // A customer is told "order placed", and a manager "accepted / delivered", only after the change is in the cloud copy (at most ORDER_CLOUD_WAIT_SECONDS, default 4; 0 = off).
+  // When Supabase PostgreSQL is configured, order creates/edits/staff updates already commit transactionally via RPCs before responding, so the redundant mirror hold is skipped automatically.
   const orderCloudHold = createOrderCloudHold({
     getOrders: () => shared.orders as any[],
     getVersion: () => Number(shared.ov) || 0, // any order change (accepted, delivered, cancelled) is held the same way
+    isAlreadyDurable: isSupabaseConfigured,
     pushNow: pushToCloudAndWait,
     waitMs: (process.env.ORDER_CLOUD_WAIT_SECONDS !== undefined ? Math.max(0, Number(process.env.ORDER_CLOUD_WAIT_SECONDS) || 0) : 4) * 1000,
     log: (m: string) => console.warn(m)

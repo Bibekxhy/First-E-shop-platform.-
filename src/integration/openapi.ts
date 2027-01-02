@@ -723,6 +723,25 @@ export const OPENAPI_SPEC = {
         summary: 'List product groups & categories (owner only)',
         security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
         responses: { '200': { description: 'Product groups' }, '403': { description: 'Owner only' } }
+      },
+      post: {
+        summary: 'Create a new product group (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '201': { description: 'Product group created' }, '400': { description: 'Invalid input' }, '403': { description: 'Owner only' } }
+      }
+    },
+    '/api/v1/integration/groups/{id}': {
+      patch: {
+        summary: 'Update a product group name, category, subcategory, gender, or visibility (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: 'Product group updated' }, '404': { description: 'Group not found' } }
+      },
+      delete: {
+        summary: 'Delete a product group and move items to recycle bin (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: 'Product group deleted' }, '404': { description: 'Group not found' }, '409': { description: 'Customers waiting for restock' } }
       }
     },
     '/api/v1/integration/customers': {
@@ -756,6 +775,229 @@ export const OPENAPI_SPEC = {
         summary: 'Patch shop settings (owner only)',
         security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
         responses: { '200': { description: 'Shop settings updated' }, '403': { description: 'Owner only' } }
+      }
+    },
+    '/api/v1/integration/agent-capabilities': {
+      get: {
+        summary: 'AI Agent self-discovery capabilities manifest (role-aware)',
+        description: 'Returns a structured, LLM-ready JSON catalog of every capability available to the caller key, including live categories, sale themes, festive page decor themes, and security boundaries.',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '200': { description: 'AI agent capability manifest' }, '401': { description: 'Unauthorized' } }
+      }
+    },
+    '/api/v1/integration/settings': {
+      get: {
+        summary: 'Read all non-secret Owner Hub settings (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '200': { description: 'Full public Owner Hub settings' }, '403': { description: 'Owner only' } }
+      },
+      patch: {
+        summary: 'Update any non-secret Owner Hub settings (owner only)',
+        description: 'Delegates to canonical settings validation, repricing, Supabase sync, and live SSE broadcast while stripping secret keys.',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '200': { description: 'Settings updated' }, '400': { description: 'Validation error' }, '403': { description: 'Owner only' } }
+      }
+    },
+    '/api/v1/integration/sales': {
+      get: {
+        summary: 'Inspect active sales, global discount, festive page decor, and theme catalogs (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '200': { description: 'Sales and festive decor state' }, '403': { description: 'Owner only' } }
+      }
+    },
+    '/api/v1/integration/sales/activate': {
+      post: {
+        summary: 'Activate and configure festive or category sale + optional page decor in one call (owner only)',
+        description: 'Supports presets like christmas, dashain, tihar, black-friday, english-new-year, valentines, winter-sale, with % off or flat Rs. price, category targeting, timer duration, and festive snowfall/decor.',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '200': { description: 'Sale activated' }, '400': { description: 'Invalid sale configuration' }, '403': { description: 'Owner only' } }
+      }
+    },
+    '/api/v1/integration/sales/stop': {
+      post: {
+        summary: 'Stop active category sale, store-wide discount, and/or festive page decor (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '200': { description: 'Sale and/or decor stopped' }, '403': { description: 'Owner only' } }
+      }
+    },
+    '/api/v1/integration/sales/ledger': {
+      get: {
+        summary: 'Read completed sales ledger and totals (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '200': { description: 'Sales ledger and summary' }, '403': { description: 'Owner only' } }
+      }
+    },
+    '/api/v1/integration/page-decor': {
+      patch: {
+        summary: 'Configure storefront festive page decoration theme, effectLevel, customTitle, and activationMode (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '200': { description: 'Page decoration updated' }, '400': { description: 'Invalid theme or parameter' }, '403': { description: 'Owner only' } }
+      }
+    },
+    '/api/v1/integration/categories': {
+      get: {
+        summary: 'List all storefront categories, subcategories, visibility flags, and product counts (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '200': { description: 'Categories list' }, '403': { description: 'Owner only' } }
+      },
+      post: {
+        summary: 'Add a new storefront category with optional subcategories (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '201': { description: 'Category created' }, '400': { description: 'Validation error' }, '403': { description: 'Owner only' } }
+      }
+    },
+    '/api/v1/integration/categories/reorder': {
+      put: {
+        summary: 'Reorder storefront categories by orderedIds array (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '200': { description: 'Categories reordered' }, '400': { description: 'Invalid orderedIds' }, '403': { description: 'Owner only' } }
+      }
+    },
+    '/api/v1/integration/categories/{id}': {
+      patch: {
+        summary: 'Edit category name, description, emoji, sticker, visibility, or subcategories (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: 'Category updated' }, '404': { description: 'Category not found' } }
+      },
+      delete: {
+        summary: 'Remove (soft-delete) a category without losing products (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: 'Category removed' }, '404': { description: 'Category not found' } }
+      }
+    },
+    '/api/v1/integration/categories/{id}/restore': {
+      post: {
+        summary: 'Restore a soft-deleted storefront category (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: 'Category restored' }, '404': { description: 'Category not found' } }
+      }
+    },
+    '/api/v1/integration/messages': {
+      get: {
+        summary: 'List customer direct-message inbox threads (owner & manager)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '200': { description: 'Direct-chat inbox threads and unread totals' } }
+      }
+    },
+    '/api/v1/integration/messages/{customerNumber}': {
+      get: {
+        summary: 'Read full direct-message conversation history for a customer',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        parameters: [{ in: 'path', name: 'customerNumber', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: 'Customer conversation threads' } }
+      }
+    },
+    '/api/v1/integration/messages/{customerNumber}/reply': {
+      post: {
+        summary: 'Reply to a customer direct-message thread (triggers live sync & push)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        parameters: [{ in: 'path', name: 'customerNumber', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: 'Reply sent' }, '404': { description: 'Customer or thread not found' } }
+      }
+    },
+    '/api/v1/integration/messages/{customerNumber}/read': {
+      post: {
+        summary: 'Mark customer direct-message thread(s) as read',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        parameters: [{ in: 'path', name: 'customerNumber', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: 'Marked read' } }
+      }
+    },
+    '/api/v1/integration/promos': {
+      get: {
+        summary: 'List all promo codes (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '200': { description: 'Promo codes' }, '403': { description: 'Owner only' } }
+      },
+      post: {
+        summary: 'Create a promo code (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '201': { description: 'Promo code created' }, '400': { description: 'Invalid promo' }, '409': { description: 'Duplicate code' } }
+      }
+    },
+    '/api/v1/integration/promos/{id}': {
+      patch: {
+        summary: 'Update, pause, or activate a promo code (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: 'Promo code updated' }, '404': { description: 'Promo not found' } }
+      },
+      delete: {
+        summary: 'Delete a promo code (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: 'Promo code deleted' }, '404': { description: 'Promo not found' } }
+      }
+    },
+    '/api/v1/integration/feedback': {
+      get: {
+        summary: 'List all customer product reviews (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '200': { description: 'Product reviews' }, '403': { description: 'Owner only' } }
+      }
+    },
+    '/api/v1/integration/feedback/{id}': {
+      patch: {
+        summary: 'Hide or unhide a customer review (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: 'Review updated' }, '404': { description: 'Review not found' } }
+      },
+      delete: {
+        summary: 'Delete a customer review (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: 'Review deleted' }, '404': { description: 'Review not found' } }
+      }
+    },
+    '/api/v1/integration/reports': {
+      get: {
+        summary: 'List grouped customer problem reports (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '200': { description: 'Problem reports' }, '403': { description: 'Owner only' } }
+      }
+    },
+    '/api/v1/integration/reports/{id}': {
+      delete: {
+        summary: 'Dismiss or resolve a customer problem report (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: 'Report dismissed' }, '404': { description: 'Report not found' } }
+      }
+    },
+    '/api/v1/integration/blacklist': {
+      get: {
+        summary: 'List blacklisted customers, phones, and emails (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '200': { description: 'Blacklist entries' }, '403': { description: 'Owner only' } }
+      },
+      post: {
+        summary: 'Blacklist a customer, phone, or email and revoke sessions (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '200': { description: 'Blacklisted' }, '400': { description: 'Invalid input' } }
+      },
+      delete: {
+        summary: 'Remove a customer, phone, or email from the blacklist (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '200': { description: 'Unblacklisted' }, '404': { description: 'Entry not found' } }
+      }
+    },
+    '/api/v1/integration/trash': {
+      get: {
+        summary: 'List deleted products and groups in the recycle bin (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        responses: { '200': { description: 'Recycle bin entries' }, '403': { description: 'Owner only' } }
+      }
+    },
+    '/api/v1/integration/trash/{id}/restore': {
+      post: {
+        summary: 'Restore a deleted product or group from the recycle bin (owner only)',
+        security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }],
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: 'Item restored to catalog' }, '404': { description: 'Trash entry not found' } }
       }
     },
     '/api/v1/driver/login': {
@@ -983,7 +1225,8 @@ export const OPENAPI_SPEC = {
       delete: { summary: 'Delete promo code', security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }], parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Deleted' } } }
     },
     '/api/reports': {
-      get: { summary: 'List customer problem reports', security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Reports' } } }
+      get: { summary: 'List customer problem reports', security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Reports' } } },
+      post: { summary: 'Submit a customer problem report', tags: ['Customer'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Report submitted' } } }
     },
     '/api/sales/ledger': {
       get: { summary: 'Read completed sales ledger', security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Ledger' } } }
@@ -1113,6 +1356,294 @@ export const OPENAPI_SPEC = {
     },
     '/api/v1/openapi.json': {
       get: { summary: 'OpenAPI 3.0.3 spec', security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Dynamic OpenAPI 3.0.3 JSON document' } } }
+    },
+    '/api/v1/mcp': {
+      get: { summary: 'Remote MCP server discovery metadata or SSE stream', tags: ['AI Agent & MCP'], security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'MCP discovery metadata or event stream' } } },
+      post: { summary: 'Remote MCP Streamable HTTP JSON-RPC 2.0 endpoint (initialize, tools/list, tools/call)', tags: ['AI Agent & MCP'], security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'JSON-RPC 2.0 MCP response' }, '202': { description: 'Notification accepted' } } },
+      delete: { summary: 'Terminate MCP Streamable HTTP session', tags: ['AI Agent & MCP'], security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Session closed' } } }
+    },
+    '/api/v1/integration/batch': {
+      post: { summary: 'Execute up to 15 /api/v1/integration/* API actions sequentially in a single request', tags: ['AI Agent & MCP'], security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Batch execution results' }, '400': { description: 'Invalid batch payload or disallowed path' } } }
+    },
+    '/.well-known/oauth-protected-resource': {
+      get: { summary: 'RFC 9728 OAuth 2.0 Protected Resource Metadata for Remote MCP', tags: ['AI Agent & MCP'], responses: { '200': { description: 'Protected resource metadata JSON' } } }
+    },
+    '/.well-known/oauth-protected-resource/api/v1/mcp': {
+      get: { summary: 'RFC 9728 path-aware OAuth 2.0 Protected Resource Metadata for /api/v1/mcp', tags: ['AI Agent & MCP'], responses: { '200': { description: 'Protected resource metadata JSON' } } }
+    },
+    '/.well-known/oauth-authorization-server': {
+      get: { summary: 'RFC 8414 OAuth 2.0 Authorization Server Metadata', tags: ['AI Agent & MCP'], responses: { '200': { description: 'Authorization server metadata JSON' } } }
+    },
+    '/api/v1/oauth/register': {
+      post: { summary: 'RFC 7591 OAuth 2.1 Dynamic Client Registration for MCP clients', tags: ['AI Agent & MCP'], responses: { '201': { description: 'Registered OAuth client metadata' }, '400': { description: 'Invalid redirect_uri' } } }
+    },
+    '/oauth/authorize': {
+      get: { summary: 'OAuth 2.1 + PKCE browser authorization and approval screen', tags: ['AI Agent & MCP'], responses: { '200': { description: 'HTML authorization form' }, '400': { description: 'Invalid client or redirect_uri' } } },
+      post: { summary: 'Submit OAuth 2.1 authorization approval or denial (issues single-use code)', tags: ['AI Agent & MCP'], responses: { '303': { description: 'Redirect to validated client redirect_uri with code or error' }, '401': { description: 'Invalid Owner/Manager credentials' } } }
+    },
+    '/api/v1/oauth/token': {
+      post: { summary: 'OAuth 2.1 token exchange (PKCE S256 authorization_code & rotated refresh_token)', tags: ['AI Agent & MCP'], responses: { '200': { description: 'Issued Bearer access_token and refresh_token' }, '400': { description: 'Invalid grant or PKCE mismatch' } } }
+    },
+    '/api/v1/oauth/revoke': {
+      post: { summary: 'RFC 7009 OAuth token revocation endpoint', tags: ['AI Agent & MCP'], responses: { '200': { description: 'Token revoked (idempotent)' } } }
+    },
+    '/api/v1/integration/oauth-clients': {
+      get: { summary: 'List connected OAuth 2.1 MCP agents (Owner session only)', tags: ['AI Agent & MCP'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'List of connected OAuth grants' } } }
+    },
+    '/api/v1/integration/oauth-clients/{id}': {
+      delete: { summary: 'Disconnect and revoke an OAuth 2.1 MCP agent (Owner session only)', tags: ['AI Agent & MCP'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'OAuth agent disconnected' }, '404': { description: 'Grant not found' } } }
+    },
+    // Authentication, Owner Setup & Device Approval
+    '/api/auth/unified-login': {
+      post: { summary: 'Unified sign-in across customer, manager, and owner roles', tags: ['Authentication'], responses: { '200': { description: 'Authenticated session issued' }, '401': { description: 'Invalid credentials' } } }
+    },
+    '/api/auth/logout': {
+      post: { summary: 'Sign out and revoke active session token', tags: ['Authentication'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Signed out' } } }
+    },
+    '/api/auth/setup-owner': {
+      post: { summary: 'First-run owner credential setup', tags: ['Authentication'], responses: { '200': { description: 'Owner configured' } } }
+    },
+    '/api/auth/credentials/owner': {
+      post: { summary: 'Update owner login ID, password, or recovery email', tags: ['Authentication'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Owner credentials updated' } } }
+    },
+    '/api/auth/credentials/service': {
+      post: { summary: 'Update manager login ID or passkey', tags: ['Authentication'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Manager credentials updated' } } }
+    },
+    '/api/auth/send-verification-code': {
+      post: { summary: 'Send email verification code for staff recovery', tags: ['Authentication'], responses: { '200': { description: 'Verification code sent' } } }
+    },
+    '/api/auth/verify-code': {
+      post: { summary: 'Verify staff email recovery code', tags: ['Authentication'], responses: { '200': { description: 'Code verified' } } }
+    },
+    '/api/auth/reset-password': {
+      post: { summary: 'Reset staff password using verified recovery code', tags: ['Authentication'], responses: { '200': { description: 'Password reset' } } }
+    },
+    '/api/auth/owner-approval/status': {
+      post: { summary: 'Check pending owner new-device email approval status', tags: ['Authentication'], responses: { '200': { description: 'Approval status' } } }
+    },
+    '/api/auth/owner-approval/resend': {
+      post: { summary: 'Resend owner new-device approval email', tags: ['Authentication'], responses: { '200': { description: 'Approval email resent' } } }
+    },
+    '/owner-approve': {
+      get: { summary: 'Render owner new-device approval confirmation page', tags: ['Authentication'], responses: { '200': { description: 'HTML approval page' } } },
+      post: { summary: 'Approve or deny pending owner device sign-in', tags: ['Authentication'], responses: { '200': { description: 'Decision recorded' } } }
+    },
+    // Customer Account Self-Service, Photos, Reviews, Promos & Presence
+    '/api/customers/register': {
+      post: { summary: 'Register a new customer account', tags: ['Customer'], responses: { '200': { description: 'Customer registered and signed in' } } }
+    },
+    '/api/customers/login': {
+      post: { summary: 'Sign in a customer with phone/email/customer number and 6-digit PIN', tags: ['Customer'], responses: { '200': { description: 'Customer session issued' }, '401': { description: 'Invalid credentials' } } }
+    },
+    '/api/customers/update': {
+      post: { summary: 'Update signed-in customer profile, address, and delivery pin', tags: ['Customer'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Profile updated' } } }
+    },
+    '/api/customers/preferences': {
+      post: { summary: 'Save customer UI preferences (theme, sounds, notifications)', tags: ['Customer'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Preferences saved' } } }
+    },
+    '/api/customers/change-pin': {
+      post: { summary: 'Change signed-in customer 6-digit login PIN', tags: ['Customer'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'PIN updated' } } }
+    },
+    '/api/customers/forgot': {
+      post: { summary: 'Request customer PIN recovery code by email', tags: ['Customer'], responses: { '200': { description: 'Recovery code dispatched' } } }
+    },
+    '/api/customers/reset-pin': {
+      post: { summary: 'Reset customer login PIN with recovery code', tags: ['Customer'], responses: { '200': { description: 'PIN reset' } } }
+    },
+    '/api/customers/email-code': {
+      post: { summary: 'Send email verification code for customer email binding', tags: ['Customer'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Code sent' } } }
+    },
+    '/api/customers/set-email': {
+      post: { summary: 'Verify and bind customer email address', tags: ['Customer'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Email bound' } } }
+    },
+    '/api/customers/{num}/photo': {
+      get: { summary: 'Fetch customer profile avatar image', tags: ['Customer'], parameters: [{ in: 'path', name: 'num', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Avatar image' } } }
+    },
+    '/api/customers/me/photo': {
+      put: { summary: 'Upload or replace signed-in customer avatar photo', tags: ['Customer'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Avatar saved' } } },
+      delete: { summary: 'Remove signed-in customer avatar photo', tags: ['Customer'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Avatar removed' } } }
+    },
+    '/api/customers/me/photo-info': {
+      get: { summary: 'Get signed-in customer avatar metadata and version', tags: ['Customer'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Avatar metadata' } } }
+    },
+    '/api/feedback/summary': {
+      get: { summary: 'Get aggregate product ratings summary across catalog', tags: ['Feedback'], responses: { '200': { description: 'Ratings summary map' } } }
+    },
+    '/api/feedback/{productId}': {
+      get: { summary: 'List customer reviews for a product', tags: ['Feedback'], parameters: [{ in: 'path', name: 'productId', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Product reviews' } } }
+    },
+    '/api/feedback': {
+      post: { summary: 'Submit or update a customer product rating and review', tags: ['Feedback'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Review saved' } } }
+    },
+    '/api/feedback/{id}': {
+      delete: { summary: 'Delete a product review (author or owner)', tags: ['Feedback'], security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }], parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Review deleted' } } }
+    },
+    '/api/promos/check': {
+      post: { summary: 'Validate a promo code against subtotal, district, and customer eligibility', tags: ['Promos'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Promo evaluation result' } } }
+    },
+    '/api/promos/usage/{code}': {
+      get: { summary: 'Inspect redemption count and history for a promo code', tags: ['Promos'], security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }], parameters: [{ in: 'path', name: 'code', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Promo usage' } } }
+    },
+    '/api/messages/read': {
+      post: { summary: 'Mark direct shop-to-customer messages as read', tags: ['Messaging'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Marked read' } } }
+    },
+    '/api/presence/ping': {
+      post: { summary: 'Heartbeat online shopper presence', tags: ['Presence'], responses: { '200': { description: 'Presence recorded' } } }
+    },
+    '/api/presence/leave': {
+      post: { summary: 'Clear online shopper presence on unload', tags: ['Presence'], responses: { '200': { description: 'Presence cleared' } } }
+    },
+    // Customer Delivery Tracking, Chat, Realtime Sync & Push
+    '/api/orders/{id}/track': {
+      get: { summary: 'Fetch live driver GPS coordinates for customer order', tags: ['Tracking'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Live tracking point' } } }
+    },
+    '/api/orders/{id}/tracking': {
+      get: { summary: 'Fetch full delivery route, ETA, and rider status for customer order', tags: ['Tracking'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Tracking state' } } }
+    },
+    '/api/orders/{id}/share-location': {
+      post: { summary: 'Share live customer GPS location with delivery rider', tags: ['Tracking'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Customer location updated' } } },
+      delete: { summary: 'Stop sharing live customer GPS location', tags: ['Tracking'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Location sharing stopped' } } }
+    },
+    '/api/orders/{id}/location-ask': {
+      get: { summary: 'Check if rider requested live location pin from customer', tags: ['Tracking'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Location ask status' } } }
+    },
+    '/api/chat/health': {
+      get: { summary: 'AI shopping assistant provider health check', tags: ['AI'], responses: { '200': { description: 'AI provider readiness' } } }
+    },
+    '/api/chat/limit': {
+      get: { summary: 'Check remaining daily and per-minute AI assistant quota', tags: ['AI'], responses: { '200': { description: 'Remaining quota' } } }
+    },
+    '/api/chat/messages': {
+      post: { summary: 'Send a direct shop support chat message', tags: ['Messaging'], security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Message stored' } } }
+    },
+    '/api/chat/read': {
+      post: { summary: 'Mark support chat thread messages as read', tags: ['Messaging'], security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Thread marked read' } } }
+    },
+    '/api/sync/ticket': {
+      post: { summary: 'Issue a short-lived SSE ticket for authenticated real-time streams', tags: ['Sync'], security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'SSE ticket issued' } } }
+    },
+    '/api/push/key': {
+      get: { summary: 'Get public VAPID key for Web Push subscription', tags: ['Push'], responses: { '200': { description: 'Public VAPID key' } } }
+    },
+    '/api/push/subscribe': {
+      post: { summary: 'Register push notification subscription for customer or staff', tags: ['Push'], security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Subscribed' } } }
+    },
+    '/api/push/unsubscribe': {
+      post: { summary: 'Remove push notification subscription', tags: ['Push'], security: [{ BearerAuth: [] }, { IntegrationKeyAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Unsubscribed' } } }
+    },
+    // Online Payments (eSewa / Khalti / Test Sandbox)
+    '/api/pay/config': {
+      get: { summary: 'Get enabled payment methods and public gateway config', tags: ['Payments'], responses: { '200': { description: 'Payment config' } } }
+    },
+    '/api/pay/start': {
+      post: { summary: 'Initiate an eSewa, Khalti, or sandbox payment session', tags: ['Payments'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Payment session created' } } }
+    },
+    '/api/pay/verify': {
+      post: { summary: 'Verify completed payment callback and mark order paid', tags: ['Payments'], responses: { '200': { description: 'Payment verification result' } } }
+    },
+    '/api/pay/status': {
+      get: { summary: 'Check payment transaction status by reference', tags: ['Payments'], security: [{ BearerAuth: [] }, { SessionCookie: [] }], responses: { '200': { description: 'Payment status' } } }
+    },
+    '/api/pay/return/esewa': {
+      get: { summary: 'eSewa payment success redirect handler', tags: ['Payments'], responses: { '200': { description: 'Redirect or confirmation' } } }
+    },
+    '/api/pay/return/esewa-failed': {
+      get: { summary: 'eSewa payment failure redirect handler', tags: ['Payments'], responses: { '200': { description: 'Failure redirect' } } }
+    },
+    '/api/pay/return/khalti': {
+      get: { summary: 'Khalti payment callback redirect handler', tags: ['Payments'], responses: { '200': { description: 'Callback handled' } } }
+    },
+    '/api/pay/mock/{ref}': {
+      get: { summary: 'Sandbox payment test checkout page', tags: ['Payments'], parameters: [{ in: 'path', name: 'ref', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Mock payment page' } } }
+    },
+    '/api/pay/mock/{ref}/{action}': {
+      post: { summary: 'Simulate sandbox payment success or failure', tags: ['Payments'], parameters: [{ in: 'path', name: 'ref', required: true, schema: { type: 'string' } }, { in: 'path', name: 'action', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Mock result applied' } } }
+    },
+    // Public Storefront Catalog, Media, Health & Telemetry
+    '/api/public/catalog': {
+      get: { summary: 'Cached public storefront catalog payload with ETag/304 support', tags: ['Public Catalog'], responses: { '200': { description: 'Public catalog JSON' }, '304': { description: 'Not modified' } } }
+    },
+    '/api/public/categories/{slug}': {
+      get: { summary: 'Cached public category listing by SEO slug', tags: ['Public Catalog'], parameters: [{ in: 'path', name: 'slug', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Category products JSON' } } }
+    },
+    '/api/public/products/{key}': {
+      get: { summary: 'Cached public product detail by slug, code, or ID', tags: ['Public Catalog'], parameters: [{ in: 'path', name: 'key', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Product detail JSON' } } }
+    },
+    '/api/public/product-share-code/{key}': {
+      get: { summary: 'Resolve product share code metadata for deep links', tags: ['Public Catalog'], parameters: [{ in: 'path', name: 'key', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Share metadata' } } }
+    },
+    '/api/img/{name}': {
+      get: { summary: 'Serve immutable optimized product image or thumbnail', tags: ['Media'], parameters: [{ in: 'path', name: 'name', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Image bytes' } } }
+    },
+    '/api/og/storefront.jpg': {
+      get: { summary: 'Dynamic OpenGraph social preview image for storefront', tags: ['SEO'], responses: { '200': { description: 'JPEG image' } } }
+    },
+    '/api/og/category-image/{slug}': {
+      get: { summary: 'Dynamic OpenGraph social preview image for a category', tags: ['SEO'], parameters: [{ in: 'path', name: 'slug', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'JPEG image' } } }
+    },
+    '/api/og/product-image/{key}': {
+      get: { summary: 'Dynamic OpenGraph social preview image for a product', tags: ['SEO'], parameters: [{ in: 'path', name: 'key', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'JPEG image' } } }
+    },
+    '/api/health': {
+      get: { summary: 'Server health and graceful-drain probe (returns 503 when draining)', tags: ['Health'], responses: { '200': { description: 'Healthy' }, '503': { description: 'Draining' } } }
+    },
+    '/health': {
+      get: { summary: 'Lightweight container liveness/readiness probe', tags: ['Health'], responses: { '200': { description: 'Healthy' }, '503': { description: 'Draining' } } }
+    },
+    '/healthz': {
+      get: { summary: 'Kubernetes/Cloud Run health probe alias', tags: ['Health'], responses: { '200': { description: 'Healthy' }, '503': { description: 'Draining' } } }
+    },
+    '/api/csp-report': {
+      post: { summary: 'Receive browser Content-Security-Policy violation reports', tags: ['Operations'], responses: { '204': { description: 'Recorded' } } }
+    },
+    '/api/ops/client-error': {
+      post: { summary: 'Receive anonymized frontend runtime error telemetry', tags: ['Operations'], responses: { '200': { description: 'Recorded' } } }
+    },
+    // Web Storefront Entry, Deep Links, SEO Feeds & PWA Assets
+    '/': {
+      get: { summary: 'Storefront SPA HTML entry with SSR meta tags', tags: ['Web & SEO'], responses: { '200': { description: 'HTML document' } } }
+    },
+    '/{*splat}': {
+      get: { summary: 'SPA fallback route for client-side navigation', tags: ['Web & SEO'], responses: { '200': { description: 'HTML document' } } }
+    },
+    '/product': {
+      get: { summary: 'Product deep-link query landing page', tags: ['Web & SEO'], responses: { '200': { description: 'HTML document' } } }
+    },
+    '/product/{slug}': {
+      get: { summary: 'SEO product detail page with JSON-LD structured data', tags: ['Web & SEO'], parameters: [{ in: 'path', name: 'slug', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'HTML document' } } }
+    },
+    '/p/{id}': {
+      get: { summary: 'Short product share link redirect/render page', tags: ['Web & SEO'], parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'HTML document' } } }
+    },
+    '/category/{slug}': {
+      get: { summary: 'SEO category landing page with structured metadata', tags: ['Web & SEO'], parameters: [{ in: 'path', name: 'slug', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'HTML document' } } }
+    },
+    '/robots.txt': {
+      get: { summary: 'Dynamic search engine crawler rules', tags: ['Web & SEO'], responses: { '200': { description: 'Plain text robots.txt' } } }
+    },
+    '/sitemap.xml': {
+      get: { summary: 'Dynamic XML sitemap of storefront categories and products', tags: ['Web & SEO'], responses: { '200': { description: 'XML sitemap' } } }
+    },
+    '/feeds/google-shopping.xml': {
+      get: { summary: 'Google Merchant Center product catalog RSS feed', tags: ['Web & SEO'], responses: { '200': { description: 'XML product feed' } } }
+    },
+    '/llms.txt': {
+      get: { summary: 'AI search discovery summary for storefront catalog', tags: ['Web & SEO'], responses: { '200': { description: 'Markdown summary' } } }
+    },
+    '/manifest.webmanifest': {
+      get: { summary: 'Dynamic Progressive Web App manifest', tags: ['Web & SEO'], responses: { '200': { description: 'Web app manifest JSON' } } }
+    },
+    '/sw.js': {
+      get: { summary: 'PWA service worker script', tags: ['Web & SEO'], responses: { '200': { description: 'JavaScript' } } }
+    },
+    '/theme-init.js': {
+      get: { summary: 'No-flash dark/light theme bootstrap script', tags: ['Web & SEO'], responses: { '200': { description: 'JavaScript' } } }
+    },
+    '/favicon.ico': {
+      get: { summary: 'Storefront favicon', tags: ['Web & SEO'], responses: { '200': { description: 'Icon bytes' } } }
+    },
+    '/brand-favicon.ico': {
+      get: { summary: 'Dynamic branded storefront favicon', tags: ['Web & SEO'], responses: { '200': { description: 'Icon bytes' } } }
     }
   }
 };

@@ -101,6 +101,9 @@ const CANONICAL_CSS_BY_CLASS: Record<string, CanonicalCssRule> = {
   'np-bag-land-ring': { animation: 'npBagLandRing 460ms cubic-bezier(0.16, 1, 0.3, 1) both', willChange: 'transform, opacity', restoreDisplay: 'block' },
   'np-bag-land-bounce': { animation: 'npBagLandBounce 560ms cubic-bezier(0.22, 1, 0.36, 1) both', willChange: 'transform' },
   'np-bag-icon-squish': { animation: 'npBagIconSquish 560ms cubic-bezier(0.22, 1, 0.36, 1) both', willChange: 'transform' },
+  'np-add-bag-liquid-bounce': { animation: 'npAddBagLiquidBounce 600ms cubic-bezier(0.22, 1, 0.36, 1) both', willChange: 'transform' },
+  'np-add-bag-liquid-sheen': { animation: 'npAddBagLiquidSheen 560ms cubic-bezier(0.16, 1, 0.3, 1) both', willChange: 'transform, opacity', restoreDisplay: 'block' },
+  'np-add-bag-icon-liquid': { animation: 'npAddBagIconLiquid 540ms cubic-bezier(0.22, 1, 0.36, 1) both', willChange: 'transform, opacity' },
 
   // 7. Favourite Heart Pop
   'np-heart-pop': { animation: 'npHeartPop 420ms cubic-bezier(0.22, 1, 0.36, 1) both', willChange: 'transform' },

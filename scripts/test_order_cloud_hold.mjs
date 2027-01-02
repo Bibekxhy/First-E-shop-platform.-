@@ -66,4 +66,31 @@ const addOrder = (orders, res) => { orders.push({ id: 'o' + orders.length }); re
   await sleep(30);
   ok(res.sent.length === 2, 'the first answer is held; a later one passes straight through (no loop, no loss)');
 }
+{ // authoritative transactional DB (Supabase) skips O(N) scan and redundant mirror hold
+  let pushed = 0; let scans = 0;
+  const o = [{ id: 'a' }];
+  const mw = createOrderCloudHold({
+    getOrders: () => { scans++; return o; },
+    getVersion: () => 0,
+    isAlreadyDurable: () => true,
+    pushNow: async () => { pushed++; return { ok: true }; },
+    waitMs: 4000
+  });
+  const res = mkRes();
+  mw({}, res, () => { o.push({ id: 'b' }); res.json({ ok: true }); });
+  ok(res.sent.length === 1 && pushed === 0 && scans === 0, 'isAlreadyDurable: skips O(N) orders scan and redundant mirror hold');
+}
+{ // per-response res.locals.cloudCommitted bypasses mirror hold immediately
+  let pushed = 0;
+  const o = [{ id: 'a' }];
+  const mw = createOrderCloudHold({
+    getOrders: () => o,
+    getVersion: () => 0,
+    pushNow: async () => { pushed++; return { ok: true }; },
+    waitMs: 4000
+  });
+  const res = Object.assign(mkRes(), { locals: {} });
+  mw({}, res, () => { o.push({ id: 'c' }); res.locals.cloudCommitted = true; res.json({ ok: true }); });
+  ok(res.sent.length === 1 && pushed === 0, 'res.locals.cloudCommitted: answered immediately without redundant mirror wait');
+}
 console.log(f ? 'FAILED' : 'all passed'); process.exit(f ? 1 : 0);

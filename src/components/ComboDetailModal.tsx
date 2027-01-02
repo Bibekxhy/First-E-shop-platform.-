@@ -32,6 +32,7 @@ import { comboTotal, MAX_COMBO_PARTS } from '../utils/combo';
 import { anglesOf, backOf } from '../utils/sides';
 import { HeartBurst } from './HeartBurst';
 import { usePinchZoom } from '../hooks/usePinchZoom';
+import { useLiquidBagBounce } from '../hooks/useLiquidBagBounce';
 import { prefersReducedMotionNow, pushCraftToast } from '../utils/craftMotion';
 import { savePendingGuestOrder } from '../utils/viewState';
 import { addManyToBag, addToBag } from '../utils/shoppingBag';
@@ -107,6 +108,13 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
   const [pickedPartIds, setPickedPartIds] = useState<string[]>([]);
   const [stagePhase, setStagePhase] = useState<'idle' | 'gliding' | 'revealing'>('idle');
   const [stageFadeTick, setStageFadeTick] = useState<number>(0);
+  const {
+    bounceTick: bagBounceTick,
+    isBouncing: isBagBouncing,
+    isAddedVisual: isBagAddedVisual,
+    trigger: triggerBagBounce,
+    reset: resetBagBounce
+  } = useLiquidBagBounce(780);
 
   // Resolve live product from StoreContext so Owner Hub edits reflect immediately
   const liveProduct = useMemo(() => {
@@ -125,7 +133,8 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
     setPendingParts([]);
     setPickMultipleMode(false);
     setPickedPartIds([]);
-  }, [product.id, initialPartIndex]);
+    resetBagBounce();
+  }, [product.id, initialPartIndex, resetBagBounce]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -648,16 +657,19 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
       flyImg = liveProduct.imageUrl;
     }
 
-    if (btnRect && flyImg) {
-      dispatchFlyToBag({
-        imageUrl: flyImg,
-        fromRect: {
-          left: btnRect.left,
-          top: btnRect.top,
-          width: btnRect.width,
-          height: btnRect.height
-        }
-      });
+    if (result.addedUnits > 0) {
+      triggerBagBounce();
+      if (btnRect && flyImg) {
+        dispatchFlyToBag({
+          imageUrl: flyImg,
+          fromRect: {
+            left: btnRect.left,
+            top: btnRect.top,
+            width: btnRect.width,
+            height: btnRect.height
+          }
+        });
+      }
     }
 
     pushCraftToast({
@@ -1749,13 +1761,22 @@ export const ComboDetailModal: React.FC<Props> = ({ product, onClose, initialPar
                   disabled={pickMultipleMode && pickedCount === 0}
                   aria-label="Add to shopping bag"
                   title="Add to Bag"
-                  className={`shrink-0 w-11 min-h-11 rounded-xl border flex items-center justify-center transition-all ${
+                  className={`relative overflow-hidden shrink-0 w-11 min-h-11 rounded-xl border flex items-center justify-center transition-colors ${
                     pickMultipleMode && pickedCount === 0
                       ? 'border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 text-slate-400 cursor-not-allowed'
+                      : isBagAddedVisual
+                      ? 'border-emerald-600 bg-emerald-600 text-white cursor-pointer'
                       : 'border-[#1d6eed]/40 dark:border-blue-500/40 bg-blue-50/70 dark:bg-slate-800 text-[#1d6eed] dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-slate-700 cursor-pointer active:scale-95'
-                  }`}
+                  } ${isBagBouncing ? 'np-add-bag-liquid-bounce' : ''}`}
                 >
-                  <ShoppingBag size={17} />
+                  {isBagAddedVisual && bagBounceTick > 0 && (
+                    <span key={bagBounceTick} aria-hidden="true" className="np-add-bag-liquid-sheen" />
+                  )}
+                  {isBagAddedVisual ? (
+                    <Check key={bagBounceTick} size={17} aria-hidden="true" className="relative z-10 np-add-bag-icon-liquid" />
+                  ) : (
+                    <ShoppingBag size={17} aria-hidden="true" className="relative z-10" />
+                  )}
                 </button>
                 <button
                   type="button"

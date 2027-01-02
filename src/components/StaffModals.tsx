@@ -42,7 +42,13 @@ export default function StaffModals() {
   const [mountedOwnerSeo, setMountedOwnerSeo] = useState(false);
 
   useEffect(() => {
-    if (!isActiveOwner) return;
+    if (!isActiveOwner) {
+      setMountedOpsCenter(false);
+      setMountedAndroidIntegration(false);
+      setMountedOwnerBlacklist(false);
+      setMountedOwnerSeo(false);
+      return;
+    }
     const onOpenOps = () => setMountedOpsCenter(true);
     const onOpenAndroid = () => setMountedAndroidIntegration(true);
     const onOpenBlacklist = () => setMountedOwnerBlacklist(true);

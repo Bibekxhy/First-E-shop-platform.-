@@ -2,11 +2,30 @@ import { useSyncExternalStore } from 'react';
 import { shopWhatsAppNumber } from './whatsapp';
 import { getCachedProductShareCode } from './productShareCode';
 import { effectiveStockLimit, type CategorySale } from './pricing';
+import { safeWriteLocalStorage } from './pendingOrderQueue';
 import type { OrderItem, ProductGroup, ProductItem } from '../types/store';
 
 export const SHOPPING_BAG_STORAGE_KEY = 'np_shopping_bag_v1';
+export const SHOPPING_BAG_PROMO_DRAFT_KEY = 'np_shopping_bag_promo_v1';
 export const MAX_BAG_ENTRIES = 30;
 export const MAX_BAG_ITEM_QTY = 20;
+const PROMO_DRAFT_TTL_MS = 30 * 60 * 1000;
+
+export interface SavedBagPromoDraft {
+  code: string;
+  label: string;
+  promoDiscount: number;
+  freeDelivery: boolean;
+  subtotalPrice: number;
+  bagSignature: string;
+  savedAt: number;
+}
+
+interface BagStorageEnvelope {
+  v: 2;
+  updatedAt: number;
+  items: BagEntry[];
+}
 
 export interface BagEntry {
   key: string;
@@ -46,6 +65,14 @@ let hydratedScope: string | null = null;
 
 function storageKeyForScope(scope: string): string {
   return `${SHOPPING_BAG_STORAGE_KEY}:${scope}`;
+}
+
+function backupStorageKeyForScope(scope: string): string {
+  return `${SHOPPING_BAG_STORAGE_KEY}:${scope}:bak`;
+}
+
+function promoDraftKeyForScope(scope: string): string {
+  return `${SHOPPING_BAG_PROMO_DRAFT_KEY}:${scope}`;
 }
 
 export function makeBagEntryKey(
@@ -92,23 +119,71 @@ function sanitizeEntry(raw: unknown): BagEntry | null {
   };
 }
 
-function readFromStorage(scope: string | null): BagEntry[] {
-  if (typeof window === 'undefined' || !scope) return EMPTY_SNAPSHOT;
+function parseBagPayload(raw: string | null): BagEntry[] | null {
+  if (!raw) return null;
   try {
-    const raw = window.localStorage.getItem(storageKeyForScope(scope));
-    if (!raw) return EMPTY_SNAPSHOT;
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return EMPTY_SNAPSHOT;
+    const list = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object' && Array.isArray((parsed as BagStorageEnvelope).items)
+      ? (parsed as BagStorageEnvelope).items
+      : null;
+    if (!list) return null;
     const out: BagEntry[] = [];
     const seen = new Set<string>();
-    for (const item of parsed) {
+    for (const item of list) {
       const clean = sanitizeEntry(item);
       if (!clean || seen.has(clean.key)) continue;
       seen.add(clean.key);
       out.push(clean);
       if (out.length >= MAX_BAG_ENTRIES) break;
     }
-    return out.length > 0 ? out : EMPTY_SNAPSHOT;
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function writeBagToStorage(scope: string, items: BagEntry[]): void {
+  if (typeof window === 'undefined') return;
+  const key = storageKeyForScope(scope);
+  const bakKey = backupStorageKeyForScope(scope);
+  if (items.length === 0) {
+    try {
+      window.localStorage.removeItem(key);
+      window.localStorage.removeItem(bakKey);
+    } catch {
+      /* ignore */
+    }
+    return;
+  }
+  const serialized = JSON.stringify({
+    v: 2,
+    updatedAt: Date.now(),
+    items
+  } satisfies BagStorageEnvelope);
+  safeWriteLocalStorage(key, serialized);
+  try {
+    window.localStorage.setItem(bakKey, serialized);
+  } catch {
+    /* backup key is best-effort */
+  }
+}
+
+function readFromStorage(scope: string | null): BagEntry[] {
+  if (typeof window === 'undefined' || !scope) return EMPTY_SNAPSHOT;
+  try {
+    const primary = parseBagPayload(window.localStorage.getItem(storageKeyForScope(scope)));
+    if (primary !== null) {
+      return primary.length > 0 ? primary : EMPTY_SNAPSHOT;
+    }
+    const backup = parseBagPayload(window.localStorage.getItem(backupStorageKeyForScope(scope)));
+    if (backup !== null) {
+      // Auto-repair corrupted/missing primary bag key from shadow backup
+      writeBagToStorage(scope, backup);
+      return backup.length > 0 ? backup : EMPTY_SNAPSHOT;
+    }
+    return EMPTY_SNAPSHOT;
   } catch {
     return EMPTY_SNAPSHOT;
   }
@@ -133,19 +208,58 @@ function persist(next: BagEntry[]): void {
   }
   cache = next.length > 0 ? next : EMPTY_SNAPSHOT;
   hydratedScope = activeCustomerScope;
-  if (typeof window !== 'undefined') {
-    try {
-      const key = storageKeyForScope(activeCustomerScope);
-      if (cache.length > 0) {
-        window.localStorage.setItem(key, JSON.stringify(cache));
-      } else {
-        window.localStorage.removeItem(key);
-      }
-    } catch {
-      /* ignore quota errors */
-    }
-  }
+  writeBagToStorage(activeCustomerScope, cache);
   listeners.forEach((fn) => fn());
+}
+
+export function flushShoppingBag(): void {
+  if (!activeCustomerScope || cache.length === 0) return;
+  writeBagToStorage(activeCustomerScope, cache);
+}
+
+export function getSavedBagPromoDraft(expectedBagSignature: string): SavedBagPromoDraft | null {
+  if (typeof window === 'undefined' || !activeCustomerScope || !expectedBagSignature) return null;
+  try {
+    const raw = window.localStorage.getItem(promoDraftKeyForScope(activeCustomerScope));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedBagPromoDraft> | null;
+    if (!parsed || typeof parsed !== 'object' || !parsed.code) return null;
+    const savedAt = Number(parsed.savedAt) || 0;
+    if (Date.now() - savedAt > PROMO_DRAFT_TTL_MS || parsed.bagSignature !== expectedBagSignature) {
+      window.localStorage.removeItem(promoDraftKeyForScope(activeCustomerScope));
+      return null;
+    }
+    return {
+      code: String(parsed.code),
+      label: String(parsed.label || parsed.code),
+      promoDiscount: Math.max(0, Math.round(Number(parsed.promoDiscount) || 0)),
+      freeDelivery: Boolean(parsed.freeDelivery),
+      subtotalPrice: Math.max(0, Math.round(Number(parsed.subtotalPrice) || 0)),
+      bagSignature: String(parsed.bagSignature),
+      savedAt
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveBagPromoDraft(draft: Omit<SavedBagPromoDraft, 'savedAt'> | null): void {
+  if (typeof window === 'undefined' || !activeCustomerScope) return;
+  const key = promoDraftKeyForScope(activeCustomerScope);
+  if (!draft) {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      /* ignore */
+    }
+    return;
+  }
+  const payload: SavedBagPromoDraft = { ...draft, savedAt: Date.now() };
+  safeWriteLocalStorage(key, JSON.stringify(payload));
+}
+
+export function clearBagPromoDraft(): void {
+  saveBagPromoDraft(null);
 }
 
 /**
@@ -184,10 +298,20 @@ export function getShoppingBagScope(): string | null {
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
     if (!activeCustomerScope) return;
-    if (e.key === storageKeyForScope(activeCustomerScope)) {
+    if (
+      e.key === storageKeyForScope(activeCustomerScope) ||
+      e.key === backupStorageKeyForScope(activeCustomerScope)
+    ) {
       cache = readFromStorage(activeCustomerScope);
       hydratedScope = activeCustomerScope;
       listeners.forEach((fn) => fn());
+    }
+  });
+  window.addEventListener('pagehide', flushShoppingBag);
+  window.addEventListener('beforeunload', flushShoppingBag);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      flushShoppingBag();
     }
   });
 }

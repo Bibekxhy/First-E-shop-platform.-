@@ -21,14 +21,18 @@ import {
   bagEntryToOrderItem,
   buildBagWhatsAppLink,
   clearBag,
+  clearBagPromoDraft,
+  getSavedBagPromoDraft,
   MAX_BAG_ITEM_QTY,
   removeBagKeys,
   removeFromBag,
   resolveBagEntries,
+  saveBagPromoDraft,
   updateBagItemQty,
   useShoppingBag,
   type AddToBagInput
 } from '../utils/shoppingBag';
+import { attachOutboxBagRollback } from '../utils/pendingOrderQueue';
 import { deliveryFeeOf } from '../utils/delivery';
 import { dispatchFlyToBag } from '../utils/flyToBag';
 import { RollingNumber } from './CraftMotionPrimitives';
@@ -102,7 +106,7 @@ export const ShoppingBagTab: React.FC<ShoppingBagTabProps> = ({
       const refusedId = detail?.id ? String(detail.id) : '';
       if (refusedId && refusedId !== String(placedReceipt.orderId)) return;
       const snap = submittedSnapshotRef.current;
-      if (snap && snap.orderId === placedReceipt.orderId && snap.entries.length > 0) {
+      if (!detail?.restoredBagByQueue && snap && snap.orderId === placedReceipt.orderId && snap.entries.length > 0) {
         addManyToBag(snap.entries);
       }
       submittedSnapshotRef.current = null;
@@ -165,11 +169,31 @@ export const ShoppingBagTab: React.FC<ShoppingBagTabProps> = ({
     [availableEntries]
   );
 
-  // Clear stale promo whenever bag items or quantities change so discount stays exact
+  // Hydrate persisted promo draft matching this exact bag signature, or clear if bag contents changed
   useEffect(() => {
-    if (appliedPromo && appliedPromo.bagSignature !== bagSignature) {
-      setAppliedPromo(null);
-      setPromoError('');
+    if (!bagSignature) {
+      if (appliedPromo) setAppliedPromo(null);
+      return;
+    }
+    if (appliedPromo) {
+      if (appliedPromo.bagSignature !== bagSignature) {
+        setAppliedPromo(null);
+        setPromoError('');
+        clearBagPromoDraft();
+      }
+      return;
+    }
+    const restored = getSavedBagPromoDraft(bagSignature);
+    if (restored) {
+      setAppliedPromo({
+        code: restored.code,
+        label: restored.label,
+        promoDiscount: restored.promoDiscount,
+        freeDelivery: restored.freeDelivery,
+        subtotalPrice: restored.subtotalPrice,
+        bagSignature: restored.bagSignature
+      });
+      setPromoInput(restored.code);
     }
   }, [appliedPromo, bagSignature]);
 
@@ -207,19 +231,22 @@ export const ShoppingBagTab: React.FC<ShoppingBagTabProps> = ({
     });
     setPromoChecking(false);
     if (!res.ok || !res.code) {
+      clearBagPromoDraft();
       setAppliedPromo(null);
       setPromoError(res.reason || 'That promo code cannot be applied to this bag.');
       setPromoErrorShakeTick((t) => t + 1);
       return;
     }
-    setAppliedPromo({
+    const nextPromo = {
       code: res.code,
       label: res.label || res.code,
       promoDiscount: Math.max(0, Number(res.promoDiscount) || 0),
       freeDelivery: Boolean(res.freeDelivery),
       subtotalPrice: subtotal,
       bagSignature
-    });
+    };
+    setAppliedPromo(nextPromo);
+    saveBagPromoDraft(nextPromo);
     setPromoInput(res.code);
     setPromoError('');
     setPromoCelebrateTick((t) => t + 1);
@@ -314,22 +341,27 @@ export const ShoppingBagTab: React.FC<ShoppingBagTabProps> = ({
     }
 
     const submittedOrderId = res.orderId || '';
+    const rollbackEntries: AddToBagInput[] = availableEntries.map((e) => ({
+      productId: e.productId,
+      name: e.name,
+      imageUrl: e.imageUrl,
+      unitPrice: e.liveUnitPrice,
+      quantity: effectiveQtyOf(e),
+      ...(e.selectedSize ? { selectedSize: e.selectedSize } : {}),
+      ...(e.category ? { category: e.category } : {}),
+      ...(e.comboPartId ? { comboPartId: e.comboPartId } : {}),
+      ...(e.comboPartName ? { comboPartName: e.comboPartName } : {})
+    }));
     submittedSnapshotRef.current = {
       orderId: submittedOrderId,
-      entries: availableEntries.map((e) => ({
-        productId: e.productId,
-        name: e.name,
-        imageUrl: e.imageUrl,
-        unitPrice: e.liveUnitPrice,
-        quantity: effectiveQtyOf(e),
-        ...(e.selectedSize ? { selectedSize: e.selectedSize } : {}),
-        ...(e.category ? { category: e.category } : {}),
-        ...(e.comboPartId ? { comboPartId: e.comboPartId } : {}),
-        ...(e.comboPartName ? { comboPartName: e.comboPartName } : {})
-      }))
+      entries: rollbackEntries
     };
+    if (submittedOrderId) {
+      attachOutboxBagRollback(submittedOrderId, rollbackEntries);
+    }
 
     removeBagKeys(availableEntries.map((e) => e.key));
+    clearBagPromoDraft();
     setAppliedPromo(null);
     setPromoInput('');
     setPlacedReceipt({
@@ -685,6 +717,7 @@ export const ShoppingBagTab: React.FC<ShoppingBagTabProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  clearBagPromoDraft();
                   setAppliedPromo(null);
                   setPromoInput('');
                   setPromoError('');

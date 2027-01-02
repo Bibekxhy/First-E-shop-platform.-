@@ -10,6 +10,6 @@ ok(!isExpired(O('pending')) && !isExpired(O('accepted')) && !isExpired(O('out_fo
 ok(!isExpired(O('rejected', { rejectedAt: ago(500), rejectReason: 'out_of_stock', stockHold: { products: [], by: 'manager', at: ago(500) } })), 'Stock pending is never deleted, however old');
 ok(!isExpired(O('rejected', { rejectedAt: ago(500), stockHold: { products: [], by: 'm', at: ago(500), restockedAt: ago(3) } })), 'after restock the 24 hours start from the restock');
 ok(isExpired(O('rejected', { rejectedAt: ago(500), stockHold: { products: [], by: 'm', at: ago(500), restockedAt: ago(26) } })), '... and it is deleted 24 h after the restock');
-ok(!isExpired(O('returned', { updatedAt: ago(500) })), 'returned orders are not touched');
+ok(isExpired(O('returned', { returnedAt: ago(30) })) && !isExpired(O('returned', { returnedAt: ago(2) })), 'returned orders follow the 24 hours');
 ok(!isExpired(null) && !isExpired(O('completed', { deliveredAt: 'garbage', createdAt: 'garbage' })), 'broken records are kept, not deleted');
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

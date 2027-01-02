@@ -29,6 +29,8 @@ export * from './repo/engagementRepo.ts';
 export * from './repo/opsAndSecurityRepo.ts';
 
 export interface HydratedSupabaseState {
+  /** True when the live Supabase database has existing shop records (even if some sections like products or promos are intentionally empty). */
+  hasLiveStore: boolean;
   shared: {
     groups: any[];
     settings: any;
@@ -137,6 +139,14 @@ export interface SupabaseTableSnapshot {
 export function reconstructStateFromRows(rows: Partial<SupabaseTableSnapshot>, nowMs = Date.now()): HydratedSupabaseState {
   const stRow = (rows.store_settings || [])[0] || {};
   const credRow = (rows.staff_credentials || [])[0] || null;
+  const hasLiveStore =
+    (rows.store_settings || []).length > 0 ||
+    (rows.product_groups || []).length > 0 ||
+    (rows.products || []).length > 0 ||
+    (rows.orders || []).length > 0 ||
+    (rows.customers || []).length > 0 ||
+    (rows.staff_credentials || []).length > 0 ||
+    (rows.promo_codes || []).length > 0;
   const campaigns = rows.sales_campaigns || [];
   const storeDiscCamp = campaigns.find((c: any) => c?.id === 'store_discount_default' || c?.kind === 'store_discount');
   const catSaleCamp = campaigns.find((c: any) => c?.id === 'category_sale_default' || c?.kind === 'category_sale');
@@ -831,6 +841,7 @@ export function reconstructStateFromRows(rows: Partial<SupabaseTableSnapshot>, n
   }
 
   return {
+    hasLiveStore,
     shared: {
       groups,
       settings,
@@ -932,6 +943,44 @@ export async function hydrateAllFromSupabase(): Promise<HydratedSupabaseState> {
   if (seqOv > state.shared.ov) state.shared.ov = seqOv;
   if (seqPv > state.shared.pv) state.shared.pv = seqPv;
   return state;
+}
+
+/** Lightweight 1-row lookup of the live catalog version stored in Supabase. */
+export async function fetchRemoteCatalogVersion(): Promise<number | null> {
+  if (!isSupabaseConfigured()) return null;
+  const sb = requireSupabaseAdmin();
+  const { data, error } = await sb.from('store_settings').select('gv').eq('id', 1).maybeSingle();
+  if (error || !data) return null;
+  const gv = Number((data as any).gv);
+  return Number.isFinite(gv) && gv >= 0 ? gv : null;
+}
+
+/** Fetches only the live catalog tables + gv from Supabase and primes delta sync fingerprints. */
+export async function fetchLiveCatalogFromSupabase(): Promise<{ groups: any[]; gv: number | null }> {
+  const sb = requireSupabaseAdmin();
+  const [stRes, product_groups, products, product_images, product_sizes, product_combo_parts] = await Promise.all([
+    sb.from('store_settings').select('gv').eq('id', 1).maybeSingle(),
+    fetchAllRows('product_groups'),
+    fetchAllRows('products'),
+    fetchAllRows('product_images'),
+    fetchAllRows('product_sizes'),
+    fetchAllRows('product_combo_parts')
+  ]);
+  if (stRes?.error) {
+    throw new Error(`store_settings gv read failed: ${sanitizeErr(stRes.error)}`);
+  }
+  const reconstructed = reconstructStateFromRows({
+    product_groups,
+    products,
+    product_images,
+    product_sizes,
+    product_combo_parts
+  });
+  const groups = Array.isArray(reconstructed.shared?.groups) ? reconstructed.shared.groups : [];
+  const rawGv = Number((stRes?.data as any)?.gv);
+  const gv = Number.isFinite(rawGv) && rawGv >= 0 ? rawGv : null;
+  primeCatalogSyncFingerprints(groups);
+  return { groups, gv };
 }
 
 // ---------------------------------------------------------------------------

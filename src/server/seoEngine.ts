@@ -45,6 +45,69 @@ export function extractGoogleVerificationToken(raw: unknown): string {
   return candidate;
 }
 
+const PUBLIC_CUSTOM_HOST_RE =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?::\d{1,5})?$/i;
+const PRIVATE_OR_LOCAL_HOST_RE =
+  /^(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|169\.254\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|\[?::1\]?)(?::\d+)?$/i;
+
+export function sanitizeCanonicalBaseUrl(raw: unknown): string {
+  const text = String(raw ?? '')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .trim();
+  if (!text) return '';
+  const withScheme = /^https?:\/\//i.test(text) ? text : `https://${text}`;
+  try {
+    const u = new URL(withScheme);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+    if (u.username || u.password) return '';
+    const host = u.host.toLowerCase();
+    if (!PUBLIC_CUSTOM_HOST_RE.test(host)) return '';
+    if (PRIVATE_OR_LOCAL_HOST_RE.test(host)) return '';
+    if (/(?:^|\.)example\.com(?::\d+)?$/i.test(host)) return '';
+    return `${u.protocol}//${host}`;
+  } catch {
+    return '';
+  }
+}
+
+export function sanitizeCustomDomainHost(raw: unknown): string {
+  const text = String(raw ?? '')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .trim();
+  if (!text) return '';
+  const candidate = /^https?:\/\//i.test(text) ? text : `https://${text.replace(/^\/+/, '')}`;
+  try {
+    const u = new URL(candidate);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+    if (u.username || u.password) return '';
+    const host = u.host.toLowerCase();
+    if (!PUBLIC_CUSTOM_HOST_RE.test(host)) return '';
+    if (PRIVATE_OR_LOCAL_HOST_RE.test(host)) return '';
+    if (/(?:^|\.)example\.com(?::\d+)?$/i.test(host)) return '';
+    return host;
+  } catch {
+    return '';
+  }
+}
+
+export function sanitizeCustomDomainsList(raw: unknown): string[] {
+  const items = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+    ? raw.split(/[\s,;]+/)
+    : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of items) {
+    const clean = sanitizeCustomDomainHost(item);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
 /**
  * Sanitizes incoming `settings.seo` before persisting to disk or cloud.
  */
@@ -59,6 +122,12 @@ export function sanitizeSeoSettings(raw: unknown): StoreSeoSettings {
       .slice(0, max);
 
   const out: StoreSeoSettings = {};
+  if (src.canonicalBaseUrl !== undefined) {
+    out.canonicalBaseUrl = sanitizeCanonicalBaseUrl(src.canonicalBaseUrl);
+  }
+  if (src.customDomains !== undefined) {
+    out.customDomains = sanitizeCustomDomainsList(src.customDomains);
+  }
   if (src.siteTitle !== undefined) out.siteTitle = cleanText(src.siteTitle, 110);
   if (src.metaDescription !== undefined) out.metaDescription = cleanText(src.metaDescription, 220);
   if (src.keywords !== undefined) out.keywords = cleanText(src.keywords, 320);

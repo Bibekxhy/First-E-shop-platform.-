@@ -10,6 +10,7 @@ import type {
 import { generateUniqueProductToken } from '../utils/token';
 import { playOrderPlacedSound } from '../utils/orderSound';
 import { getClientSessionToken } from '../utils/authSessionToken';
+import { enqueuePendingOrder } from '../utils/pendingOrderQueue';
 import type {
   AppliedPromoSummary,
   InboxMessage,
@@ -188,6 +189,9 @@ export function createOrderActions(deps: OrderActionDeps) {
       createdAt: new Date().toISOString()
     };
 
+    // Persist synchronously to durable customer outbox so intermittent connectivity or instant refresh never loses this pending order
+    enqueuePendingOrder(newOrder, 'create');
+
     const nextList = [newOrder, ...currentOrdersList];
     syncRef.current.ordersRev++;
     liveRef.current.orders = nextList;
@@ -200,11 +204,18 @@ export function createOrderActions(deps: OrderActionDeps) {
   const cancelOrder: StoreContextType['cancelOrder'] = (orderId: string) => {
     const nowIso = new Date().toISOString();
     const base: CustomerOrder[] = Array.isArray(liveRef.current?.orders) ? liveRef.current.orders : orders;
-    const next = base.map((o) =>
-      o.id === orderId
-        ? { ...o, status: 'cancelled' as const, cancelledAt: o.cancelledAt || nowIso }
-        : o
-    );
+    let updatedCustomerOrder: CustomerOrder | null = null;
+    const next = base.map((o) => {
+      if (o.id !== orderId) return o;
+      const updated: CustomerOrder = { ...o, status: 'cancelled' as const, cancelledAt: o.cancelledAt || nowIso };
+      if (!isOwnerLoggedIn && currentCustomer?.customerNumber && o.customerNumber === currentCustomer.customerNumber) {
+        updatedCustomerOrder = updated;
+      }
+      return updated;
+    });
+    if (updatedCustomerOrder) {
+      enqueuePendingOrder(updatedCustomerOrder, 'update');
+    }
     syncRef.current.ordersRev++;
     liveRef.current.orders = next;
     setOrders(next);
@@ -213,6 +224,7 @@ export function createOrderActions(deps: OrderActionDeps) {
   const cancelOrderItem: StoreContextType['cancelOrderItem'] = (orderId: string, itemIndex: number) => {
     const nowIso = new Date().toISOString();
     const base: CustomerOrder[] = Array.isArray(liveRef.current?.orders) ? liveRef.current.orders : orders;
+    let updatedCustomerOrder: CustomerOrder | null = null;
     const next = base.map((o) => {
       if (o.id !== orderId) return o;
       if (!o.items || o.items.length === 0) return o;
@@ -221,34 +233,44 @@ export function createOrderActions(deps: OrderActionDeps) {
       const remainingItems = o.items.filter((_, idx) => idx !== itemIndex);
       const activeItems = remainingItems.filter((it) => !it.outOfStock);
       const newTotal = activeItems.reduce((sum, it) => sum + (Number(it.price) || 0) * (Number(it.quantity) || 0), 0);
+      let updated: CustomerOrder;
       if (activeItems.length === 0) {
         if (remainingItems.length === 0) {
-          return {
+          updated = {
             ...o,
             items: o.items,
             totalPrice: o.items.reduce((sum, it) => (it.outOfStock ? sum : sum + (Number(it.price) || 0) * (Number(it.quantity) || 0)), 0),
             status: 'cancelled' as const,
             cancelledAt: o.cancelledAt || nowIso
           };
+        } else {
+          updated = {
+            ...o,
+            items: remainingItems,
+            totalPrice: 0,
+            status: 'cancelled' as const,
+            cancelledAt: o.cancelledAt || nowIso
+          };
         }
-        return {
+      } else {
+        const stillHasOrderToken = activeItems.some((it) => it.token && it.token === o.orderToken);
+        const existingDisc = Math.min(newTotal, Math.max(0, Number(o.promoDiscount) || 0));
+        updated = {
           ...o,
           items: remainingItems,
-          totalPrice: 0,
-          status: 'cancelled' as const,
-          cancelledAt: o.cancelledAt || nowIso
+          orderToken: stillHasOrderToken ? o.orderToken : (activeItems[0]?.token || o.orderToken),
+          ...(o.promoCode ? { subtotalPrice: newTotal, promoDiscount: existingDisc } : {}),
+          totalPrice: Math.max(0, newTotal - existingDisc)
         };
       }
-      const stillHasOrderToken = activeItems.some((it) => it.token && it.token === o.orderToken);
-      const existingDisc = Math.min(newTotal, Math.max(0, Number(o.promoDiscount) || 0));
-      return {
-        ...o,
-        items: remainingItems,
-        orderToken: stillHasOrderToken ? o.orderToken : (activeItems[0]?.token || o.orderToken),
-        ...(o.promoCode ? { subtotalPrice: newTotal, promoDiscount: existingDisc } : {}),
-        totalPrice: Math.max(0, newTotal - existingDisc)
-      };
+      if (!isOwnerLoggedIn && currentCustomer?.customerNumber && o.customerNumber === currentCustomer.customerNumber) {
+        updatedCustomerOrder = updated;
+      }
+      return updated;
     });
+    if (updatedCustomerOrder) {
+      enqueuePendingOrder(updatedCustomerOrder, 'update');
+    }
     syncRef.current.ordersRev++;
     liveRef.current.orders = next;
     setOrders(next);
@@ -258,11 +280,18 @@ export function createOrderActions(deps: OrderActionDeps) {
     if (!currentCustomer?.customerNumber) return;
     const nowIso = new Date().toISOString();
     const base: CustomerOrder[] = Array.isArray(liveRef.current?.orders) ? liveRef.current.orders : orders;
-    const next = base.map((o) =>
-      o.customerNumber === currentCustomer.customerNumber && o.status === 'pending'
-        ? { ...o, status: 'cancelled' as const, cancelledAt: o.cancelledAt || nowIso }
-        : o
-    );
+    const updatedMine: CustomerOrder[] = [];
+    const next = base.map((o) => {
+      if (o.customerNumber === currentCustomer.customerNumber && o.status === 'pending') {
+        const updated: CustomerOrder = { ...o, status: 'cancelled' as const, cancelledAt: o.cancelledAt || nowIso };
+        updatedMine.push(updated);
+        return updated;
+      }
+      return o;
+    });
+    if (!isOwnerLoggedIn) {
+      for (const u of updatedMine) enqueuePendingOrder(u, 'update');
+    }
     syncRef.current.ordersRev++;
     liveRef.current.orders = next;
     setOrders(next);

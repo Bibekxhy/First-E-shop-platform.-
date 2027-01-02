@@ -109,6 +109,92 @@ export const sanitizeExternalImageUrl = (rawUrl: unknown): string => {
 const LOOPBACK_HOST_RE = /^(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/i;
 const TRUSTED_PLATFORM_HOST_RE =
   /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:run\.app|ai\.studio|aistudio\.google\.com|onrender\.com)(?::\d{1,5})?$/i;
+const PREVIEW_PLATFORM_HOST_RE =
+  /^(?:ais-(?:dev|pre)-[^.]+\..+|.+\.aistudio\.google\.com(?::\d{1,5})?)$/i;
+
+export const isPreviewPlatformHost = (host: string): boolean => {
+  const clean = String(host || '').trim().toLowerCase();
+  if (!clean) return false;
+  return PREVIEW_PLATFORM_HOST_RE.test(clean);
+};
+
+const parseOriginUrl = (raw: unknown): URL | null => {
+  const s = String(raw ?? '').trim();
+  if (!s || /example\.com/i.test(s)) return null;
+  const withScheme = /^https?:\/\//i.test(s) ? s : `https://${s}`;
+  try {
+    const u = new URL(withScheme);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    if (u.username || u.password) return null;
+    if (!HOST_HEADER_RE.test(u.host)) return null;
+    return u;
+  } catch {
+    return null;
+  }
+};
+
+const parseHostEntry = (raw: unknown): string => {
+  const s = String(raw ?? '').trim();
+  if (!s || /example\.com/i.test(s)) return '';
+  if (HOST_HEADER_RE.test(s)) return s.toLowerCase();
+  const u = parseOriginUrl(s);
+  return u ? u.host.toLowerCase() : '';
+};
+
+const parseCustomDomainList = (raw: unknown): string[] => {
+  const items = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+    ? raw.split(/[\s,;]+/)
+    : [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const h = parseHostEntry(item);
+    if (!h || seen.has(h) || LOOPBACK_HOST_RE.test(h)) continue;
+    seen.add(h);
+    out.push(h);
+  }
+  return out;
+};
+
+const collectConfiguredOrigins = (
+  envAppUrl?: string,
+  settings?: any,
+  env: Record<string, string | undefined> = process.env
+) => {
+  const ownerCanonical = parseOriginUrl(settings?.seo?.canonicalBaseUrl);
+  const envPublicSite = parseOriginUrl(env?.PUBLIC_SITE_URL);
+  const envApp = parseOriginUrl(envAppUrl);
+
+  const ownerCustomHosts = parseCustomDomainList(settings?.seo?.customDomains);
+  const envCustomHosts = parseCustomDomainList(env?.CUSTOM_DOMAINS);
+
+  const customHosts = new Set<string>();
+  if (ownerCanonical && !isPreviewPlatformHost(ownerCanonical.host)) {
+    customHosts.add(ownerCanonical.host.toLowerCase());
+  }
+  if (envPublicSite && !isPreviewPlatformHost(envPublicSite.host)) {
+    customHosts.add(envPublicSite.host.toLowerCase());
+  }
+  for (const h of ownerCustomHosts) customHosts.add(h);
+  for (const h of envCustomHosts) customHosts.add(h);
+
+  const allAllowedHosts = new Set<string>(customHosts);
+  if (ownerCanonical) allAllowedHosts.add(ownerCanonical.host.toLowerCase());
+  if (envPublicSite) allAllowedHosts.add(envPublicSite.host.toLowerCase());
+  if (envApp) allAllowedHosts.add(envApp.host.toLowerCase());
+
+  return {
+    ownerCanonical,
+    envPublicSite,
+    envApp,
+    ownerCustomHosts,
+    envCustomHosts,
+    customHosts,
+    allAllowedHosts
+  };
+};
 
 const resolveShopConfiguredOrigin = (): URL | null => {
   const raw = String(SHOP.siteUrl || '').trim();
@@ -121,10 +207,19 @@ const resolveShopConfiguredOrigin = (): URL | null => {
   }
 };
 
-export const isTrustedPublicHost = (host: string, configuredHost = ''): boolean => {
+export const isTrustedPublicHost = (
+  host: string,
+  configuredHost: string | Iterable<string> = ''
+): boolean => {
   const clean = String(host || '').trim().toLowerCase();
   if (!clean || !HOST_HEADER_RE.test(clean)) return false;
-  if (configuredHost && clean === configuredHost.toLowerCase()) return true;
+  if (typeof configuredHost === 'string') {
+    if (configuredHost && clean === configuredHost.toLowerCase()) return true;
+  } else if (configuredHost) {
+    for (const candidate of configuredHost) {
+      if (candidate && clean === String(candidate).trim().toLowerCase()) return true;
+    }
+  }
   const shopOrigin = resolveShopConfiguredOrigin();
   if (shopOrigin && clean === shopOrigin.host.toLowerCase()) return true;
   if (LOOPBACK_HOST_RE.test(clean)) return true;
@@ -134,25 +229,24 @@ export const isTrustedPublicHost = (host: string, configuredHost = ''): boolean 
 
 /**
  * Resolves the trusted request host (`host:port`) without trusting arbitrary client-injected
- * `X-Forwarded-Host` values. Only accepts `X-Forwarded-Host` when `trust proxy` is enabled on
- * the Express app AND the forwarded host matches a configured or trusted platform domain.
+ * `X-Forwarded-Host` values. Accepts `X-Forwarded-Host` only when `trust proxy` is enabled on
+ * the Express app AND the forwarded host matches a configured custom domain (Owner Hub SEO or
+ * hosting env `PUBLIC_SITE_URL`/`CUSTOM_DOMAINS`/`APP_URL`) or a trusted platform domain.
  */
 export const resolveTrustedRequestHost = (
   req: Pick<express.Request, 'get'> & { app?: any },
-  envAppUrl = process.env.APP_URL
+  envAppUrl = process.env.APP_URL,
+  settings?: any,
+  env: Record<string, string | undefined> = process.env
 ): string => {
-  let configuredHost = '';
-  const configured = String(envAppUrl ?? '').trim();
-  if (configured && !/example\.com/i.test(configured)) {
-    try {
-      const u = new URL(configured);
-      if (u.protocol === 'https:' || u.protocol === 'http:') {
-        configuredHost = u.host.toLowerCase();
-      }
-    } catch {
-      /* ignore invalid APP_URL */
-    }
-  }
+  const cfg = collectConfiguredOrigins(envAppUrl, settings, env);
+  const preferredConfiguredHost =
+    cfg.ownerCanonical?.host.toLowerCase() ||
+    cfg.envPublicSite?.host.toLowerCase() ||
+    cfg.ownerCustomHosts[0] ||
+    cfg.envCustomHosts[0] ||
+    cfg.envApp?.host.toLowerCase() ||
+    '';
 
   const trustProxy = Boolean(req?.app?.get?.('trust proxy'));
   const xfh = String(req.get('x-forwarded-host') || '')
@@ -162,43 +256,54 @@ export const resolveTrustedRequestHost = (
     .split(',')[0]
     .trim();
 
-  if (trustProxy && xfh && isTrustedPublicHost(xfh, configuredHost)) {
+  if (trustProxy && xfh && isTrustedPublicHost(xfh, cfg.allAllowedHosts)) {
     return xfh.toLowerCase();
   }
   if (HOST_HEADER_RE.test(directHost)) {
-    if (process.env.NODE_ENV === 'production' && !isTrustedPublicHost(directHost, configuredHost)) {
-      if (configuredHost) return configuredHost;
+    if (process.env.NODE_ENV === 'production' && !isTrustedPublicHost(directHost, cfg.allAllowedHosts)) {
+      if (preferredConfiguredHost) return preferredConfiguredHost;
       const shopOrigin = resolveShopConfiguredOrigin();
       if (shopOrigin) return shopOrigin.host.toLowerCase();
     }
     return directHost.toLowerCase();
   }
-  if (configuredHost) return configuredHost;
+  if (preferredConfiguredHost) return preferredConfiguredHost;
   const shopOrigin = resolveShopConfiguredOrigin();
   return shopOrigin ? shopOrigin.host.toLowerCase() : 'localhost:3000';
 };
 
 /**
- * Resolves the canonical public origin for SSR OG/canonical URLs and security e-mail links,
- * honoring `process.env.APP_URL` when configured and rejecting untrusted `X-Forwarded-Host` headers.
+ * Resolves the canonical public origin for SSR OG/canonical URLs, sitemaps, payment callbacks,
+ * and security e-mail links.
+ *
+ * Custom Domain Precedence (Live-Shop-First):
+ * 1. Live Owner Hub `settings.seo.canonicalBaseUrl` (stored in live database, never reset by republish)
+ * 2. Hosting env `PUBLIC_SITE_URL`
+ * 3. Live trusted request host if it matches a configured custom domain (`settings.seo.customDomains` or `CUSTOM_DOMAINS`)
+ * 4. First configured custom domain (`settings.seo.customDomains` or `CUSTOM_DOMAINS`) over AI Studio preview `APP_URL`
+ * 5. Hosting env `APP_URL` (when valid and not overridden by a custom domain above)
+ * 6. Trusted request host (`resolveTrustedRequestHost`, rejecting spoofed `X-Forwarded-Host`)
  */
 export const resolvePublicOrigin = (
   req: Pick<express.Request, 'get' | 'protocol' | 'secure'> & { app?: any },
-  envAppUrl = process.env.APP_URL
+  envAppUrl = process.env.APP_URL,
+  settings?: any,
+  env: Record<string, string | undefined> = process.env
 ): string => {
-  const configured = String(envAppUrl ?? '').trim();
-  if (configured && !/example\.com/i.test(configured)) {
-    try {
-      const u = new URL(configured);
-      if (u.protocol === 'https:' || u.protocol === 'http:') {
-        return u.origin;
-      }
-    } catch {
-      /* ignore invalid APP_URL */
-    }
+  const cfg = collectConfiguredOrigins(envAppUrl, settings, env);
+
+  // 1. Live Owner Hub canonical custom domain
+  if (cfg.ownerCanonical && !isPreviewPlatformHost(cfg.ownerCanonical.host)) {
+    return cfg.ownerCanonical.origin;
   }
 
-  const safeHost = resolveTrustedRequestHost(req, envAppUrl);
+  // 2. Hosting PUBLIC_SITE_URL
+  if (cfg.envPublicSite && !isPreviewPlatformHost(cfg.envPublicSite.host)) {
+    return cfg.envPublicSite.origin;
+  }
+
+  // 3. Active incoming request matches one of the configured custom domains
+  const safeHost = resolveTrustedRequestHost(req, envAppUrl, settings, env);
   const trustProxy = Boolean(req?.app?.get?.('trust proxy'));
   const forwardedProto = trustProxy
     ? String(req.get('x-forwarded-proto') || '')
@@ -212,6 +317,22 @@ export const resolvePublicOrigin = (
       ? 'https'
       : 'http';
 
+  if (cfg.customHosts.has(safeHost.toLowerCase())) {
+    return `${safeProto}://${safeHost}`;
+  }
+
+  // 4. Configured custom domain list beats empty or AI Studio preview APP_URL
+  const firstCustomHost = cfg.ownerCustomHosts[0] || cfg.envCustomHosts[0] || '';
+  if (firstCustomHost && (!cfg.envApp || isPreviewPlatformHost(cfg.envApp.host))) {
+    return `https://${firstCustomHost}`;
+  }
+
+  // 5. Explicit APP_URL
+  if (cfg.envApp) {
+    return cfg.envApp.origin;
+  }
+
+  // 6. Trusted request host fallback
   return `${safeProto}://${safeHost}`;
 };
 

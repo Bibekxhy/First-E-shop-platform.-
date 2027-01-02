@@ -2,6 +2,7 @@ import type React from 'react';
 import { getDeviceId, getDeviceModelHint, setLock, clearLock, lockSecondsLeft, formatClock, type LockKind } from '../utils/loginLock';
 import { getClientSessionToken, setClientSessionToken } from '../utils/authSessionToken';
 import { stopGridAudioIfLoaded } from '../utils/worldFxBridge';
+import { setPendingOrderOutboxScope } from '../utils/pendingOrderQueue';
 import { buildClientErrorDetail } from '../ops/smtpErrorParser';
 import { noteRateLimit } from '../utils/rateLimitBackoff';
 import { STORAGE_KEYS } from './storeSanitizers';
@@ -605,6 +606,7 @@ export function createAuthActions(deps: AuthActionDeps) {
       } = prev as any;
       return pubSettings as StoreSettings;
     });
+    setPendingOrderOutboxScope(null);
     try {
       sessionStorage.removeItem('np_session_token');
       localStorage.removeItem(STORAGE_KEYS.ORDERS);

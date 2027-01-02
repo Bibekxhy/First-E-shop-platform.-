@@ -298,6 +298,10 @@ export interface StoreSettings {
 }
 
 export interface StoreSeoSettings {
+  /** Primary custom live domain origin (e.g. https://www.yourshop.com.np) stored in the live database so republishing never resets it */
+  canonicalBaseUrl?: string;
+  /** Additional trusted custom domain hostnames (e.g. ['yourshop.com.np', 'shop.yourbrand.com']) allowed for live requests and CSRF/SEO */
+  customDomains?: string[];
   /** Custom homepage SEO title (recommended 35-60 characters) */
   siteTitle?: string;
   /** Custom homepage meta description (recommended 120-160 characters) */

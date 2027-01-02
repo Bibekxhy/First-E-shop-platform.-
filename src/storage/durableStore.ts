@@ -57,41 +57,54 @@ export function readJsonDurable<T = any>(file: string, accept: (d: any) => boole
   return { data: null, source: 'none', corruptMovedTo };
 }
 
+let tmpWriteSeq = 0;
+const nextTmpPath = (file: string): string => `${file}.${process.pid}.${++tmpWriteSeq}.tmp`;
+
 /** Writes JSON safely. Throws if the data could not be written (the caller must report that, never pretend it was saved). */
 export function writeJsonDurable(file: string, data: unknown): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
+  const tmp = nextTmpPath(file);
   const json = JSON.stringify(data);
-  const fd = fs.openSync(tmp, 'w');
   try {
-    fs.writeSync(fd, json);
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
+    const fd = fs.openSync(tmp, 'w');
+    try {
+      fs.writeSync(fd, json);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    // keep the last good file as .bak (only if it is itself readable, so a bad file never replaces a good backup)
+    if (fs.existsSync(file) && tryParse(file) !== undefined) {
+      try { fs.copyFileSync(file, file + '.bak'); } catch { /* best effort */ }
+    }
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch { /* ignore cleanup error */ }
+    throw err;
   }
-  // keep the last good file as .bak (only if it is itself readable, so a bad file never replaces a good backup)
-  if (fs.existsSync(file) && tryParse(file) !== undefined) {
-    try { fs.copyFileSync(file, file + '.bak'); } catch { /* best effort */ }
-  }
-  fs.renameSync(tmp, file);
 }
 
 /** Async non-blocking crash-safe JSON writer: preserves tmp + fsync + .bak verification + atomic rename without stalling the event loop. */
 export async function writeJsonDurableAsync(file: string, data: unknown): Promise<void> {
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
+  const tmp = nextTmpPath(file);
   const json = JSON.stringify(data);
-  const fh = await fs.promises.open(tmp, 'w');
   try {
-    await fh.writeFile(json, 'utf8');
-    await fh.sync();
-  } finally {
-    await fh.close();
+    const fh = await fs.promises.open(tmp, 'w');
+    try {
+      await fh.writeFile(json, 'utf8');
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+    if ((await tryParseAsync(file)) !== undefined) {
+      try { await fs.promises.copyFile(file, file + '.bak'); } catch { /* best effort */ }
+    }
+    await fs.promises.rename(tmp, file);
+  } catch (err) {
+    try { await fs.promises.unlink(tmp); } catch { /* ignore cleanup error */ }
+    throw err;
   }
-  if ((await tryParseAsync(file)) !== undefined) {
-    try { await fs.promises.copyFile(file, file + '.bak'); } catch { /* best effort */ }
-  }
-  await fs.promises.rename(tmp, file);
 }
 
 /** One dated copy per day (kept `keep` days) so an accidental mistake can be rolled back. Best effort, never throws. */

@@ -25,6 +25,7 @@ import {
   resolveSharedProductFromGroups,
   resolveTrustedRequestHost
 } from './src/server/productMeta.ts';
+import { applyLiveSupabaseHydration } from './src/db/liveHydrationPolicy.ts';
 import {
   collectAllPublicProductImageUrls,
   injectCategorySeoIntoHtml,
@@ -42,6 +43,9 @@ import { cspModeFrom, securityHeadersFor, parseCspReports } from './src/server/s
 import { LEGACY_DEFAULT_PIN, checkPin, checkEmail, maskEmail as maskCustomerEmail, createCodeBook, createAccountPinGuard } from './src/server/customerAuth.ts';
 import { createVolatileState, mapPart, timesPart, isRecord } from './src/server/volatileState.ts';
 import { registerIntegrationRoutes } from './src/server/routes/integration.ts';
+import { registerOwnerAgentApiRoutes } from './src/server/routes/ownerAgentApi.ts';
+import { registerMcpAndBatchRoutes } from './src/server/routes/mcpServer.ts';
+import { createMcpOAuthServer, OAUTH_VOLATILE_NAMESPACE } from './src/server/routes/mcpOAuth.ts';
 import { registerChatMessageRoutes } from './src/server/routes/chatmessages.ts';
 import { registerOrdersAndSyncRoutes } from './src/server/routes/orderssync.ts';
 import { registerOwnerCustomerRoutes } from './src/server/routes/ownercustomers.ts';
@@ -462,15 +466,16 @@ app.use((req, res, next) => {
   const intKeyHdr = String(req.get('x-integration-key') || '').trim();
   const bearerTok = /^Bearer\s+(.+)$/i.test(authHdr) ? authHdr.slice(7).trim() : '';
   const hasValidHeaderAuth = Boolean(
-    (bearerTok && !bearerTok.startsWith('int_') && sessions.has(bearerTok)) ||
+    (bearerTok && !bearerTok.startsWith('int_') && !bearerTok.startsWith('mcp_at_') && sessions.has(bearerTok)) ||
     (intKeyHdr && (integrationRouter as any)?.hasValidApiKey?.(intKeyHdr)) ||
-    (bearerTok.startsWith('int_') && (integrationRouter as any)?.hasValidApiKey?.(bearerTok))
+    (bearerTok.startsWith('int_') && (integrationRouter as any)?.hasValidApiKey?.(bearerTok)) ||
+    (bearerTok.startsWith('mcp_at_') && mcpOAuth?.hasValidAccessToken?.(bearerTok))
   );
   if (hasValidHeaderAuth) return next();
   if (!req.cookies?.[SESSION_COOKIE_NAME] && !req.signedCookies?.[SESSION_COOKIE_NAME]) return next(); // nothing to abuse
 
   const secFetchSite = String(req.get('sec-fetch-site') || '').trim().toLowerCase();
-  const host = resolveTrustedRequestHost(req);
+  const host = resolveTrustedRequestHost(req, process.env.APP_URL, shared.settings);
   const origin = req.get('origin');
   const referer = req.get('referer');
 
@@ -904,16 +909,13 @@ const ensureSupabaseHydrated = async (): Promise<void> => {
     return;
   }
   const initPromise = startSupabaseInit();
-  // When local store data is already loaded from disk, never block HTML or API responses waiting on remote Supabase calls;
-  // startSupabaseInit() broadcasts a realtime sync event as soon as background hydration finishes.
-  if (Array.isArray(shared.groups) && shared.groups.length > 0) {
-    return;
-  }
+  // Always wait (bounded) for live Supabase hydration on cold start even when bundled workspace files exist on disk,
+  // so republished containers serve live online shop products, settings, and custom domains from the very first request.
   try {
     await Promise.race([
       initPromise,
       new Promise<void>((resolve) => {
-        const t = setTimeout(resolve, 1200);
+        const t = setTimeout(resolve, 5000);
         t.unref?.();
       })
     ]);
@@ -1090,8 +1092,10 @@ registerIntegrationRoutes(app, { photoStore: PROFILE_PHOTOS_ENABLED ? photoStore
 // A valid key (scope 'shop', not revoked, not expired) acts as a session with the key's role (owner or manager), so an
 // app can run the shop without the password. Keys can NOT reach sign-in, password, recovery, restore or reset routes,
 // and cannot create or revoke keys: those need a real sign-in.
-const API_KEY_BLOCKED = /^\/api\/(auth\/|reset|restore\/|owner\/mail\/|owner\/backup\/restore-people|v1\/integration\/tokens)/;
+const API_KEY_BLOCKED = /^\/api\/(auth\/|reset|restore\/|owner\/mail\/|owner\/backup\/restore-people|v1\/integration\/tokens|v1\/integration\/oauth-clients)/;
 const apiKeySessions = new Map<string, ServerSession>();
+const oauthSessions = new Map<string, ServerSession>();
+let mcpOAuth: ReturnType<typeof createMcpOAuthServer> | null = null;
 function apiKeySessionFor(req: express.Request): ServerSession | null {
   const h = req.header('authorization');
   const raw = String(req.header('x-integration-key') || (h && h.toLowerCase().startsWith('bearer ') ? h.slice(7).trim() : '')).trim();
@@ -1109,23 +1113,43 @@ function apiKeySessionFor(req: express.Request): ServerSession | null {
   return sess;
 }
 
+function oauthSessionFor(req: express.Request): ServerSession | null {
+  const h = req.header('authorization');
+  if (!h || !h.toLowerCase().startsWith('bearer ')) return null;
+  const raw = h.slice(7).trim();
+  if (!raw.startsWith('mcp_at_')) return null;
+  if (API_KEY_BLOCKED.test(req.path || req.originalUrl || '')) return null;
+  const cached = (req as any).__oauthSession;
+  if (cached !== undefined) return cached;
+  const info = mcpOAuth?.resolveAccessToken(raw) || null;
+  if (!info) { (req as any).__oauthSession = null; return null; }
+  let sess = oauthSessions.get(info.id);
+  if (!sess) {
+    sess = { token: 'oauth:' + info.id, role: info.role, userId: 'oauth:' + info.clientName, createdAt: Date.now(), expiresAt: info.accessExpiresAt };
+    oauthSessions.set(info.id, sess);
+  }
+  sess.role = info.role;
+  sess.expiresAt = info.accessExpiresAt;
+  mcpOAuth?.recordTokenUse(req, info.id);
+  (req as any).__oauthSession = sess;
+  return sess;
+}
+
 function getSessionFromRequest(req: express.Request): ServerSession | null {
   const injected = (req as any).__injectedSession; // set only by the shop's own driver routes, after they checked the driver
   if (injected) return injected as ServerSession;
   const viaKey = apiKeySessionFor(req);
   if (viaKey) return viaKey;
+  const viaOAuth = oauthSessionFor(req);
+  if (viaOAuth) return viaOAuth;
 
   const candidates: string[] = [];
   const authHeader = req.header('authorization');
-  const hasExplicitBearer = Boolean(
-    authHeader &&
-    authHeader.toLowerCase().startsWith('bearer ') &&
-    authHeader.slice(7).trim() &&
-    !authHeader.slice(7).trim().startsWith('int_')
-  );
+  const rawBearer = authHeader && authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+  const hasExplicitBearer = Boolean(rawBearer && !rawBearer.startsWith('int_') && !rawBearer.startsWith('mcp_at_'));
   if (hasExplicitBearer) {
     // Explicit Bearer token is authoritative: never silently fall back to a different account's session cookie
-    candidates.push(authHeader!.slice(7).trim());
+    candidates.push(rawBearer);
   } else {
     const cookieTok =
       typeof req.cookies?.[SESSION_COOKIE_NAME] === 'string'
@@ -1406,7 +1430,7 @@ const deviceInfoOf = (req: express.Request) => ({
 });
 /** the address the owner is using right now (the e-mail link must open the same site — never an untrusted third-party Origin) */
 const originOf = (req: express.Request): string => {
-  const canonical = resolvePublicOrigin(req);
+  const canonical = resolvePublicOrigin(req, process.env.APP_URL, shared.settings);
   const o = String(req.get('origin') || '').trim();
   if (/^https?:\/\/[A-Za-z0-9.-]+(:\d+)?$/.test(o)) {
     try {
@@ -2052,6 +2076,56 @@ registerPromoRoutes(app, { requireRole, requireSignedIn, getSessionFromRequest, 
 
 // Direct temporary customer <-> manager support chat (unlocked after accepted order, auto-deletes 24h after idle)
 registerChatMessageRoutes(app, { requireSignedIn, getSessionFromRequest, shared, flushShared, flushSharedAsync, broadcastRealtimeSync, persistShared, findCustomerByNumber });
+
+// Full Owner Hub AI Agent & Integration REST API (/api/v1/integration/*)
+registerOwnerAgentApiRoutes(app, {
+  requireRole,
+  getSessionFromRequest,
+  shared,
+  flushShared,
+  flushSharedAsync,
+  persistShared,
+  broadcastRealtimeSync,
+  putSettingsHandler,
+  repriceOpenOrders,
+  purgeExpiredOrders,
+  trash,
+  productNameOf,
+  pushCustomerNow,
+  findCustomerByNumber,
+  invalidateCustomerIndex,
+  normalizePhoneKey,
+  normalizeEmailKey,
+  findBlacklistPhoneEntry,
+  findBlacklistEmailEntry,
+  sessions,
+  blacklistedTokenInfo,
+  persistSessions,
+  persistBlacklistedTokens,
+  presence,
+  prunePresence,
+  digitsOf
+});
+// Remote MCP Streamable HTTP Server (/api/v1/mcp) & Multi-Action Batch API (/api/v1/integration/batch)
+registerMcpAndBatchRoutes(app, {
+  requireRole,
+  getSessionFromRequest,
+  shared
+});
+// Standard OAuth 2.1 + PKCE Authorization Server for Remote MCP (Gemini, Claude, ChatGPT, etc.)
+mcpOAuth = createMcpOAuthServer({
+  dataDir: DATA_DIR,
+  shared,
+  getCredentials,
+  getSessionFromRequest,
+  requireRole,
+  guardIds,
+  loginGuard,
+  digitsOf,
+  samePhone,
+  onGrantRevoked: (grantId) => { oauthSessions.delete(grantId); }
+});
+mcpOAuth.registerRoutes(app);
 // The assistant reads the live catalog, so it is only for signed-in people (its health check stays open)
 app.use('/api/chat', (req, res, next) => (req.path === '/health' ? next() : requireSignedIn(req, res, next)));
 
@@ -2152,6 +2226,7 @@ void initOps(opsDeps);
     restoreMailLogin: (c) => { credentials = credentialStore.save({ mailUser: c.mailUser, mailAppPassword: c.mailAppPassword }); },
     onOrdersChanged: () => broadcastRealtimeSync({ ov: shared.ov, type: 'orders' }),
     jobsAllowed: () => bootGuard.jobsAllowed(),
+    isPrimaryHydrated: () => supabaseHydratedDone,
     retryFailedEmails: () => emailQueue.retryAllFailed(),
     autoRestoreWhenEmpty: process.env.OPS_AUTO_RESTORE_EMPTY === 'true'
   });
@@ -2881,7 +2956,7 @@ async function startServer() {
         }
       }
       const baseHtml = getBaseHtmlTemplate();
-      const origin = resolvePublicOrigin(req);
+      const origin = resolvePublicOrigin(req, process.env.APP_URL, shared.settings);
       const htmlWithSeo = injectHomepageSeoIntoHtml({
         templateHtml: baseHtml,
         origin,
@@ -2917,7 +2992,7 @@ async function startServer() {
       const baseHtml = getBaseHtmlTemplate();
       let htmlWithMeta = baseHtml;
       if (hit) {
-        const origin = resolvePublicOrigin(req);
+        const origin = resolvePublicOrigin(req, process.env.APP_URL, shared.settings);
         htmlWithMeta = injectCategorySeoIntoHtml({
           templateHtml: baseHtml,
           origin,
@@ -2958,7 +3033,7 @@ async function startServer() {
       const baseHtml = getBaseHtmlTemplate();
       let htmlWithMeta = baseHtml;
       if (hit) {
-        const origin = resolvePublicOrigin(req);
+        const origin = resolvePublicOrigin(req, process.env.APP_URL, shared.settings);
         const catId = itemCategoryId(hit.product as any, hit.group as any);
         const resolvedCats = resolveCategories(shared.settings || {});
         const catObj = resolvedCats.find((c) => c.id === catId && !c.hidden && !c.deleted);
@@ -3174,7 +3249,7 @@ async function startServer() {
         const baseHtml = getBaseHtmlTemplate();
         const pathname = String(req.path || '/');
         if (pathname === '/' || pathname === '/index.html') {
-          const origin = resolvePublicOrigin(req);
+          const origin = resolvePublicOrigin(req, process.env.APP_URL, shared.settings);
           const html = injectHomepageSeoIntoHtml({
             templateHtml: baseHtml,
             origin,
@@ -3329,109 +3404,18 @@ function startSupabaseInit(): Promise<void> {
       const localGvBefore = Number(shared.gv) || 0;
       const hyd = await hydrateAllFromSupabase();
       if (hyd.shared) {
-        const remoteGv = Number(hyd.shared.gv) || 0;
-        const remoteSv = Number(hyd.shared.sv) || 0;
-        const ownerEditedGroupsDuringBoot = (Number(shared.gv) || 0) > localGvBefore;
-        const ownerEditedSettingsDuringBoot = (Number(shared.sv) || 0) > localSvBefore;
-
-        // Owner catalog modifications are primary: never overwrite newer local or in-flight owner edits with older cloud data
-        if (
-          !ownerEditedGroupsDuringBoot &&
-          Array.isArray(hyd.shared.groups) &&
-          (remoteGv > localGvBefore || !Array.isArray(shared.groups) || shared.groups.length === 0)
-        ) {
-          if (hyd.shared.groups.length > 0 || !Array.isArray(shared.groups) || shared.groups.length === 0) {
-            shared.groups = hyd.shared.groups;
+        const applied = applyLiveSupabaseHydration(shared as any, hyd, { localGvBefore, localSvBefore });
+        if (applied.appliedLiveStore) {
+          if (applied.shouldPushInFlightGroups && Array.isArray(shared.groups)) {
+            const groupsSnap = shared.groups;
+            const gvSnap = Number(shared.gv) || 0;
+            enqueueSupabaseWrite('catalog_sync', () => syncCatalogToSupabase(groupsSnap, gvSnap), { label: 'pushInFlightOwnerCatalog' });
           }
-        } else if ((ownerEditedGroupsDuringBoot || localGvBefore > remoteGv) && Array.isArray(shared.groups)) {
-          const groupsSnap = shared.groups;
-          const gvSnap = Number(shared.gv) || 0;
-          enqueueSupabaseWrite('catalog_sync', () => syncCatalogToSupabase(groupsSnap, gvSnap), { label: 'pushNewerLocalCatalog' });
-        }
-
-        const localResetAt = String(shared.settings?.salesResetAt || '');
-        const remoteResetAt = String(hyd.shared.settings?.salesResetAt || '');
-        const localResetMs = localResetAt ? Date.parse(localResetAt) : 0;
-        const remoteResetMs = remoteResetAt ? Date.parse(remoteResetAt) : 0;
-        const effectiveResetAt =
-          Number.isFinite(localResetMs) && localResetMs >= (Number.isFinite(remoteResetMs) ? remoteResetMs : 0) && localResetAt
-            ? localResetAt
-            : remoteResetAt || localResetAt || undefined;
-
-        // Owner settings modifications are primary:
-        // - If owner edited settings while boot hydration was running, or local sv > remote sv, keep local settings and push to cloud.
-        // - If remote sv > local sv (fresh container / newer cloud state), hydrate from remote.
-        // - If remote sv === local sv and both exist, preserve local non-empty owner values so blank remote fields never wipe local data.
-        if (hyd.shared.settings && typeof hyd.shared.settings === 'object') {
-          if (ownerEditedSettingsDuringBoot || localSvBefore > remoteSv) {
-            if (effectiveResetAt && shared.settings) shared.settings.salesResetAt = effectiveResetAt;
-            enqueueSupabaseWrite('settings_versions', () => saveSettingsAndVersionsToSupabase(shared), { label: 'pushNewerLocalSettings' });
-          } else if (remoteSv > localSvBefore || localSvBefore === 0 || !shared.settings) {
-            shared.settings = {
-              ...(shared.settings || {}),
-              ...hyd.shared.settings,
-              ...(effectiveResetAt ? { salesResetAt: effectiveResetAt } : {})
-            };
-          } else {
-            const merged: any = { ...hyd.shared.settings, ...(shared.settings || {}) };
-            for (const [k, v] of Object.entries(hyd.shared.settings)) {
-              const cur = merged[k];
-              if ((cur === undefined || cur === null || cur === '') && v !== undefined && v !== null && v !== '') {
-                merged[k] = v;
-              }
-            }
-            if (effectiveResetAt) merged.salesResetAt = effectiveResetAt;
-            shared.settings = merged;
+          if (applied.shouldPushInFlightSettings) {
+            enqueueSupabaseWrite('settings_versions', () => saveSettingsAndVersionsToSupabase(shared), { label: 'pushInFlightOwnerSettings' });
           }
+          pruneSalesLedgerBeforeReset(shared.salesLedger, applied.effectiveResetAt);
         }
-        if (Array.isArray(hyd.shared.orders) && (hyd.shared.orders.length > 0 || shared.orders.length === 0)) {
-          shared.orders = hyd.shared.orders;
-        }
-        if (Array.isArray(hyd.shared.customers) && (hyd.shared.customers.length > 0 || shared.customers.length === 0)) {
-          const localPrefsByNum = new Map<string, any>();
-          for (const existingCust of shared.customers || []) {
-            if (existingCust?.customerNumber && existingCust.preferences) {
-              localPrefsByNum.set(String(existingCust.customerNumber), existingCust.preferences);
-            }
-          }
-          shared.customers = hyd.shared.customers.map((c: any) => {
-            if (c?.customerNumber && !c.preferences && localPrefsByNum.has(String(c.customerNumber))) {
-              return { ...c, preferences: localPrefsByNum.get(String(c.customerNumber)) };
-            }
-            return c;
-          });
-        }
-        if (Array.isArray(hyd.shared.messages) && (hyd.shared.messages.length > 0 || shared.messages.length === 0)) {
-          shared.messages = hyd.shared.messages;
-        }
-        if (Array.isArray(hyd.shared.directChats) && (hyd.shared.directChats.length > 0 || !shared.directChats?.length)) {
-          shared.directChats = hyd.shared.directChats;
-        }
-        if (Array.isArray(hyd.shared.salesLedger) && (hyd.shared.salesLedger.length > 0 || shared.salesLedger.length === 0)) {
-          shared.salesLedger = hyd.shared.salesLedger;
-        }
-        pruneSalesLedgerBeforeReset(shared.salesLedger, effectiveResetAt);
-        if (Array.isArray(hyd.shared.feedback) && (hyd.shared.feedback.length > 0 || shared.feedback.length === 0)) {
-          shared.feedback = hyd.shared.feedback;
-        }
-        if (Array.isArray(hyd.shared.reports) && (hyd.shared.reports.length > 0 || shared.reports.length === 0)) {
-          shared.reports = hyd.shared.reports;
-        }
-        if (Array.isArray(hyd.shared.blacklistedPhones) && (hyd.shared.blacklistedPhones.length > 0 || !shared.blacklistedPhones?.length)) {
-          shared.blacklistedPhones = hyd.shared.blacklistedPhones;
-        }
-        if (Array.isArray(hyd.shared.blacklistedEmails) && (hyd.shared.blacklistedEmails.length > 0 || !shared.blacklistedEmails?.length)) {
-          shared.blacklistedEmails = hyd.shared.blacklistedEmails;
-        }
-        if (Array.isArray(hyd.shared.promos) && (hyd.shared.promos.length > 0 || shared.promos.length === 0)) {
-          shared.promos = hyd.shared.promos;
-        }
-        shared.gv = Math.max(Number(shared.gv) || 0, remoteGv);
-        shared.sv = Math.max(Number(shared.sv) || 0, remoteSv);
-        shared.ov = Math.max(Number(shared.ov) || 0, Number(hyd.shared.ov) || 0);
-        shared.mv = Math.max(Number(shared.mv) || 0, Number(hyd.shared.mv) || 0);
-        shared.cv = Math.max(Number(shared.cv) || 0, Number(hyd.shared.cv) || 0);
-        shared.pv = Math.max(Number(shared.pv) || 0, Number(hyd.shared.pv) || 0);
       }
       if (hyd.credentials) {
         const h = credentialStore.hydrate(hyd.credentials as Partial<StoreCredentials>);
@@ -3471,19 +3455,24 @@ function startSupabaseInit(): Promise<void> {
           }
         }
       }
-      if (hyd.volatileParts) volatileState.hydrateParts(hyd.volatileParts);
+      if (hyd.volatileParts) {
+        volatileState.hydrateParts(hyd.volatileParts);
+        if (hyd.volatileParts[OAUTH_VOLATILE_NAMESPACE]) {
+          mcpOAuth?.hydrate(hyd.volatileParts[OAUTH_VOLATILE_NAMESPACE]);
+        }
+      }
       if (hyd.knownDevices) knownDevices.hydrate(hyd.knownDevices);
-      if (Array.isArray(hyd.driverKeys) && (hyd.driverKeys.length > 0 || hyd.specialState?.driverSecretHex)) {
+      if (Array.isArray(hyd.driverKeys) && (hyd.hasLiveStore || hyd.driverKeys.length > 0 || hyd.specialState?.driverSecretHex)) {
         hydrateDriverStores(hyd.driverKeys, hyd.specialState?.driverSecretHex);
       }
-      if (Array.isArray(hyd.integrationTokens) && hyd.integrationTokens.length > 0) {
+      if (Array.isArray(hyd.integrationTokens) && (hyd.hasLiveStore || hyd.integrationTokens.length > 0)) {
         (integrationRouter as any).hydrateTokens?.(hyd.integrationTokens);
       }
       integrationHydrator?.(hyd);
       if (Array.isArray(hyd.trashItems)) trash.hydrate(hyd.trashItems);
       if (hyd.emailQueue) emailQueue.hydrate(hyd.emailQueue as any);
       if (hyd.pushStore) hydratePushFromSupabase(hyd.pushStore, hyd.vapidKeys, shared.settings?.email);
-      if (Array.isArray(hyd.chatReplyEntries) && hyd.chatReplyEntries.length > 0) {
+      if (Array.isArray(hyd.chatReplyEntries) && (hyd.hasLiveStore || hyd.chatReplyEntries.length > 0)) {
         replyCache.hydrate(hyd.chatReplyEntries);
       }
       if (Array.isArray(hyd.customerProfilePhotos)) {

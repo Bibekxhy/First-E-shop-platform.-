@@ -5,7 +5,15 @@ import React, { createContext, useContext, useState, useEffect, useRef, useMemo,
 import { getClientSessionToken, setClientSessionToken } from '../utils/authSessionToken';
 import { clampGridColumns, type GridColumnCount } from '../utils/galleryPinchMath';
 import { stopGridAudioIfLoaded } from '../utils/worldFxBridge';
-import { setShoppingBagScope } from '../utils/shoppingBag';
+import { addManyToBag, setShoppingBagScope } from '../utils/shoppingBag';
+import {
+  dequeuePendingOrders,
+  getPendingOrderOutboxSnapshot,
+  mergeOrdersWithPendingOutbox,
+  recordPendingOrderSyncFailure,
+  safeWriteLocalStorage,
+  setPendingOrderOutboxScope
+} from '../utils/pendingOrderQueue';
 import {
   ApparelCategory,
   CustomerOrder,
@@ -798,19 +806,36 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
         if (!cancelled) { authNetworkFailed.current = false; setAuthChecked(true); }
       } catch {
-        // Offline or server not ready: try again a few times, then stop waiting (the saved screen is kept for the next refresh)
+        // Offline or server not ready: try again a few times, then wait for browser 'online' recovery
         if (cancelled) return;
         if (attempt < 3) { setTimeout(() => { if (!cancelled) void verifySession(attempt + 1); }, 1500 * (attempt + 1)); return; }
         authNetworkFailed.current = true; setAuthChecked(true);
       }
     };
+    const onOnlineVerify = () => {
+      if (!cancelled && authNetworkFailed.current) {
+        void verifySession(0);
+      }
+    };
+    window.addEventListener('online', onOnlineVerify);
     void verifySession();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      window.removeEventListener('online', onOnlineVerify);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Orders: with automatic 24-hour expiry for completed (delivered) and cancelled orders
+  // Also merges any unsynced customer outbox entries immediately on boot so offline orders survive refreshes
   const [orders, setOrders] = useState<CustomerOrder[]>(() => {
+    let savedCustomerNum: string | null = null;
+    try {
+      const custRaw = localStorage.getItem(STORAGE_KEYS.CURRENT_CUSTOMER);
+      const custParsed = custRaw ? JSON.parse(custRaw) : null;
+      if (custParsed?.customerNumber) savedCustomerNum = String(custParsed.customerNumber);
+    } catch { /* ignore */ }
+    let baseOrders: CustomerOrder[];
     try {
       const isCleared = localStorage.getItem(STORAGE_KEYS.CLEARED_FLAG) === 'true';
       const saved = localStorage.getItem(STORAGE_KEYS.ORDERS);
@@ -818,13 +843,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
           const sanitized = sanitizeOrders(parsed);
-          return sanitized.filter((o) => !isOrderExpired24Hours(o));
+          baseOrders = sanitized.filter((o) => !isOrderExpired24Hours(o));
+        } else {
+          baseOrders = isCleared ? [] : sanitizeOrders(INITIAL_SAMPLE_ORDERS).filter((o) => !isOrderExpired24Hours(o));
         }
+      } else {
+        baseOrders = isCleared ? [] : sanitizeOrders(INITIAL_SAMPLE_ORDERS).filter((o) => !isOrderExpired24Hours(o));
       }
-      return isCleared ? [] : sanitizeOrders(INITIAL_SAMPLE_ORDERS).filter((o) => !isOrderExpired24Hours(o));
     } catch {
-      return sanitizeOrders(INITIAL_SAMPLE_ORDERS).filter((o) => !isOrderExpired24Hours(o));
+      baseOrders = sanitizeOrders(INITIAL_SAMPLE_ORDERS).filter((o) => !isOrderExpired24Hours(o));
     }
+    return savedCustomerNum
+      ? mergeOrdersWithPendingOutbox(baseOrders, savedCustomerNum).merged
+      : baseOrders;
   });
 
   // Automated 24-hour cleanup timer: removes delivered and cancelled orders after 24 hours
@@ -854,7 +885,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       pendingOrdersSaveRef.current = null;
       if (!latest) return;
       try {
-        localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(latest));
+        safeWriteLocalStorage(STORAGE_KEYS.ORDERS, JSON.stringify(latest));
       } catch (e) {
         console.warn("Orders storage quota", e);
       }
@@ -868,14 +899,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (!latest) return;
       pendingOrdersSaveRef.current = null;
       try {
-        localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(latest));
+        safeWriteLocalStorage(STORAGE_KEYS.ORDERS, JSON.stringify(latest));
       } catch { /* quota */ }
+    };
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') flushOrdersStorage();
     };
     window.addEventListener('pagehide', flushOrdersStorage);
     window.addEventListener('beforeunload', flushOrdersStorage);
+    document.addEventListener('visibilitychange', onHidden);
     return () => {
       window.removeEventListener('pagehide', flushOrdersStorage);
       window.removeEventListener('beforeunload', flushOrdersStorage);
+      document.removeEventListener('visibilitychange', onHidden);
       flushOrdersStorage();
     };
   }, []);
@@ -1102,12 +1138,26 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           if (s.ordersRev !== revAtStart) {
             s.repoll = true; // this answer is older than a change made on this phone (e.g. a cancel): ignore it and ask again
           } else if (!s.ordersTimer && !s.pushingOrders) {
-            const next = sanitizeOrders(d.orders).filter((o) => !isOrderGone(o, Boolean(L.isOwnerLoggedIn || L.isServiceLoggedIn)));
-            s.ordersSnap = new Map(next.map((o) => [o.id, JSON.stringify(o)] as [string, string]));
-            liveRef.current.orders = next;
-            setOrders(next);
+            const isStaffUser = Boolean(L.isOwnerLoggedIn || L.isServiceLoggedIn);
+            const serverNext = sanitizeOrders(d.orders).filter((o) => !isOrderGone(o, isStaffUser));
+            const activeCustomerNum = !isStaffUser ? L.currentCustomer?.customerNumber : null;
+            const { merged, stillQueuedIds } = mergeOrdersWithPendingOutbox(serverNext, activeCustomerNum);
+            const queuedSet = new Set(stillQueuedIds);
+            const nextSnap = new Map<string, string>();
+            for (const o of merged) {
+              // Keep locally queued offline orders dirty so flushOrderPush automatically uploads them
+              if (!queuedSet.has(o.id)) {
+                nextSnap.set(o.id, JSON.stringify(o));
+              }
+            }
+            s.ordersSnap = nextSnap;
+            liveRef.current.orders = merged;
+            setOrders(merged);
             s.ov = d.ov;
             s.k = d.k;
+            if (stillQueuedIds.length > 0 && !s.orderPushAuthHalted) {
+              setSyncEpoch((e) => e + 1);
+            }
           }
         } else {
           s.ov = d.ov;
@@ -1431,13 +1481,30 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // 24/7 Customer live presence heartbeat while actively browsing the customer shop
   const isShoppingCustomer = Boolean(currentCustomer?.customerNumber) && customerSessionOk && activePortal === 'customer' && currentScreen === 'store' && !isOwnerLoggedIn && !isServiceLoggedIn;
-  // Bind the shopping bag strictly to the verified signed-in customer account (null for homepage/guests/staff)
+  // Bind the shopping bag and durable pending-order outbox strictly to the verified signed-in customer account
   const verifiedBagCustomerNumber =
     customerSessionOk && !isOwnerLoggedIn && !isServiceLoggedIn && currentCustomer?.customerNumber
       ? currentCustomer.customerNumber
       : null;
   useEffect(() => {
     setShoppingBagScope(verifiedBagCustomerNumber);
+    setPendingOrderOutboxScope(verifiedBagCustomerNumber);
+    if (verifiedBagCustomerNumber) {
+      const queued = getPendingOrderOutboxSnapshot();
+      if (queued.length > 0) {
+        setOrders((prev) => {
+          const { merged, stillQueuedIds } = mergeOrdersWithPendingOutbox(prev, verifiedBagCustomerNumber);
+          if (stillQueuedIds.length > 0) {
+            liveRef.current.orders = merged;
+            for (const qid of stillQueuedIds) {
+              syncRef.current.ordersSnap.delete(qid);
+            }
+          }
+          return merged;
+        });
+        setSyncEpoch((e) => e + 1);
+      }
+    }
   }, [verifiedBagCustomerNumber]);
   useEffect(() => {
     if (!isShoppingCustomer) return;
@@ -1690,6 +1757,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     const pushedJsonById = new Map(changed.map((o) => [o.id, JSON.stringify(o)]));
+    const changedIds = changed.map((o) => o.id);
     s.pushingOrders = true;
     let shouldRetryLater = false;
     try {
@@ -1698,8 +1766,28 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         // Record the exact snapshot pushed so any newer local edits remain dirty for the next flush
         changed.forEach((o) => s.ordersSnap.set(o.id, pushedJsonById.get(o.id)!));
         s.ov = -1; // force reconciliation once all pending pushes finish
+        const refusedIdSet = new Set<string>();
         try {
           const d = await res.clone().json();
+          if (Array.isArray(d?.refused) && d.refused.length) {
+            for (const refItem of d.refused) {
+              if (refItem?.id) refusedIdSet.add(String(refItem.id));
+            }
+          }
+          const acceptedIds = changedIds.filter((id) => !refusedIdSet.has(id));
+          if (acceptedIds.length > 0) {
+            dequeuePendingOrders(acceptedIds);
+          }
+          let restoredBagByQueue = false;
+          if (refusedIdSet.size > 0) {
+            const removedRefused = dequeuePendingOrders(Array.from(refusedIdSet));
+            for (const entry of removedRefused) {
+              if (entry.bagRollbackEntries && entry.bagRollbackEntries.length > 0) {
+                addManyToBag(entry.bagRollbackEntries);
+                restoredBagByQueue = true;
+              }
+            }
+          }
           if (Array.isArray(d?.syncedOrders) && d.syncedOrders.length) {
             const byId = new Map<string, any>(d.syncedOrders.map((so: any) => [String(so.id), so]));
             const curOrders: CustomerOrder[] = Array.isArray(liveRef.current?.orders) ? liveRef.current.orders : [];
@@ -1719,11 +1807,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             }
           }
           if (Array.isArray(d?.refused) && d.refused.length) {
+            const firstMsg = String(d.refused[0]?.message || 'The shop could not change this order.');
+            if (d?.catalogRefreshed === true || /no longer available|no longer exists|out of stock/i.test(firstMsg)) {
+              s.gv = -1;
+              if (!isRateLimited()) void syncPoll();
+            }
             // Tell the customer why the order is back, instead of changing silently
-            window.dispatchEvent(new CustomEvent('np-order-refused', { detail: { id: d.refused[0]?.id ? String(d.refused[0].id) : undefined, message: String(d.refused[0]?.message || 'The shop could not change this order.') } }));
+            window.dispatchEvent(new CustomEvent('np-order-refused', {
+              detail: {
+                id: d.refused[0]?.id ? String(d.refused[0].id) : undefined,
+                message: firstMsg,
+                restoredBagByQueue
+              }
+            }));
           }
-        } catch { /* no details */ }
+        } catch {
+          dequeuePendingOrders(changedIds);
+        }
       } else if (res.status === 401) {
+        recordPendingOrderSyncFailure(changedIds, 'Session ended. Sign in again to send your saved order.');
         if (!s.orderPushAuthHalted) {
           s.orderPushAuthHalted = true;
           const custKey = liveRef.current?.currentCustomer?.customerNumber || undefined;
@@ -1731,7 +1833,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             detail: {
               id: 'auth-ended',
               customerKey: custKey,
-              message: 'Your login ended. Please sign in again, then try once more.'
+              message: 'Your login ended. Your pending order is saved locally — sign in again to send it.'
             }
           }));
         }
@@ -1740,25 +1842,52 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         s.ov = -1;
       } else if (res.status === 403) {
         changed.forEach((o) => s.ordersSnap.set(o.id, pushedJsonById.get(o.id)!));
+        const removedForbidden = dequeuePendingOrders(changedIds);
+        let restoredBagByQueue = false;
+        for (const entry of removedForbidden) {
+          if (entry.bagRollbackEntries && entry.bagRollbackEntries.length > 0) {
+            addManyToBag(entry.bagRollbackEntries);
+            restoredBagByQueue = true;
+          }
+        }
         s.pushOrdersPending = false;
         s.ov = -1;
         try {
           const d = await res.clone().json();
           const msg = String(d?.refused?.[0]?.message || d?.error || 'This action is not allowed for your account.');
-          window.dispatchEvent(new CustomEvent('np-order-refused', { detail: { id: d?.refused?.[0]?.id ? String(d.refused[0].id) : undefined, message: msg } }));
+          window.dispatchEvent(new CustomEvent('np-order-refused', {
+            detail: {
+              id: d?.refused?.[0]?.id ? String(d.refused[0].id) : undefined,
+              message: msg,
+              restoredBagByQueue
+            }
+          }));
         } catch { /* ignore */ }
       } else {
         // Server busy / rate-limited: back off with jitter instead of hammering simultaneously
         const rlMs = res.status === 429 ? noteRateLimit(res) : 0;
         const retryHdr = Number(res.headers.get('Retry-After')) || 0;
+        const attempts = recordPendingOrderSyncFailure(
+          changedIds,
+          res.status === 429 ? 'Shop is busy — retrying automatically' : 'Temporary server issue — retrying automatically'
+        );
         const jitter = Math.floor(Math.random() * 1500);
         changed.forEach((o) => s.ordersSnap.delete(o.id));
-        const retryMs = Math.max(4000, rlMs, retryHdr > 0 ? retryHdr * 1000 : 0) + jitter;
+        const expBackoff = Math.min(30_000, 3000 * Math.pow(2, Math.min(attempts - 1, 4)));
+        const retryMs = Math.max(expBackoff, rlMs, retryHdr > 0 ? retryHdr * 1000 : 0) + jitter;
         shouldRetryLater = true;
+        if (s.ordersTimer) clearTimeout(s.ordersTimer);
         s.ordersTimer = setTimeout(() => { s.ordersTimer = null; setSyncEpoch((e) => e + 1); }, retryMs);
       }
     } catch {
-      /* offline: retried on the next change */
+      // Intermittent connectivity / offline: keep orders in durable localStorage outbox and retry with exponential backoff
+      const attempts = recordPendingOrderSyncFailure(changedIds, 'Waiting for internet connection');
+      changed.forEach((o) => s.ordersSnap.delete(o.id));
+      const jitter = Math.floor(Math.random() * 1200);
+      const retryMs = Math.min(30_000, 2000 * Math.pow(2, Math.min(attempts - 1, 4))) + jitter;
+      shouldRetryLater = true;
+      if (s.ordersTimer) clearTimeout(s.ordersTimer);
+      s.ordersTimer = setTimeout(() => { s.ordersTimer = null; setSyncEpoch((e) => e + 1); }, retryMs);
     } finally {
       s.pushingOrders = false;
       s.ordersRev++;
@@ -1781,7 +1910,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return;
     }
     s.pushOrdersPending = false;
-    if (!s.ordersTimer && !isRateLimited()) void syncPoll();
+    if (!shouldRetryLater && !s.ordersTimer && !isRateLimited()) void syncPoll();
   };
 
   useEffect(() => {
@@ -1803,6 +1932,50 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       void flushOrderPush();
     }, 250);
   }, [orders, isOwnerLoggedIn, isServiceLoggedIn, customerSessionOk, currentCustomer?.customerNumber, syncReady, syncEpoch]);
+
+  // Immediate recovery flush when browser regains connectivity, returns to foreground, or customer taps Retry
+  useEffect(() => {
+    const triggerPendingOrderFlush = () => {
+      const s = syncRef.current;
+      const L = liveRef.current;
+      const hasIdentity =
+        L.isOwnerLoggedIn || L.isServiceLoggedIn || Boolean(L.customerSessionOk && L.currentCustomer?.customerNumber);
+      if (!hasIdentity || s.orderPushAuthHalted || isRateLimited()) return;
+      const queued = getPendingOrderOutboxSnapshot();
+      const latestOrders: CustomerOrder[] = Array.isArray(L.orders) ? L.orders : [];
+      const hasDirty =
+        queued.length > 0 ||
+        latestOrders.some((o) => !SAMPLE_ORDER_IDS.has(o.id) && s.ordersSnap.get(o.id) !== JSON.stringify(o));
+      if (!hasDirty) return;
+      if (s.ordersTimer) {
+        clearTimeout(s.ordersTimer);
+        s.ordersTimer = null;
+      }
+      if (!s.pushingOrders) {
+        void flushOrderPush();
+      } else {
+        s.pushOrdersPending = true;
+      }
+    };
+    const onOnline = () => {
+      clearRateLimit();
+      triggerPendingOrderFlush();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        triggerPendingOrderFlush();
+      }
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('np-retry-pending-orders', triggerPendingOrderFlush);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('np-retry-pending-orders', triggerPendingOrderFlush);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Cross-tab sync for orders & store settings: a customer order placed in one tab
   // appears live for the manager in another tab, and owner changes (name, logo,

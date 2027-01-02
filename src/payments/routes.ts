@@ -11,6 +11,8 @@ export interface PaymentsDeps {
   /** Optional server-side guard enforcing blacklist & PIN-ready checks on customer sessions (returns true if response was already sent). */
   guardCustomerSession?: (req: Request, res: Response) => boolean;
   orders: () => any[];
+  /** Optional live store settings reader so payment return URLs honor Owner Hub custom domains. */
+  getSettings?: () => any;
   /** bump the orders version, save to database/disk, tell open screens. Returns false if saving failed. */
   commit: (changedOrders?: any[], isSettledPaid?: boolean) => boolean | Promise<boolean>;
   env?: Record<string, string | undefined>;
@@ -24,7 +26,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 export const registerPayments = (app: Express, deps: PaymentsDeps) => {
   const cfg: PaymentsConfig = readPaymentsConfig(deps.env || process.env);
   const f = deps.fetchFn || ((url: string, init?: any) => fetch(url, init));
-  const baseUrl = (req: Request) => resolvePublicOrigin(req, (deps.env || process.env).APP_URL);
+  const baseUrl = (req: Request) => resolvePublicOrigin(req, (deps.env || process.env).APP_URL, deps.getSettings?.(), deps.env || process.env);
   const findByRef = (ref: string) => deps.orders().find((o) => o?.payment?.ref === ref);
   const findAllByRef = (ref: string) => deps.orders().filter((o) => o?.payment?.ref === ref);
   const back = (res: Response, state: 'ok' | 'failed' | 'pending', orderId?: string) =>

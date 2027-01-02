@@ -644,6 +644,42 @@ export const ANIMATION_CLASS_REGISTRY: AnimationClassMeta[] = [
     description: 'Squash-and-stretch icon impulse inside the Orders Bag on landing',
     disableMode: 'animation'
   },
+  {
+    className: 'np-add-bag-liquid-bounce',
+    groupKey: 'flyToBag',
+    keyframeName: 'npAddBagLiquidBounce',
+    targetSelector: '.np-add-bag-liquid-bounce',
+    kind: 'keyframe',
+    compositorCost: 'gpu',
+    animatedProps: 'transform',
+    components: ['QuickBuySheet', 'OrderConfirmModal', 'ProductFullViewModal', 'ComboDetailModal'],
+    description: 'Smooth liquid squash-and-stretch bounce on Add to Bag buttons when items are added',
+    disableMode: 'animation'
+  },
+  {
+    className: 'np-add-bag-liquid-sheen',
+    groupKey: 'flyToBag',
+    keyframeName: 'npAddBagLiquidSheen',
+    targetSelector: '.np-add-bag-liquid-sheen',
+    kind: 'keyframe',
+    compositorCost: 'gpu',
+    animatedProps: 'transform, opacity',
+    components: ['QuickBuySheet', 'OrderConfirmModal', 'ProductFullViewModal', 'ComboDetailModal'],
+    description: 'Translucent glossy liquid highlight wave sweeping across Add to Bag buttons on add',
+    disableMode: 'hide'
+  },
+  {
+    className: 'np-add-bag-icon-liquid',
+    groupKey: 'flyToBag',
+    keyframeName: 'npAddBagIconLiquid',
+    targetSelector: '.np-add-bag-icon-liquid',
+    kind: 'keyframe',
+    compositorCost: 'gpu',
+    animatedProps: 'transform, opacity',
+    components: ['QuickBuySheet', 'OrderConfirmModal', 'ProductFullViewModal', 'ComboDetailModal'],
+    description: 'Elastic droplet pop on the checkmark icon inside Add to Bag buttons on success',
+    disableMode: 'animation'
+  },
 
   // 7. Favourite Heart Pop
   {
@@ -1615,6 +1651,8 @@ const TRANSIENT_CLASSES_BY_KEYFRAME: Record<string, string[]> = {
   cartBadgePop: ['cart-badge-pop'],
   npBagLandBounce: ['np-bag-land-bounce'],
   npBagIconSquish: ['np-bag-icon-squish'],
+  npAddBagLiquidBounce: ['np-add-bag-liquid-bounce'],
+  npAddBagIconLiquid: ['np-add-bag-icon-liquid'],
   ownerCardSavedGlow: ['owner-card-saved-flash'],
   editModalSpringIn: ['edit-modal-spring-in'],
   npaiIn: ['npai-in'],
@@ -1653,6 +1691,7 @@ const FINITE_KEYFRAMES = new Set<string>([
   'npOrderCardRise',
   'npFlyToBagArc',
   'npBagLandRing',
+  'npAddBagLiquidSheen',
   'npHeartBurstRing',
   'npHeartBurstDot',
   'npCatBarIn',

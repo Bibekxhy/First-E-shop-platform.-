@@ -251,13 +251,10 @@ export const createSupabaseDurableStore = async (): Promise<{ store?: DurableSto
             .sort((a, b) => (a.__order ?? 0) - (b.__order ?? 0))
             .map(({ __order, ...rest }) => rest);
           const nextGv = Number(catalogMeta?.gv ?? versionsDoc?.gv ?? remoteGv) || 0;
-          const existingGroups = await fetchAllRows('product_groups', 'id');
-          const remoteGroupIds = new Set(existingGroups.map((r: any) => String(r.id)));
-          const localGroupIds = new Set(sortedGroups.map((g: any) => String(g?.id || '')).filter(Boolean));
-          const setsDiffer =
-            remoteGroupIds.size !== localGroupIds.size ||
-            [...localGroupIds].some((id) => !remoteGroupIds.has(id));
-          if (!stRow || nextGv > remoteGv || setsDiffer) {
+          // Live-Shop-First guard: only push catalog from the durable mirror when the mirror is strictly newer
+          // than live Supabase (or store_settings does not exist yet). Never clobber live products or roll gv back
+          // when a stale server instance simply has a different set of group IDs.
+          if (!stRow || nextGv > remoteGv) {
             await syncCatalogToSupabase(catalogMeta?.empty ? [] : sortedGroups, nextGv);
           }
         }

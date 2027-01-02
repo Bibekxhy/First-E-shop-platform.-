@@ -7,6 +7,7 @@ import { useCenteredCategoryNav } from '../hooks/useCenteredCategoryNav';
 import { useSheetSwipeGesture } from '../hooks/useSheetSwipeGesture';
 import { SheetGrabHandle, SheetFullScreenButton } from './SheetGrabHandle';
 import { ListRowsSkeleton } from './SkeletonLoaders';
+import { CLOSE_ALL_OWNER_TOOLS_EVENT } from './OwnerToolShell';
 import {
   X, RefreshCw, CheckCircle2, AlertTriangle, XCircle, ChevronDown, Activity, Database, HardDrive, Mail,
   Gauge, Bug, Shield, Bot, History, Cloud, Wrench, Trash2, RotateCcw, LayoutDashboard, ChevronRight, Search, ShieldCheck,
@@ -928,8 +929,13 @@ export const OperationsCenterModal: React.FC<{ initialOpen?: boolean }> = ({ ini
 
   useEffect(() => {
     const onOpen = () => { setOpen(true); setResults({}); setPreview(null); setCompare(null); setAsking3(false); setAsking4(false); };
+    const onCloseAll = () => setOpen(false);
     window.addEventListener(OPEN_EVENT, onOpen);
-    return () => window.removeEventListener(OPEN_EVENT, onOpen);
+    window.addEventListener(CLOSE_ALL_OWNER_TOOLS_EVENT, onCloseAll);
+    return () => {
+      window.removeEventListener(OPEN_EVENT, onOpen);
+      window.removeEventListener(CLOSE_ALL_OWNER_TOOLS_EVENT, onCloseAll);
+    };
   }, []);
   useEffect(() => {
     if (!open) return;
